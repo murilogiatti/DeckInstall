@@ -328,3 +328,46 @@ def test_game_gets_its_own_systemd_scope() -> None:
     with mock.patch.object(pm.shutil, "which", side_effect=which), \
             mock.patch.object(pm, "_scope_works", return_value=False):
         assert pm._in_own_scope(["/g/launch.sh"], {}) == ["/g/launch.sh"]  # systemd does not answer
+
+
+def test_low_memory_names_a_ram_tmp_only_when_it_helps() -> None:
+    """Play warns below 8 GiB of RAM + swap; /tmp is named only when it lives in memory and is big."""
+    gib = 1024**3
+
+    def meminfo(avail: int, swap_free: int) -> str:
+        return f"MemTotal: {16 * gib // 1024} kB\nMemAvailable: {avail // 1024} kB\nSwapFree: {swap_free // 1024} kB\n"
+
+    tmpfs = "tmpfs /tmp tmpfs rw 0 0\n"
+    disk = "/dev/nvme0n1p2 / ext4 rw 0 0\n"
+    assert pm.low_memory(meminfo(10 * gib, 2 * gib), tmpfs, 5 * gib) is None  # plenty: no warning
+    assert pm.low_memory(meminfo(6 * gib, 0), tmpfs, 5 * gib) == (6 * gib, 5 * gib)  # the Stellar Blade case
+    assert pm.low_memory(meminfo(6 * gib, 0), tmpfs, 100 * 1024**2) == (6 * gib, 0)  # small /tmp: not named
+    assert pm.low_memory(meminfo(6 * gib, 0), disk, 5 * gib) == (6 * gib, 0)  # /tmp on disk costs no RAM
+    assert pm.low_memory("MemTotal: 1 kB\n", tmpfs, 0) is None  # unknown: never block Play
+
+
+def test_play_asks_before_starting_with_low_memory() -> None:
+    from PySide6.QtWidgets import QMessageBox
+
+    from deckinstall import ui
+    from deckinstall.i18n import tr
+
+    QApplication.instance() or QApplication([])
+    gib = 1024**3
+    seen: list[str] = []
+
+    def answer(box: QMessageBox) -> int:
+        seen.append(box.text())
+        assert box.defaultButton() is box.button(QMessageBox.StandardButton.Cancel)  # safe default
+        return int(QMessageBox.StandardButton.Yes if len(seen) == 2 else QMessageBox.StandardButton.Cancel)
+
+    win = mock.Mock(spec=[])
+    with mock.patch.object(ui, "_dialog_parent", return_value=None), \
+            mock.patch.object(QMessageBox, "exec", answer):
+        with mock.patch.object(ui, "low_memory", return_value=None):
+            assert ui.MainWindow._confirm_play_with_low_memory(win, "Game")  # enough memory: no question
+        with mock.patch.object(ui, "low_memory", return_value=(6 * gib, 5 * gib)):
+            assert not ui.MainWindow._confirm_play_with_low_memory(win, "Game")  # Cancel
+            assert ui.MainWindow._confirm_play_with_low_memory(win, "Game")  # Play anyway
+    assert len(seen) == 2 and "6.00 GB" in seen[0] and "/tmp" in seen[0] and "5.00 GB" in seen[0]
+    assert tr("play.low_memory_play")

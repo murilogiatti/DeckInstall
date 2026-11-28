@@ -120,6 +120,54 @@ def _in_own_scope(cmd: list[str], env: dict[str, str] | None) -> list[str]:
     return [systemd_run, "--user", "--scope", "--collect", "--quiet", "--", *cmd]
 
 
+# Below this (RAM + swap the system can still hand out) a big game is likely to be killed by the
+# kernel: Stellar Blade died at ~12 GiB on a 16 GiB laptop with 6 GiB free when it started.
+LOW_MEMORY_BYTES = 8 * 1024**3
+_TMP_NOTE_BYTES = 512 * 1024**2
+
+
+def low_memory(
+    meminfo: str | None = None, mounts: str | None = None, tmp_used: int | None = None,
+) -> tuple[int, int] | None:
+    """(free bytes, bytes held by a RAM-backed /tmp) when memory is low for a game, else None.
+
+    Free is MemAvailable + SwapFree. The /tmp figure is 0 when /tmp is on disk or small, so the
+    warning only names it when deleting old files there would really help. Unknown: None.
+    """
+    try:
+        if meminfo is None:
+            meminfo = Path("/proc/meminfo").read_text(encoding="ascii")
+        if mounts is None:
+            mounts = Path("/proc/mounts").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    fields: dict[str, int] = {}
+    for line in meminfo.splitlines():
+        name, _, rest = line.partition(":")
+        parts = rest.split()
+        if parts and parts[0].isdigit():
+            fields[name] = int(parts[0]) * 1024
+    if "MemAvailable" not in fields:
+        return None
+    free = fields["MemAvailable"] + fields.get("SwapFree", 0)
+    if free >= LOW_MEMORY_BYTES:
+        return None
+    tmp_in_ram = any(
+        len(cols) > 2 and cols[1] == "/tmp" and cols[2] in ("tmpfs", "ramfs")
+        for cols in (line.split() for line in mounts.splitlines())
+    )
+    tmp = 0
+    if tmp_in_ram:
+        if tmp_used is None:
+            try:
+                st = os.statvfs("/tmp")
+                tmp_used = (st.f_blocks - st.f_bfree) * st.f_frsize
+            except OSError:
+                tmp_used = 0
+        tmp = tmp_used if tmp_used >= _TMP_NOTE_BYTES else 0
+    return free, tmp
+
+
 def watch_paths(*candidates: object) -> tuple[str, ...]:
     """The folders that identify a game's processes (system folders and $HOME itself are left out)."""
     homes = _home_roots()

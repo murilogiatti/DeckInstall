@@ -98,7 +98,16 @@ from .migrate import (
 )
 from .mode_switch import switch_to_standalone, switch_to_steam
 from .modes import STANDALONE, STEAM, ModeEnv, feature_note, is_steamos
-from .play_monitor import ERROR, LOADING, RUNNING, PlayMonitor, process_start_epoch, stale_instance_pids, watch_paths
+from .play_monitor import (
+    ERROR,
+    LOADING,
+    RUNNING,
+    PlayMonitor,
+    low_memory,
+    process_start_epoch,
+    stale_instance_pids,
+    watch_paths,
+)
 from .runtime_manager import (
     detect_gpu_profile,
     fix_bwrap_userns,
@@ -3447,7 +3456,29 @@ class MainWindow(QMainWindow):
             return
         if state != "idle":
             return
+        if not self._confirm_play_with_low_memory(obj.app_name if isinstance(obj, ShortcutEntry) else obj.name):
+            return
         self._close_stale_instance(key, obj, lambda: self._launch_library_game(key, kind, obj))
+
+    def _confirm_play_with_low_memory(self, name: str) -> bool:
+        """Warn before Play when RAM + swap is low: the kernel would kill the game mid-play."""
+        low = low_memory()
+        if low is None:
+            return True
+        free, tmp = low
+        text = tr("play.low_memory", name=name, free=format_size_bytes(free))
+        if tmp:
+            text += "\n\n" + tr("play.low_memory_tmp", tmp=format_size_bytes(tmp))
+        logging.warning("Low memory before playing %s: %d bytes free, /tmp in RAM %d", name, free, tmp)
+        box = QMessageBox(
+            QMessageBox.Icon.Warning, __app_name__, text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, _dialog_parent(self),
+        )
+        box.button(QMessageBox.StandardButton.Yes).setText(tr("play.low_memory_play"))
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        answer = box.exec()
+        box.deleteLater()
+        return answer == QMessageBox.StandardButton.Yes
 
     def _launch_library_game(
         self, key: str, kind: str, obj: ShortcutEntry | StandaloneGame | ExternalLauncherGame,
