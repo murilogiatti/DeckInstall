@@ -83,6 +83,7 @@ _OWN_DATA_ENTRIES = (
     "deckinstall.log.1",
     "deckinstall.log.2",
     "deckinstall-faults.log",
+    "deckinstall-faults.log.1",
 )
 _LEDGER_ENTRIES = ("system-changes.json", "system-changes.json.lock")
 
@@ -157,7 +158,7 @@ def execute(parts: list[RemovalPart]) -> RemovalResult:
                 if path.is_symlink():
                     path.unlink()
                 else:
-                    remove_path_or_tree(path)
+                    remove_path_or_tree(path, ignore_errors=False)
                 result.removed.append(str(path))
             except OSError as exc:
                 result.errors.append(f"{path}: {exc}")

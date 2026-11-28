@@ -228,12 +228,35 @@ def _read_text(path: Path) -> str | None:
     return None
 
 
-def _restore_files(saved: dict[Path, str | None]) -> Callable[[], None]:
+def _file_mode(path: Path) -> int | None:
+    try:
+        if path.is_file() and not path.is_symlink():
+            return path.stat().st_mode & 0o777
+    except OSError:
+        pass
+    return None
+
+
+def _restore_files(
+    saved: dict[Path, str | None],
+    modes: dict[Path, int | None] | None = None,
+    *,
+    require_parent: Path | None = None,
+) -> Callable[[], None]:
     def fn() -> None:
         for path, content in saved.items():
             if content is None:
                 continue
+            # Avoid recreating a zombie old_dir if moving the game folder back failed.
+            if require_parent is not None and path.parent == require_parent and not require_parent.is_dir():
+                continue
             atomic_write_text(path, content)
+            mode = (modes or {}).get(path)
+            if mode is not None:
+                try:
+                    os.chmod(path, mode)
+                except OSError:
+                    pass
 
     return fn
 
@@ -338,14 +361,22 @@ def interrupted_moves() -> list[InterruptedMove]:
         if old_dir is None or new_dir is None:
             continue
         old_pfx, new_pfx = _p(raw.get("old_prefix")), _p(raw.get("new_prefix"))
-        nothing_moved = old_dir.is_dir() and not new_dir.exists() and (
+        old_cache, new_cache = _p(raw.get("old_cache")), _p(raw.get("new_cache"))
+        target_root = _p(raw.get("target_root"))
+        # If the destination volume is currently unmounted, never treat the move as "nothing moved".
+        target_present = target_root.is_dir() if target_root is not None else new_dir.parent.is_dir()
+        nothing_moved = target_present and old_dir.is_dir() and not new_dir.exists() and (
             new_pfx is None or old_pfx is None or (old_pfx.exists() and not new_pfx.exists())
         )
         manifest = find_manifest(new_dir) if new_dir.is_dir() else None
         fields = read_manifest_fields(manifest) if manifest is not None else None
+        cache_settled = (
+            new_cache is None or old_cache is None or (new_cache.exists() and not old_cache.exists())
+        )
         all_moved = (
             fields is not None and fields.get("game_dir") == new_dir and not old_dir.exists()
             and (new_pfx is None or old_pfx is None or (new_pfx.exists() and not old_pfx.exists()))
+            and cache_settled
         )
         if nothing_moved or all_moved:
             path.unlink(missing_ok=True)
@@ -392,9 +423,12 @@ def relocate_game(
     journal = _journal_path(game)
     record: dict[str, Any] = {
         "name": game.name, "uid": game.uid, "step": "started",
+        "target_root": str(target.root),
         "old_dir": str(old_dir), "new_dir": str(new_dir),
         "old_prefix": str(game.prefix_dir) if plan.new_prefix_dir is not None else "",
         "new_prefix": str(plan.new_prefix_dir) if plan.new_prefix_dir is not None else "",
+        "old_cache": str(game.cache_dir) if (plan.new_cache_dir is not None and game.cache_dir is not None) else "",
+        "new_cache": str(plan.new_cache_dir) if plan.new_cache_dir is not None else "",
     }
     _write_journal(journal, record, required=True)
 
@@ -404,15 +438,16 @@ def relocate_game(
         _write_journal(journal, record)
 
     try:
-        # Files rewritten below keep their old content so a failure restores them.
+        # Files rewritten below keep their old content and modes so a failure restores them.
         index_old = _sa._library_index_path(old_dir)
         manifest_old = find_manifest(old_dir)
-        saved: dict[Path, str | None] = {
-            p: _read_text(p)
-            for p in (manifest_old, game.launch_script, game.desktop_file, game.desktop_shortcut, index_old)
+        tracked_files = [
+            p for p in (manifest_old, game.launch_script, game.desktop_file, game.desktop_shortcut, index_old)
             if p is not None
-        }
-        undo.append(("restore files", _restore_files(saved)))
+        ]
+        saved: dict[Path, str | None] = {p: _read_text(p) for p in tracked_files}
+        saved_modes: dict[Path, int | None] = {p: _file_mode(p) for p in tracked_files}
+        undo.append(("restore files", _restore_files(saved, saved_modes, require_parent=old_dir)))
 
         step("game")
         target.games_dir.mkdir(parents=True, exist_ok=True)
@@ -504,6 +539,8 @@ def relocate_game(
     except Exception as exc:
         logging.exception("Relocating %s failed; undoing it", game.name)
         problems = _run_undo(undo)
+        if new_dir.exists() and old_dir.exists():
+            problems.append(f"both source ({old_dir}) and destination ({new_dir}) exist after failure")
         if problems:
             record["step"] = f"rollback incomplete after {record['step']}"
             record["problems"] = problems

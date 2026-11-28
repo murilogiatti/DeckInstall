@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import IO
 
 from . import save_sync_repo as repo
-from .fsutil import FileIdentity, atomic_write_bytes, file_identity, file_lock, is_within, needs_zip64, open_regular_fd
+from .fsutil import FileIdentity, atomic_write_bytes, file_identity, is_within, needs_zip64, open_regular_fd
 from .steam_vdf import (
     _RESTORE_MAX_ENTRIES,
     _RESTORE_MAX_FILE_BYTES,
@@ -1962,12 +1962,54 @@ def compute_prefix_saves_fingerprint(
 _SYNC_BASE_FILE = ".deckinstall_sync_base.json"
 
 
+def _device_scope_id() -> str:
+    """Stable per-device identifier so a prefix on a shared ext4 microSD keeps separate sync bases."""
+    return repo.device_id()
+
+
+def _sync_root_token(sync_root: Path) -> str:
+    rid = repo.sync_root_id(sync_root)
+    if rid:
+        return f"root:{rid}"
+    try:
+        return str(sync_root.resolve())
+    except OSError:
+        return str(sync_root)
+
+
 def _sync_base_key(sync_root: Path, slug: str) -> str:
     try:
         root = str(sync_root.resolve())
     except OSError:
         root = str(sync_root)
     return f"{root}|{slug}"
+
+
+def _sync_base_scoped_key(sync_root: Path, slug: str) -> str:
+    return f"v2|{_device_scope_id()}|{_sync_root_token(sync_root)}|{slug}"
+
+
+def _sync_base_entry(data: dict[str, object], sync_root: Path, slug: str) -> object:
+    """Resolve the sync base entry, honoring N-1 legacy updates if an older DeckInstall ran last."""
+    root_token = _sync_root_token(sync_root)
+    scoped_key = _sync_base_scoped_key(sync_root, slug)
+    legacy_key = _sync_base_key(sync_root, slug)
+    scoped = data.get(scoped_key)
+    legacy = data.get(legacy_key)
+    if isinstance(scoped, dict):
+        # If an N-1 client updated the legacy key since our last v2 write, prefer the newer legacy state.
+        mirror = scoped.get("legacy_mirror")
+        if isinstance(mirror, dict) and isinstance(legacy, dict) and legacy != mirror:
+            return legacy
+        return scoped
+    has_other_device = any(
+        isinstance(k, str)
+        and k.startswith("v2|")
+        and k.endswith(f"|{root_token}|{slug}")
+        and k != scoped_key
+        for k in data
+    )
+    return None if has_other_device else legacy
 
 
 def _read_sync_base_pair(prefix_dir: Path, sync_root: Path, slug: str) -> tuple[str, str]:
@@ -1979,7 +2021,9 @@ def _read_sync_base_pair(prefix_dir: Path, sync_root: Path, slug: str) -> tuple[
         data = json.loads(state_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return "", ""
-    value = data.get(_sync_base_key(sync_root, slug)) if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return "", ""
+    value = _sync_base_entry(data, sync_root, slug)
     if isinstance(value, str):
         return value, value
     if isinstance(value, dict):
@@ -1990,12 +2034,31 @@ def _read_sync_base_pair(prefix_dir: Path, sync_root: Path, slug: str) -> tuple[
 
 
 def _link_key(sync_root: Path, game_dir: Path | None, game_name: str) -> str:
-    """Which installation a link belongs to: its game folder when known, else its name."""
+    """Legacy absolute-path link key (kept for N/N-1 interoperability)."""
     try:
         root = str(sync_root.resolve())
     except OSError:
         root = str(sync_root)
     return f"{root}|link|{game_dir if game_dir is not None else game_name}"
+
+
+def _portable_link_key(sync_root: Path, game_dir: Path | None, game_name: str) -> str:
+    """Mountpoint-independent link key (uses manifest uid when available, else full path/name)."""
+    ident: str
+    if game_dir is not None:
+        uid = ""
+        try:
+            from .manifest import find_manifest, read_manifest_fields
+
+            m = find_manifest(game_dir)
+            fields = read_manifest_fields(m) if m is not None else None
+            uid = str(fields.get("uid") or "") if fields else ""
+        except Exception:
+            uid = ""
+        ident = f"uid:{uid}" if uid else f"dir:{game_dir}"
+    else:
+        ident = f"name:{game_name}"
+    return f"v2link|{_sync_root_token(sync_root)}|{ident}"
 
 
 def _read_sync_link(prefix_dir: Path, sync_root: Path, game_dir: Path | None, game_name: str) -> tuple[str, str]:
@@ -2007,7 +2070,18 @@ def _read_sync_link(prefix_dir: Path, sync_root: Path, game_dir: Path | None, ga
         data = json.loads(state_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return "", ""
-    value = data.get(_link_key(sync_root, game_dir, game_name)) if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return "", ""
+    pkey = _portable_link_key(sync_root, game_dir, game_name)
+    lkey = _link_key(sync_root, game_dir, game_name)
+    value = data.get(pkey)
+    legacy = data.get(lkey)
+    if isinstance(value, dict):
+        mirror = value.get("legacy_mirror")
+        if isinstance(mirror, dict) and isinstance(legacy, dict) and legacy != mirror:
+            value = legacy
+    elif isinstance(legacy, dict):
+        value = legacy
     if not isinstance(value, dict):
         return "", ""
     slug, save_id = value.get("slug"), value.get("save_id")
@@ -2017,22 +2091,28 @@ def _read_sync_link(prefix_dir: Path, sync_root: Path, game_dir: Path | None, ga
 def _record_sync_link(
     prefix_dir: Path, sync_root: Path, game_dir: Path | None, game_name: str, slug: str, save_id: str,
 ) -> None:
-    """Remember which shared folder and history this installation uses (kept when it is renamed)."""
+    """Remember which shared folder and history this installation uses (kept when renamed/remounted)."""
     if not save_id or not prefix_dir.is_dir():
         return
     state_path = prefix_dir / _SYNC_BASE_FILE
     try:
         if state_path.is_symlink():
             return
-        data: dict[str, object] = {}
-        if state_path.is_file():
-            try:
-                loaded = json.loads(state_path.read_text(encoding="utf-8"))
-                data = loaded if isinstance(loaded, dict) else {}
-            except ValueError:
-                data = {}
-        data[_link_key(sync_root, game_dir, game_name)] = {"slug": slug, "save_id": save_id}
-        atomic_write_bytes(state_path, json.dumps(data, indent=2).encode("utf-8"))
+        with repo.game_lock(prefix_dir):
+            data: dict[str, object] = {}
+            if state_path.is_file():
+                try:
+                    loaded = json.loads(state_path.read_text(encoding="utf-8"))
+                    data = loaded if isinstance(loaded, dict) else {}
+                except ValueError:
+                    data = {}
+            legacy_entry = {"slug": slug, "save_id": save_id}
+            data[_portable_link_key(sync_root, game_dir, game_name)] = {
+                **legacy_entry,
+                "legacy_mirror": legacy_entry,
+            }
+            data[_link_key(sync_root, game_dir, game_name)] = legacy_entry
+            atomic_write_bytes(state_path, json.dumps(data, indent=2).encode("utf-8"))
     except OSError:
         logging.warning("Could not record the sync link of %s in %s", game_name, prefix_dir, exc_info=True)
 
@@ -2071,7 +2151,9 @@ def _read_sync_base_rev(prefix_dir: Path, sync_root: Path, slug: str) -> str:
         data = json.loads(state_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return ""
-    value = data.get(_sync_base_key(sync_root, slug)) if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return ""
+    value = _sync_base_entry(data, sync_root, slug)
     rev = value.get("rev") if isinstance(value, dict) else None
     return rev if isinstance(rev, str) else ""
 
@@ -2089,17 +2171,22 @@ def _record_sync_base(
     try:
         if state_path.is_symlink():
             return
-        data: dict[str, object] = {}
-        if state_path.is_file():
-            try:
-                loaded = json.loads(state_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    data = loaded
-            except ValueError:
-                data = {}
-        key = _sync_base_key(sync_root, slug)
-        data[key] = {"remote": digest, "local": local_digest or digest, "rev": rev_id}
-        atomic_write_bytes(state_path, json.dumps(data, indent=2).encode("utf-8"))
+        with repo.game_lock(prefix_dir):
+            data: dict[str, object] = {}
+            if state_path.is_file():
+                try:
+                    loaded = json.loads(state_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        data = loaded
+                except ValueError:
+                    data = {}
+            legacy_entry = {"remote": digest, "local": local_digest or digest, "rev": rev_id}
+            data[_sync_base_scoped_key(sync_root, slug)] = {
+                **legacy_entry,
+                "legacy_mirror": legacy_entry,
+            }
+            data[_sync_base_key(sync_root, slug)] = legacy_entry
+            atomic_write_bytes(state_path, json.dumps(data, indent=2).encode("utf-8"))
     except OSError:
         logging.warning("Could not record sync base for %s in %s", slug, prefix_dir, exc_info=True)
 
@@ -2136,7 +2223,7 @@ def push_game_saves(
     repo.open_sync_root(sync_root)  # never creates a missing (unmounted) folder
     slug, game_sync_dir, linked_save_id = _game_sync_folder(sync_root, game_name, prefix_dir, game_dir)
     game_sync_dir.mkdir(exist_ok=True)
-    with repo.game_lock(game_sync_dir), file_lock(game_sync_dir / ".sync.lock"):
+    with repo.game_lock(game_sync_dir):
         tmp_zip = repo.staging_file(game_sync_dir)
         try:
             with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -2146,6 +2233,10 @@ def push_game_saves(
                     tmp_zip.unlink(missing_ok=True)
                     return None
                 digest, fp_count, _ = repo.save_entries_digest(zf)
+                if fp_count == 0 and not reg_bytes:
+                    zf.close()
+                    tmp_zip.unlink(missing_ok=True)
+                    return None
                 # Decide the parents only now, right before publishing (the folder may have changed).
                 state = repo.scan_game_folder(game_sync_dir)
                 if not resolve_heads:
@@ -2170,7 +2261,14 @@ def push_game_saves(
                 zf.writestr(repo.REV_MANIFEST, repo.revision_manifest(
                     rev_id, parents, save_id, digest, fp_count, total_uncompressed, game_name, steam_appid,
                 ))
-            final = repo.publish_revision(game_sync_dir, tmp_zip, rev_id)
+            final = repo.publish_revision(
+                game_sync_dir,
+                tmp_zip,
+                rev_id,
+                max_entries=_RESTORE_MAX_ENTRIES,
+                max_file_bytes=_RESTORE_MAX_FILE_BYTES,
+                max_total_bytes=_RESTORE_MAX_TOTAL_BYTES,
+            )
         except BaseException:
             tmp_zip.unlink(missing_ok=True)
             raise
@@ -2318,7 +2416,7 @@ def pull_game_saves(
     rev_id picks one version when several conflict; without it there must be exactly one.
     """
     repo.open_sync_root(sync_root)
-    slug, game_sync_dir, _linked = _game_sync_folder(sync_root, game_name, prefix_dir, game_dir)
+    slug, game_sync_dir, linked_save_id = _game_sync_folder(sync_root, game_name, prefix_dir, game_dir)
     if not game_sync_dir.is_dir() or game_sync_dir.is_symlink():
         return 0, None
     with repo.game_lock(game_sync_dir):
@@ -2356,11 +2454,20 @@ def pull_game_saves(
                     raise repo.SyncRemoteChanged("The chosen shared version is no longer current; check again")
                 source = source_opt
             elif len(distinct) == 1:
+                problem = _identity_problem(state.heads(), linked_save_id, steam_appid)
+                if problem:
+                    raise repo.SyncRemoteChanged(problem)
                 source = distinct[0]
             else:
                 raise repo.SyncRemoteChanged("There are several shared versions of these saves; choose one")
             try:
-                copy = repo.verified_local_copy(source, repo.local_staging_dir())
+                copy = repo.verified_local_copy(
+                    source,
+                    repo.local_staging_dir(),
+                    max_entries=_RESTORE_MAX_ENTRIES,
+                    max_file_bytes=_RESTORE_MAX_FILE_BYTES,
+                    max_total_bytes=_RESTORE_MAX_TOTAL_BYTES,
+                )
             except repo.RevisionInvalid as exc:
                 raise RuntimeError(
                     f"Sync archive checksum mismatch for {game_name}: the shared version is incomplete "
@@ -2566,11 +2673,12 @@ def _restore_saves_archive(
     try:
         with zipfile.ZipFile(archive_path, "r") as zf:
             infolist = zf.infolist()
-            if len(infolist) > _RESTORE_MAX_ENTRIES:
+            payload_infos = [i for i in infolist if i.filename != repo.REV_MANIFEST]
+            if len(payload_infos) > _RESTORE_MAX_ENTRIES:
                 raise RuntimeError(
                     f"Sync archive exceeds maximum entry count ({_RESTORE_MAX_ENTRIES})"
                 )
-            if sum(max(0, info.file_size) for info in infolist) > _RESTORE_MAX_TOTAL_BYTES:
+            if sum(max(0, info.file_size) for info in payload_infos) > _RESTORE_MAX_TOTAL_BYTES:
                 raise RuntimeError(
                     f"Sync archive exceeds maximum uncompressed size ({_RESTORE_MAX_TOTAL_BYTES})"
                 )
@@ -2880,6 +2988,8 @@ def _plan_action(
         return "CONFLICT", f"{len(distinct)} different shared versions (made offline on different devices)"
     head = distinct[0]
     if not has_local:
+        if not head.legacy and head.file_count == 0:
+            return "NO_SAVES", "No local or remote saves found"
         return "PULL", "Remote sync archive available; no local saves"
     assert local_fp is not None
     if local_fp.digest == head.content_digest:
@@ -2918,7 +3028,7 @@ def preview_sync_operation(
     extra_dirs: ExtraDirs | None = None,
 ) -> SyncDryRunPreview:
     """Build a dry-run preview of files and registry entries for a sync operation."""
-    slug, _ = _resolve_game_slug_dir(sync_root, game_name, meta_file="meta.json", name_key="game_name")
+    slug, preview_dir, _ = _game_sync_folder(sync_root, game_name, prefix_dir, game_dir)
     if action:
         effective_action = action.strip().upper()
         reason = f"Requested {effective_action}"
@@ -2977,12 +3087,11 @@ def preview_sync_operation(
             )
             total_bytes += len(reg_bytes)
     elif effective_action == "PULL":
-        _, preview_dir = _resolve_game_slug_dir(sync_root, game_name, meta_file="meta.json", name_key="game_name")
         preview_heads = repo.scan_game_folder(preview_dir).distinct_heads() if preview_dir.is_dir() else []
         latest_zip = preview_heads[-1].path if preview_heads else preview_dir / "latest.zip"
         if latest_zip.is_file() and not latest_zip.is_symlink():
             with zipfile.ZipFile(latest_zip, "r") as zf:
-                infos = zf.infolist()
+                infos = [i for i in zf.infolist() if i.filename != repo.REV_MANIFEST]
                 if len(infos) > _RESTORE_MAX_ENTRIES:
                     raise ValueError(
                         f"Sync archive exceeds maximum entry count ({len(infos)} > {_RESTORE_MAX_ENTRIES})"

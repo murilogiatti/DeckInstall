@@ -306,7 +306,7 @@ jobs:
           path: build/nuitka-report.xml
 
   # The built AppImage on other distros (desktop libraries installed, as on a real desktop).
-  # Not a release gate: a failure here is a portability bug to look at, not a broken build.
+  # Release gate: a failure here blocks publishing the tag release.
   appimage-distros:
     needs: build-appimage
     runs-on: ubuntu-22.04
@@ -335,9 +335,9 @@ jobs:
           QT_QPA_PLATFORM=offscreen timeout 60s "./$APPIMAGE" --appimage-extract-and-run --smoke-test
           "./$APPIMAGE" --appimage-extract-and-run --doctor || test $? -le 2
 
-  # Tag only: publishes the AppImage once the tests passed (here or on the reused run) and it was built.
+  # Tag only: publishes the AppImage once the tests, build and distro smokes passed (here or on the reused run).
   release:
-    needs: [plan, validate-python, build-appimage]
+    needs: [plan, validate-python, build-appimage, appimage-distros]
     if: >-
       always() && startsWith(github.ref, 'refs/tags/v') && needs.plan.result == 'success'
       && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')

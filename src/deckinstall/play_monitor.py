@@ -593,9 +593,12 @@ class PlayMonitor(QObject):
         pids = set(run.pids) | self.scan(run.watch)
         if run.proc is not None and run.proc.state() != QProcess.ProcessState.NotRunning:
             pid = int(run.proc.processId())
-            try:
-                os.killpg(pid, signal.SIGTERM)
-            except OSError:
+            if pid > 0:
+                try:
+                    os.killpg(pid, signal.SIGTERM)
+                except OSError:
+                    run.proc.terminate()
+            else:
                 run.proc.terminate()
         for pid in pids:
             try:
@@ -825,9 +828,13 @@ class PlayMonitor(QObject):
                 if old:  # Proton is waiting for the old instance: this launch never shows anything
                     self._fail(key, tr("play.blocked_by_old", pids=", ".join(map(str, sorted(old)))))
                     if run.proc is not None and run.proc.state() != QProcess.ProcessState.NotRunning:
-                        try:
-                            os.killpg(int(run.proc.processId()), signal.SIGTERM)
-                        except OSError:
+                        pid = int(run.proc.processId())
+                        if pid > 0:
+                            try:
+                                os.killpg(pid, signal.SIGTERM)
+                            except OSError:
+                                run.proc.terminate()
+                        else:
                             run.proc.terminate()
                 else:  # the .exe never showed under its name (a launcher exe): trust our process
                     run.state = RUNNING

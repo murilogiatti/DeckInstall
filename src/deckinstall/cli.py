@@ -7,6 +7,7 @@ import logging
 import logging.handlers
 import os
 import sys
+import threading
 from pathlib import Path
 from typing import NoReturn
 
@@ -16,6 +17,26 @@ _MAX_FAULTS_LOG_BYTES = 2 * 1024 * 1024
 _LOG_CONFIGURED = False
 
 
+class _PrivateRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """RotatingFileHandler that keeps log files owner-only (0600)."""
+
+    def _open(self):
+        stream = super()._open()
+        try:
+            os.chmod(self.baseFilename, 0o600)
+        except OSError:
+            pass
+        return stream
+
+    def doRollover(self) -> None:
+        super().doRollover()
+        for suffix in ("", *(f".{i}" for i in range(1, self.backupCount + 1))):
+            try:
+                os.chmod(f"{self.baseFilename}{suffix}", 0o600)
+            except OSError:
+                pass
+
+
 def _data_log_dir() -> Path:
     xdg = os.environ.get("XDG_DATA_HOME", "").strip()
     base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share"
@@ -23,7 +44,7 @@ def _data_log_dir() -> Path:
 
 
 def configure_logging() -> None:
-    """Configure rotating file logging, bounded faulthandler log and excepthook once."""
+    """Configure rotating file logging, bounded faulthandler log and excepthooks once."""
     global _LOG_CONFIGURED
     if _LOG_CONFIGURED:
         return
@@ -41,11 +62,19 @@ def configure_logging() -> None:
             ):
                 prev = log_dir / "deckinstall-faults.log.1"
                 os.replace(faults_file, prev)
+                try:
+                    os.chmod(prev, 0o600)
+                except OSError:
+                    pass
         except OSError:
             pass
         fault_fh = faults_file.open("a", encoding="utf-8")
+        try:
+            os.chmod(faults_file, 0o600)
+        except OSError:
+            pass
         faulthandler.enable(file=fault_fh, all_threads=True)
-        handler = logging.handlers.RotatingFileHandler(
+        handler = _PrivateRotatingFileHandler(
             log_file, maxBytes=1_048_576, backupCount=2, encoding="utf-8"
         )
         handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
@@ -57,7 +86,23 @@ def configure_logging() -> None:
         logging.exception("Uncaught exception", exc_info=(exc_type, exc_value, exc_tb))
         sys.__excepthook__(exc_type, exc_value, exc_tb)
 
+    def _thread_excepthook(args: threading.ExceptHookArgs) -> None:
+        if args.exc_type is SystemExit:
+            return
+        exc_info = (
+            (args.exc_type, args.exc_value, args.exc_traceback)
+            if args.exc_value is not None
+            else None
+        )
+        logging.exception(
+            "Uncaught exception in thread %s",
+            args.thread.name if args.thread is not None else "<unknown>",
+            exc_info=exc_info,
+        )
+        threading.__excepthook__(args)
+
     sys.excepthook = _excepthook
+    threading.excepthook = _thread_excepthook
 
 
 def run(argv: list[str] | None = None) -> NoReturn:

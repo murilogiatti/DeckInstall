@@ -42,8 +42,8 @@ def shorten_cpu(model: str) -> str:
 def shorten_gpu(name: str) -> str:
     """'GeForce RTX 3050 Mobile' -> 'RTX-3050'; 'AMD Custom GPU 0932' -> 'GPU-0932'; 'Radeon RX 6600M' -> 'RX-6600M'."""
     name = name.split("/")[-1]
-    if m := re.search(r"\b(RTX|GTX|GT|RX)\s*(\d{3,4}\w*)(?:\s+(Ti|Super|XT)\b)?", name, re.I):
-        extra = f"-{m.group(3)}" if m.group(3) else ""
+    if m := re.search(r"\b(RTX|GTX|GT|RX)\s*(\d{3,4}\w*)(?:\s+(Ti\s+Super|Ti|Super|XTX|XT|GRE)\b)?", name, re.I):
+        extra = f"-{m.group(3).replace(' ', '-')}" if m.group(3) else ""
         return _tidy(f"{m.group(1).upper()}-{m.group(2)}{extra}")
     if m := re.search(r"Custom\s+GPU\s+(\w+)", name, re.I):
         return _tidy(f"GPU-{m.group(1)}")
@@ -68,9 +68,16 @@ def cpu_short_name() -> str:
 
 def _gpus() -> list[tuple[str, str]]:
     """(PCI address, model) of each display controller from lspci, in bus order."""
+    from .fsutil import clean_child_env
+
     try:
         out = subprocess.run(
-            ["lspci", "-D", "-mm"], capture_output=True, text=True, timeout=3, check=False
+            ["lspci", "-D", "-mm"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+            env=clean_child_env(),
         ).stdout
     except (OSError, subprocess.TimeoutExpired):
         return []

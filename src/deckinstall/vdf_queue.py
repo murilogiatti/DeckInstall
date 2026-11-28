@@ -261,8 +261,12 @@ class VdfEditQueue:
         with ExitStack() as locks:
             for anchor in sorted(anchors):
                 locks.enter_context(_steam_transaction_lock(anchor))
-            if steam_running is not None and steam_running():
-                return BatchApplyResult(applied=0, errors=[], steam_running=True)
+            if steam_running is not None:
+                from .steam_paths import invalidate_process_cache
+
+                invalidate_process_cache()
+                if steam_running():
+                    return BatchApplyResult(applied=0, errors=[], steam_running=True)
             locks.enter_context(_vdf_batch_backup_scope())
             _backup_file(paths.shortcuts_vdf)
             _backup_file(paths.config_vdf)

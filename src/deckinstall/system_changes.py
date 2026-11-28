@@ -27,13 +27,20 @@ def ledger_path() -> Path:
     return base / "DeckInstall" / "system-changes.json"
 
 
-def _read(path: Path) -> list[dict[str, Any]]:
+def _read(path: Path, *, preserve_corrupt: bool = False) -> list[dict[str, Any]]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return []
     except (OSError, ValueError) as exc:
         logging.warning("system-changes.json unreadable (%s); starting a new one", exc)
+        if preserve_corrupt and path.is_file() and not path.is_symlink():
+            backup = path.with_name(f"{path.name}.corrupt.{int(time.time())}.bak")
+            try:
+                os.replace(path, backup)
+                logging.warning("Preserved unreadable system-changes ledger at %s", backup)
+            except OSError:
+                pass
         return []
     items = data.get("changes") if isinstance(data, dict) else None
     return [c for c in items if isinstance(c, dict)] if isinstance(items, list) else []
@@ -52,7 +59,10 @@ def record_change(kind: str, target: str, undo: str, *, needs_root: bool, detail
     path = ledger_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with file_lock(path.with_name(path.name + ".lock")):
-        changes = [c for c in _read(path) if not (c.get("kind") == kind and c.get("target") == target)]
+        changes = [
+            c for c in _read(path, preserve_corrupt=True)
+            if not (c.get("kind") == kind and c.get("target") == target)
+        ]
         changes.append({
             "kind": kind,
             "target": target,

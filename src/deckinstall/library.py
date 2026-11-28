@@ -384,14 +384,23 @@ def record_game(lib_root: Path, uid: str, name: str, game_dir: Path) -> None:
         if data is None:
             return
         rel = game_dir.resolve().relative_to(lib_root.resolve()).as_posix()
-        games = [g for g in data.get("games") or [] if isinstance(g, dict) and g.get("id") != uid]
-        games.append({"id": uid, "name": name, "dir": rel})
+        existing: dict[str, Any] = {}
+        games: list[dict[str, Any]] = []
+        for g in data.get("games") or []:
+            if not isinstance(g, dict):
+                continue
+            if g.get("id") == uid:
+                existing = dict(g)
+            else:
+                games.append(g)
+        existing.update({"id": uid, "name": name, "dir": rel})
+        games.append(existing)
         games.sort(key=lambda g: str(g.get("name", "")).lower())
         data["games"] = games
         _write_json(lib_root / LIBRARY_FILE, data)
-    lib = library_for_path(game_dir)
-    if lib is not None:
-        _remember(lib, data)
+        lib = library_for_path(game_dir)
+        if lib is not None:
+            _remember(lib, data)
 
 
 def forget_game(lib_root: Path, uid: str) -> None:
@@ -407,15 +416,15 @@ def forget_game(lib_root: Path, uid: str) -> None:
             return
         data["games"] = games
         _write_json(lib_root / LIBRARY_FILE, data)
-    try:
-        with _registry_lock():
-            reg = _load_registry()
-            entry = reg["libraries"].get(str(data["id"]))
-            if isinstance(entry, dict):
-                entry["games"] = games
-                _write_json(registry_path(), reg)
-    except OSError as exc:
-        logging.warning("Could not update library registry: %s", exc)
+        try:
+            with _registry_lock():
+                reg = _load_registry()
+                entry = reg["libraries"].get(str(data["id"]))
+                if isinstance(entry, dict):
+                    entry["games"] = games
+                    _write_json(registry_path(), reg)
+        except OSError as exc:
+            logging.warning("Could not update library registry: %s", exc)
 
 
 def list_unavailable_games(libraries: list[Library] | None = None) -> list[dict[str, str]]:

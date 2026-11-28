@@ -26,6 +26,7 @@ GITHUB_RELEASES_URL = "https://github.com/murilogiatti/DeckInstall/releases"
 
 _CHUNK_SIZE = 65536
 _MAX_CHECKSUM_BYTES = 512 * 1024
+_MAX_APPIMAGE_BYTES = 512 * 1024 * 1024  # 512 MiB hard cap on downloaded AppImage stream
 _ALLOWED_URL_HOSTS = frozenset(
     {
         "api.github.com",
@@ -331,9 +332,11 @@ def _replace_appimage(
                 for chunk in resp.iter_content(chunk_size=_CHUNK_SIZE):
                     if not chunk:
                         continue
+                    downloaded += len(chunk)
+                    if downloaded > _MAX_APPIMAGE_BYTES:
+                        raise RuntimeError(f"AppImage download exceeds {_MAX_APPIMAGE_BYTES} bytes limit")
                     tmp_file.write(chunk)
                     hasher.update(chunk)
-                    downloaded += len(chunk)
                     if progress_cb is not None and total_size > 0:
                         percent = min(100, int(downloaded * 100 / total_size))
                         if percent != last_percent:

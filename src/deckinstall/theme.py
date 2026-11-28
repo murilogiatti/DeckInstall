@@ -384,7 +384,14 @@ def _check_mark_png() -> str:
 def indicator_qss(tokens: Mapping[str, str], check_png: str) -> str:
     """Check boxes drawn by the stylesheet: the platform style drew an unchecked box with ~1.1:1
     contrast on the dark cards. The border uses the muted text color (>= 3:1 on both themes)."""
-    image = f"image: url({check_png});" if check_png else ""
+    if check_png:
+        if any(ch in check_png for ch in (" ", "(", ")", '"', "'")):
+            escaped = check_png.replace("\\", "\\\\").replace('"', '\\"')
+            image = f'image: url("{escaped}");'
+        else:
+            image = f"image: url({check_png});"
+    else:
+        image = ""
     return f"""
 QCheckBox::indicator, QAbstractItemView::indicator {{
     width: 16px; height: 16px;

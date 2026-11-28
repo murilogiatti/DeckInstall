@@ -683,17 +683,19 @@ def _read_processes(proc_root: Path | None = None) -> dict[int, tuple[str, int]]
             text = Path(entry.path, "status").read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        name, ppid, owner = "", 0, ""
+        name, ppid, owner, state = "", 0, "", ""
         for line in text.splitlines():
             key, _, value = line.partition(":")
             if key == "Name":
                 name = value.strip()
+            elif key == "State":
+                state = value.strip()[:1]
             elif key == "PPid":
                 ppid = int(value.strip() or 0)
             elif key == "Uid":
                 fields = value.split()
                 owner = fields[1] if len(fields) > 1 else (fields[0] if fields else "")
-        if owner == uid and name:
+        if owner == uid and name and state not in ("Z", "X"):
             procs[int(entry.name)] = (name, ppid)
     return procs
 
@@ -744,6 +746,8 @@ def is_gamescope_session() -> bool:
     return _cached("gamescope", lambda: _gamescope_from_processes(_read_processes()))
 
 
-def is_steam_running() -> bool:
+def is_steam_running(*, fresh: bool = False) -> bool:
     """Return True if a Steam client process of this user is currently running."""
+    if fresh:
+        invalidate_process_cache()
     return _cached("steam", lambda: any(comm == "steam" for comm, _ in _read_processes().values()))

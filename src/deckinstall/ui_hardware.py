@@ -96,5 +96,13 @@ def refresh_hardware_card(win: MainWindow) -> None:
         win.lbl_hardware_notes.setText("\n".join(notes))
         win._hardware_form.setRowVisible(win.lbl_hardware_notes, bool(notes))
 
+    def _failed(err: str) -> None:
+        if win._closing_pending:
+            return
+        win.lbl_hardware.setText("—")
+        win.lbl_hardware.setToolTip(err)
+        win._hardware_form.setRowVisible(win.lbl_hardware_notes, False)
+
     worker.finished_ok.connect(_done)
+    worker.failed.connect(_failed)
     worker.start()

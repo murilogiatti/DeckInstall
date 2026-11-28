@@ -241,11 +241,15 @@ def bulk_proton_dialog(
     win: MainWindow, *, preferred_tool: str = "", on_close: Callable[[], None] | None = None,
 ) -> None:
     """Open the batch Proton dialog (load off the UI thread)."""
+    if getattr(win, "_bulk_proton_loading", False):
+        return
+    win._bulk_proton_loading = True  # type: ignore[attr-defined]
     win.status_label.setText(tr("proton_bulk.loading"))
     worker = _LoadWorker(win.paths)
     win._track_worker(worker)
 
     def _loaded(res: object) -> None:
+        win._bulk_proton_loading = False  # type: ignore[attr-defined]
         win.status_label.setText(tr("status.ready"))
         if win._closing_pending or not isinstance(res, tuple) or len(res) != 4:
             return
@@ -258,6 +262,7 @@ def bulk_proton_dialog(
             on_close()
 
     def _failed(err: str) -> None:
+        win._bulk_proton_loading = False  # type: ignore[attr-defined]
         win.status_label.setText(tr("status.ready"))
         if not win._closing_pending:
             QMessageBox.critical(_dialog_parent(win), __app_name__, tr("proton.error", err=err))

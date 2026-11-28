@@ -141,8 +141,10 @@ def render_updates(win: MainWindow) -> None:
         grid.addWidget(QLabel(versions), row, 1)
         grid.addWidget(status_lbl, row, 2)
         if comp == APP and (entry["update"] or entry["reason"]) and entry["info"] is not None:
-            url = entry["info"].html_url or GITHUB_RELEASES_URL
-            link = QLabel(f'<a href="{url}">{tr("updates.release_notes")}</a>')
+            import html
+
+            url = html.escape(entry["info"].html_url or GITHUB_RELEASES_URL, quote=True)
+            link = QLabel(f'<a href="{url}">{html.escape(tr("updates.release_notes"))}</a>')
             link.setOpenExternalLinks(True)
             grid.addWidget(link, row, 3)
         win._update_checks[comp] = check

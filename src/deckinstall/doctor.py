@@ -43,8 +43,12 @@ def _check(name: str, status: str, detail: str) -> dict[str, str]:
 
 
 def _run(cmd: list[str], timeout: float = 5) -> tuple[int, str]:
+    from .fsutil import clean_child_env
+
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout, check=False, env=clean_child_env()
+        )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return -1, str(exc)
     return proc.returncode, (proc.stdout + proc.stderr).strip()
@@ -293,9 +297,14 @@ def _private_words(accounts: bool = True) -> list[tuple[str, str]]:
     from pathlib import Path
 
     pairs: list[tuple[str, str]] = []
-    home = str(Path.home())
-    if home not in ("", "/"):
-        pairs.append((home, "~"))
+    home_path = Path.home()
+    for candidate_home in {str(home_path), str(home_path.resolve())}:
+        if candidate_home not in ("", "/"):
+            pairs.append((candidate_home, "~"))
+            if candidate_home.startswith("/home/"):
+                pairs.append(("/var" + candidate_home, "~"))
+            elif candidate_home.startswith("/var/home/"):
+                pairs.append((candidate_home[4:], "~"))
     try:
         if not accounts:
             raise LookupError
@@ -318,7 +327,7 @@ def _private_words(accounts: bool = True) -> list[tuple[str, str]]:
 
 
 def mask_text(text: str, words: list[tuple[str, str]] | None = None) -> str:
-    """The report with home paths, user/host names and Steam accounts replaced by placeholders."""
+    """The report with home paths, user/host names, media labels and Steam IDs replaced by placeholders."""
     import re
 
     for value, label in (words if words is not None else _private_words()):
@@ -326,6 +335,12 @@ def mask_text(text: str, words: list[tuple[str, str]] | None = None) -> str:
             text = re.sub(rf"(?<!\w){re.escape(value)}(?!\w)", label, text)
         else:
             text = text.replace(value, label)
+    # Mask user and volume labels under removable media mountpoints (/run/media/<user>/<volume>/...).
+    text = re.sub(
+        r"(?:^|(?<=[\s\"'(]))(/run/media|/media)/(?!mmcblk\d|sd[a-z]|nvme\d)[^/\s]+/[^/\n]+?(?=/|\s|\[|\"|'|\)|$)",
+        r"\1/<user>/<volume>",
+        text,
+    )
     return re.sub(r"\b7656119\d{10}\b", "<steamid>", text)  # 64-bit Steam IDs
 
 

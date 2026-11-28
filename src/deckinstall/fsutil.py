@@ -301,12 +301,12 @@ def is_within(path: Path, parent: Path, *, strict: bool = False) -> bool:
         return False
 
 
-def remove_path_or_tree(path: Path) -> None:
+def remove_path_or_tree(path: Path, *, ignore_errors: bool = True) -> None:
     """Remove a file/symlink or a whole directory tree (a symlink is unlinked, never followed)."""
     if path.is_symlink() or path.is_file():
         path.unlink(missing_ok=True)
     elif path.exists():
-        _rmtree_force(path, ignore_errors=True)
+        _rmtree_force(path, ignore_errors=ignore_errors)
 
 
 def prune_empty_parents(path: Path, roots: list[Path]) -> None:
@@ -385,13 +385,35 @@ def _copytree_portable(src: Path, dst: Path) -> None:
     _copy_dir(src, dst)
 
 
+def sync_filesystem(path: Path) -> None:
+    """Flush dirty buffers of the filesystem containing *path* (Linux syncfs with os.sync fallback)."""
+    import ctypes
+
+    fd = os.open(str(path), os.O_RDONLY)
+    try:
+        try:
+            libc = ctypes.CDLL("libc.so.6", use_errno=True)
+            rc = libc.syncfs(fd)
+            if rc != 0:
+                err = ctypes.get_errno()
+                raise OSError(err, os.strerror(err), str(path))
+            return
+        except (OSError, AttributeError) as exc:
+            if isinstance(exc, OSError) and exc.errno not in (None, errno.ENOSYS):
+                raise
+        os.sync()
+    finally:
+        os.close(fd)
+
+
 def move_dir_safely(src: Path, dst: Path) -> None:
     """Move a directory without ever leaving the only full copy at risk.
 
-    Same filesystem: atomic rename. Across filesystems: copy everything first, and only
-    then publish the destination and delete the source. A copy failure leaves the source
-    and destination untouched. A failure while deleting the source is only logged: the
-    destination is already complete, so leftovers are preferable to data loss.
+    Same filesystem: atomic rename. Across filesystems: copy everything first, publish
+    the destination, flush the target filesystem via syncfs(), and only then delete the
+    source. A copy or flush failure leaves the source untouched. A failure while deleting
+    the source is only logged: the destination is already complete, so leftovers are
+    preferable to data loss.
     """
     try:
         os.rename(src, dst)
@@ -412,6 +434,7 @@ def move_dir_safely(src: Path, dst: Path) -> None:
         os.replace(staged, dst)
     finally:
         _rmtree_force(stage_dir, ignore_errors=True)
+    sync_filesystem(dst.parent)
     try:
         _rmtree_force(src)
     except OSError:
@@ -469,7 +492,12 @@ def copy_or_move_dir_contents(src_dir: Path, dst_dir: Path, move: bool) -> None:
                         if exc.errno != errno.EXDEV:
                             raise
                         if item.is_symlink():
-                            os.symlink(os.readlink(item), target)
+                            try:
+                                os.symlink(os.readlink(item), target)
+                            except OSError as link_exc:
+                                if link_exc.errno not in _NON_UNIX_PERM_ERRNOS:
+                                    raise
+                                logging.warning("Skipping symlink %s on non-Unix filesystem", item)
                         else:
                             atomic_copy_file(item, target)
                         item.unlink()

@@ -7,8 +7,8 @@ launchers (prefixes left by other game launchers) and game caches/logs.
 
 from __future__ import annotations
 
+import logging
 import os
-import shutil
 import threading
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -38,7 +38,7 @@ class CleanupCandidate:
 
 
 # Imported after CleanupCandidate: steam_vdf re-exports it and may import this module mid-load.
-from .fsutil import desktop_exec_tokens, file_sha256  # noqa: E402
+from .fsutil import _rmtree_force, desktop_exec_tokens, file_sha256  # noqa: E402
 from .manifest import find_manifest  # noqa: E402
 from .steam_paths import SteamPaths, _read_compat_tool_id, dir_size_bytes  # noqa: E402
 from .steam_vdf import (  # noqa: E402
@@ -244,6 +244,7 @@ class _ScanContext:
                 *list_standalone_games(self.games_dir),
                 *list_standalone_games(self.home / "DeckInstall" / "Games"),
             ]
+        self.external_scan_failed = False
         self.standalone_prefix_paths = self._protected_standalone_prefixes()
         self.active_external_prefixes = self._active_external_prefixes()
         if extra_external_roots is not None:
@@ -362,16 +363,18 @@ class _ScanContext:
                     for val in (raw_pfx, data.get("prefix")):
                         if isinstance(val, str) and val.strip():
                             _add_prefix(_expand_home(val, self.home))
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.warning("Cleanup: failed to scan external launchers; suppressing external prefix deletion: %s", exc)
+            self.external_scan_failed = True
         try:
             from .adopt import _scan_hydra
 
             for cand in _scan_hydra(self.home):
                 if cand.prefix_dir is not None:
                     _add_prefix(cand.prefix_dir)
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.warning("Cleanup: failed to scan Hydra prefixes; suppressing external prefix deletion: %s", exc)
+            self.external_scan_failed = True
         return active
 
     def _protected_standalone_prefixes(self) -> set[Path]:
@@ -614,6 +617,8 @@ def _scan_prefix_roots(ctx: _ScanContext, standalone: bool) -> Iterator[_Found]:
 
 
 def _find_launcher_prefixes(ctx: _ScanContext) -> Iterator[_Found]:
+    if ctx.external_scan_failed:
+        return iter(())
     return _scan_prefix_roots(ctx, standalone=False)
 
 
@@ -1132,7 +1137,7 @@ def delete_cleanup_candidates_checked(
 
                     remove_compat_tool(item.path, managed_only=True)
                 elif item.path.is_dir() and not item.path.is_symlink():
-                    shutil.rmtree(item.path)
+                    _rmtree_force(item.path)
                     if fresh.category == "Prefix Cache" and item.path.name.lower() == "temp":
                         item.path.mkdir(parents=True, exist_ok=True)
                 else:

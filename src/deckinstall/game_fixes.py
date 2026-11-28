@@ -18,6 +18,7 @@ import ast
 import csv
 import io
 import logging
+import os
 import re
 import shlex
 import shutil
@@ -123,6 +124,14 @@ def local_protonfixes(candidates: Iterable[Path]) -> Path | None:
     return None
 
 
+_MAX_EXTRACTED_BYTES = 64 * 1024 * 1024
+_ALLOWED_PROTONFIXES_HOSTS = frozenset({
+    "github.com",
+    "codeload.github.com",
+    "objects.githubusercontent.com",
+})
+
+
 def refresh_protonfixes(
     cache: Path | None = None,
     url: str = PROTONFIXES_URL,
@@ -131,6 +140,8 @@ def refresh_protonfixes(
 ) -> Path | None:
     """Download the protonfixes archive when the cached copy is older than a week; return the
     folder (the old copy when the download fails, None when there is none)."""
+    from .fsutil import file_lock
+
     cache = cache or protonfixes_cache_dir()
     stamp = cache / ".fetched"
     try:
@@ -139,32 +150,75 @@ def refresh_protonfixes(
         fresh = False
     if fresh and (cache / "gamefixes-steam").is_dir():
         return cache
-    try:
-        request = urllib.request.Request(url, headers={"User-Agent": "DeckInstall"})
-        with opener(request, timeout=20) as response:  # type: ignore[attr-defined]
-            data = response.read(_MAX_ARCHIVE_BYTES + 1)
-        if len(data) > _MAX_ARCHIVE_BYTES:
-            raise ValueError("protonfixes archive too large")
-        staging = cache.with_name(cache.name + ".new")
-        shutil.rmtree(staging, ignore_errors=True)
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
-            for member in archive.getmembers():
-                match = _ARCHIVE_MEMBER.match(member.name)
-                if not match or not member.isfile():  # only plain files at known places
-                    continue
-                target = staging / match.group(1)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                source = archive.extractfile(member)
-                if source is not None:
-                    target.write_bytes(source.read())
-        if not (staging / "gamefixes-steam").is_dir():
-            raise ValueError("unexpected protonfixes archive")
-        atomic_write_text(staging / ".fetched", str(now or time.time()))
-        shutil.rmtree(cache, ignore_errors=True)
-        staging.rename(cache)
-    except Exception as exc:  # offline, GitHub down, a changed layout: keep what we have
-        logging.info("protonfixes not refreshed: %s", exc)
-        shutil.rmtree(cache.with_name(cache.name + ".new"), ignore_errors=True)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    with file_lock(cache.with_name(cache.name + ".lock")):
+        staging: Path | None = None
+        backup: Path | None = None
+        try:
+            if opener is urllib.request.urlopen:
+                from .runtime_manager import _request_with_validated_redirects
+
+                with _request_with_validated_redirects(
+                    url,
+                    allowed_hosts=_ALLOWED_PROTONFIXES_HOSTS,
+                    headers={"User-Agent": "DeckInstall"},
+                    timeout=20.0,
+                    stream=True,
+                    label="protonfixes",
+                ) as resp:
+                    resp.raise_for_status()
+                    buf = bytearray()
+                    for chunk in resp.iter_content(chunk_size=65536):
+                        if chunk:
+                            buf.extend(chunk)
+                            if len(buf) > _MAX_ARCHIVE_BYTES:
+                                raise ValueError("protonfixes archive too large")
+                    data = bytes(buf)
+            else:
+                request = urllib.request.Request(url, headers={"User-Agent": "DeckInstall"})
+                with opener(request, timeout=20) as response:  # type: ignore[attr-defined]
+                    data = response.read(_MAX_ARCHIVE_BYTES + 1)
+                if len(data) > _MAX_ARCHIVE_BYTES:
+                    raise ValueError("protonfixes archive too large")
+            staging = cache.with_name(f"{cache.name}.new.{os.getpid()}")
+            shutil.rmtree(staging, ignore_errors=True)
+            extracted_bytes = 0
+            with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+                for member in archive.getmembers():
+                    match = _ARCHIVE_MEMBER.match(member.name)
+                    if not match or not member.isfile():  # only plain files at known places
+                        continue
+                    extracted_bytes += max(0, member.size)
+                    if extracted_bytes > _MAX_EXTRACTED_BYTES:
+                        raise ValueError("protonfixes extracted content too large")
+                    target = staging / match.group(1)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    source = archive.extractfile(member)
+                    if source is not None:
+                        content = source.read(_MAX_EXTRACTED_BYTES + 1)
+                        if len(content) > _MAX_EXTRACTED_BYTES:
+                            raise ValueError("protonfixes file too large")
+                        target.write_bytes(content)
+            if not (staging / "gamefixes-steam").is_dir():
+                raise ValueError("unexpected protonfixes archive")
+            atomic_write_text(staging / ".fetched", str(now or time.time()))
+            if cache.exists():
+                backup = cache.with_name(f"{cache.name}.old.{os.getpid()}")
+                shutil.rmtree(backup, ignore_errors=True)
+                os.replace(cache, backup)
+            try:
+                os.replace(staging, cache)
+                staging = None
+            except OSError:
+                if backup is not None and backup.exists() and not cache.exists():
+                    os.replace(backup, cache)
+                raise
+            if backup is not None:
+                shutil.rmtree(backup, ignore_errors=True)
+        except Exception as exc:  # offline, GitHub down, a changed layout: keep what we have
+            logging.info("protonfixes not refreshed: %s", exc)
+            if staging is not None:
+                shutil.rmtree(staging, ignore_errors=True)
     return cache if (cache / "gamefixes-steam").is_dir() else None
 
 
@@ -296,10 +350,17 @@ def umu_fixes(path: Path | None, game_dir: Path | None = None) -> list[Fix]:
 # --- Applying them to the launch options ---------------------------------------------------------
 
 
+def _format_external_fix_env(key: str, val: str) -> str:
+    """Format an env assignment from an external fix (umu-protonfixes) as a literal value."""
+    if not val:
+        return f"{key}="
+    return f"{key}={shlex.quote(val)}"
+
+
 def apply_fixes(opts: str, winedll: str, fixes: Iterable[Fix]) -> tuple[str, str]:
     """Add env, argument, DLL and compat fixes to the launch options (and WINEDLLOVERRIDES);
     advanced items are not options and are left out."""
-    from .steam_vdf import _format_launch_token, merge_winedlloverride
+    from .steam_vdf import _SHELL_OPS, _format_launch_token, merge_winedlloverride
 
     try:
         tokens = shlex.split(opts) if opts.strip() else []
@@ -310,15 +371,21 @@ def apply_fixes(opts: str, winedll: str, fixes: Iterable[Fix]) -> tuple[str, str
     cmd = tokens.index("%command%")
     before, after = tokens[:cmd], tokens[cmd + 1:]
     env: dict[str, str] = {}
+    new_args: list[str] = []
     for fix in fixes:
         if fix.kind == "env":
             key, _, value = fix.value.partition("=")
-            env[key] = value
+            if key and key.isidentifier():
+                env[key] = value
         elif fix.kind == "compat":
             env.setdefault("STEAM_COMPAT_CONFIG", "")
             env["STEAM_COMPAT_CONFIG"] = ",".join(filter(None, (env["STEAM_COMPAT_CONFIG"], fix.value)))
-        elif fix.kind == "arg" and fix.value not in after:
-            after.append(fix.value)
+        elif fix.kind == "arg":
+            arg_val = fix.value
+            if not arg_val or arg_val in _SHELL_OPS or arg_val.startswith((">", "<")):
+                continue
+            if arg_val not in after and arg_val not in new_args:
+                new_args.append(arg_val)
         elif fix.kind == "dll":
             name, _, order = fix.value.partition("=")
             winedll = merge_winedlloverride(winedll, name, order) if order else winedll
@@ -329,7 +396,9 @@ def apply_fixes(opts: str, winedll: str, fixes: Iterable[Fix]) -> tuple[str, str
     # Variables first, then wrappers such as gamemoderun (a variable after a wrapper would be
     # passed to it as an argument).
     first_wrapper = next((i for i, t in enumerate(before) if not _ENV_TOKEN.match(t)), len(before))
-    old_env = [t for t in before[:first_wrapper] if t.partition("=")[0] not in env]
-    new_env = [f"{k}={v}" for k, v in env.items()]
-    tokens = [*old_env, *new_env, *before[first_wrapper:], "%command%", *after]
-    return " ".join(_format_launch_token(t) for t in tokens), winedll
+    old_env = [_format_launch_token(t) for t in before[:first_wrapper] if t.partition("=")[0] not in env]
+    new_env = [_format_external_fix_env(k, v) for k, v in env.items()]
+    wrappers = [_format_launch_token(t) for t in before[first_wrapper:]]
+    existing_after = [_format_launch_token(t) for t in after]
+    quoted_new_args = [shlex.quote(a) for a in new_args]
+    return " ".join([*old_env, *new_env, *wrappers, "%command%", *existing_after, *quoted_new_args]), winedll

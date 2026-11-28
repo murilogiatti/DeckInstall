@@ -13,7 +13,7 @@ import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 
-from .fsutil import is_within
+from .fsutil import clean_child_env, is_within
 from .steam_paths import STEAM_FLATPAK, steam_variant
 
 FLATPAK_APP_ID = "com.valvesoftware.Steam"
@@ -21,7 +21,7 @@ FLATPAK_APP_ID = "com.valvesoftware.Steam"
 
 def _run(cmd: list[str]) -> str:
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False, env=clean_child_env())
     except (OSError, subprocess.TimeoutExpired) as exc:
         logging.debug("%s failed: %s", cmd[0], exc)
         return ""
@@ -125,7 +125,7 @@ def grant_flatpak_access(folders: Iterable[Path]) -> tuple[bool, str]:
         return True, ""
     cmd = ["flatpak", "override", "--user", *args, FLATPAK_APP_ID]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False, env=clean_child_env())
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, str(exc)
     return proc.returncode == 0, (proc.stdout + proc.stderr).strip()
@@ -138,7 +138,7 @@ def revoke_flatpak_access(folders: Iterable[Path]) -> tuple[bool, str]:
         return True, ""
     cmd = ["flatpak", "override", "--user", *args, FLATPAK_APP_ID]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False, env=clean_child_env())
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, str(exc)
     return proc.returncode == 0, (proc.stdout + proc.stderr).strip()

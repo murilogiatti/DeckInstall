@@ -44,6 +44,9 @@ REVS_DIR = "revs"
 STAGING_DIR = ".staging"
 REV_MANIFEST = "deckinstall-revision.json"
 _MANIFEST_MAX = 64 * 1024
+_DEFAULT_MAX_ENTRIES = 20_000
+_DEFAULT_MAX_FILE_BYTES = 512 * 1024 * 1024
+_DEFAULT_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
 LEGACY_ZIP = "latest.zip"
 LEGACY_META = "meta.json"
 LEGACY_PREFIX = "legacy-"
@@ -192,6 +195,20 @@ def is_new_sync_root(sync_root: Path) -> bool:
     return sync_root.is_dir() or (sync_root.parent.is_dir() and not sync_root.is_symlink())
 
 
+def sync_root_id(sync_root: Path) -> str:
+    """Return the additive root_id recorded in .deckinstall-sync.json, or '' for legacy markers."""
+    marker = sync_root / ROOT_MARKER
+    try:
+        if marker.is_file() and not marker.is_symlink():
+            raw = json.loads(marker.read_text(encoding="utf-8"))
+            rid = raw.get("root_id") if isinstance(raw, dict) else None
+            if isinstance(rid, str) and rid:
+                return rid
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
 def open_sync_root(sync_root: Path, *, initialize: bool = True) -> Path:
     """Check that sync_root is the sync folder this device uses.
 
@@ -233,7 +250,10 @@ def open_sync_root(sync_root: Path, *, initialize: bool = True) -> Path:
         )
     if not initialize:
         raise SyncFolderUnavailable(f"The sync folder is not set up yet: {sync_root}")
-    atomic_write_bytes(marker, json.dumps({"format": FORMAT}, indent=2).encode())
+    atomic_write_bytes(
+        marker,
+        json.dumps({"format": FORMAT, "root_id": uuid.uuid4().hex}, indent=2).encode(),
+    )
     _remember_root(key)
     return sync_root
 
@@ -502,7 +522,40 @@ def save_entries_digest(zf: zipfile.ZipFile) -> tuple[str, int, int]:
     return (h.hexdigest() if any_file else ""), count, total
 
 
-def verified_local_copy(rev: Revision, staging: Path) -> Path:
+def _check_zip_limits(
+    zf: zipfile.ZipFile,
+    *,
+    max_entries: int = _DEFAULT_MAX_ENTRIES,
+    max_file_bytes: int = _DEFAULT_MAX_FILE_BYTES,
+    max_total_bytes: int = _DEFAULT_MAX_TOTAL_BYTES,
+) -> None:
+    """Enforce entry-count and uncompressed size budgets before testzip()/decompression."""
+    payload_entries = 0
+    payload_bytes = 0
+    for info in zf.infolist():
+        if info.filename == REV_MANIFEST:
+            if info.file_size > _MANIFEST_MAX:
+                raise RevisionInvalid("revision manifest exceeds size limit")
+            continue
+        payload_entries += 1
+        if payload_entries > max_entries:
+            raise RevisionInvalid(f"archive exceeds maximum entry count ({max_entries})")
+        size = max(0, info.file_size)
+        if size > max_file_bytes:
+            raise RevisionInvalid(f"archive entry exceeds maximum file size ({max_file_bytes})")
+        payload_bytes += size
+        if payload_bytes > max_total_bytes:
+            raise RevisionInvalid(f"archive exceeds maximum uncompressed size ({max_total_bytes})")
+
+
+def verified_local_copy(
+    rev: Revision,
+    staging: Path,
+    *,
+    max_entries: int = _DEFAULT_MAX_ENTRIES,
+    max_file_bytes: int = _DEFAULT_MAX_FILE_BYTES,
+    max_total_bytes: int = _DEFAULT_MAX_TOTAL_BYTES,
+) -> Path:
     """Copy a revision out of the shared folder and verify the copy; return it.
 
     Restoring from this private copy means the bytes that were checked are the bytes restored,
@@ -519,10 +572,22 @@ def verified_local_copy(rev: Revision, staging: Path) -> Path:
             if LEGACY_PREFIX + file_sha256(copy).lower()[:32] != rev.rev_id:
                 raise RevisionInvalid("legacy archive changed while it was copied")
             with zipfile.ZipFile(copy) as zf:
+                _check_zip_limits(
+                    zf,
+                    max_entries=max_entries,
+                    max_file_bytes=max_file_bytes,
+                    max_total_bytes=max_total_bytes,
+                )
                 if zf.testzip() is not None:
                     raise RevisionInvalid("damaged legacy archive")
             return copy
         with zipfile.ZipFile(copy) as zf:
+            _check_zip_limits(
+                zf,
+                max_entries=max_entries,
+                max_file_bytes=max_file_bytes,
+                max_total_bytes=max_total_bytes,
+            )
             bad = zf.testzip()
             if bad is not None:
                 raise RevisionInvalid(f"damaged entry {bad}")
@@ -599,10 +664,24 @@ def _fsync_path(path: Path, directory: bool = False) -> None:
         os.close(fd)
 
 
-def publish_revision(game_dir: Path, tmp: Path, rev_id: str) -> Path:
+def publish_revision(
+    game_dir: Path,
+    tmp: Path,
+    rev_id: str,
+    *,
+    max_entries: int = _DEFAULT_MAX_ENTRIES,
+    max_file_bytes: int = _DEFAULT_MAX_FILE_BYTES,
+    max_total_bytes: int = _DEFAULT_MAX_TOTAL_BYTES,
+) -> Path:
     """Move a finished, checked staging file to revs/<rev_id>.zip without replacing anything."""
     _fsync_path(tmp)
-    rev = read_revision_at(tmp, rev_id)
+    rev = read_revision_at(
+        tmp,
+        rev_id,
+        max_entries=max_entries,
+        max_file_bytes=max_file_bytes,
+        max_total_bytes=max_total_bytes,
+    )
     revs = game_dir / REVS_DIR
     revs.mkdir(parents=True, exist_ok=True)
     final = revs / f"{rev_id}.zip"
@@ -624,9 +703,22 @@ def publish_revision(game_dir: Path, tmp: Path, rev_id: str) -> Path:
     return final
 
 
-def read_revision_at(path: Path, rev_id: str) -> Revision:
+def read_revision_at(
+    path: Path,
+    rev_id: str,
+    *,
+    max_entries: int = _DEFAULT_MAX_ENTRIES,
+    max_file_bytes: int = _DEFAULT_MAX_FILE_BYTES,
+    max_total_bytes: int = _DEFAULT_MAX_TOTAL_BYTES,
+) -> Revision:
     """Fully check a just-written staging file before it is published."""
     with zipfile.ZipFile(path) as zf:
+        _check_zip_limits(
+            zf,
+            max_entries=max_entries,
+            max_file_bytes=max_file_bytes,
+            max_total_bytes=max_total_bytes,
+        )
         if zf.testzip() is not None:
             raise RevisionInvalid("the new revision is damaged")
         raw = _read_manifest(zf)

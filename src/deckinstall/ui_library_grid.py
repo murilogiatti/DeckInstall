@@ -101,8 +101,10 @@ def _load_scaled_image(path: Path) -> tuple[tuple[str, int], QImage] | None:
         COVER,
         Qt.AspectRatioMode.KeepAspectRatioByExpanding,
         Qt.TransformationMode.SmoothTransformation,
-    ).copy(0, 0, COVER.width(), COVER.height())
-    return (str(path), mtime), scaled
+    )
+    x = max(0, (scaled.width() - COVER.width()) // 2)
+    y = max(0, (scaled.height() - COVER.height()) // 2)
+    return (str(path), mtime), scaled.copy(x, y, COVER.width(), COVER.height())
 
 
 def _cover_pixmap(path: Path | None, name: str) -> QPixmap:
@@ -118,11 +120,14 @@ def _cover_pixmap(path: Path | None, name: str) -> QPixmap:
                 return cached
             raw = QPixmap(str(path))
             if not raw.isNull():
-                cached = raw.scaled(
+                scaled = raw.scaled(
                     COVER,
                     Qt.AspectRatioMode.KeepAspectRatioByExpanding,
                     Qt.TransformationMode.SmoothTransformation,
-                ).copy(0, 0, COVER.width(), COVER.height())
+                )
+                x = max(0, (scaled.width() - COVER.width()) // 2)
+                y = max(0, (scaled.height() - COVER.height()) // 2)
+                cached = scaled.copy(x, y, COVER.width(), COVER.height())
                 _cache_put(key, cached)
                 return cached
     return _initials_tile(name)
@@ -238,17 +243,23 @@ class LibraryGridModel(QAbstractListModel):
         paths = self._paths
         bridge = self._bridge
 
+        def _emit(ck: tuple[str, int] | None, img: QImage | None) -> None:
+            try:
+                bridge.loaded.emit(gen, entry.key, ck, img)
+            except RuntimeError:
+                pass  # bridge/model destroyed while pool task was in flight
+
         def _worker() -> None:
             path = cover_path(entry.kind, entry.obj, paths, entry.key)
             if path is None:
-                bridge.loaded.emit(gen, entry.key, None, None)
+                _emit(None, None)
                 return
             result = _load_scaled_image(path)
             if result is None:
-                bridge.loaded.emit(gen, entry.key, None, None)
+                _emit(None, None)
                 return
             ck, img = result
-            bridge.loaded.emit(gen, entry.key, ck, img)
+            _emit(ck, img)
 
         _COVER_POOL.submit(_worker)
 

@@ -205,6 +205,24 @@ def detect_hardware(
             generation=generation,
             vram_mb=vram_bytes >> 20,
         ))
+    # Modern single-GPU AMD handhelds/APUs (Steam Deck OLED, ROG Ally, Legion Go, Strix Point)
+    # can allocate 4–8 GiB UMA in BIOS. Only promote when there is a single AMD GPU on an APU/handheld,
+    # so a hybrid Ryzen APU + dedicated 8 GiB Radeon RX is never misclassified as integrated.
+    amd_indices = [i for i, g in enumerate(gpus) if g.vendor == AMD]
+    if len(amd_indices) == 1 and (apu_cpu or bool(device)):
+        idx = amd_indices[0]
+        g = gpus[idx]
+        if not g.integrated and (0 < g.vram_mb <= 8192 or g.primary):
+            gpus[idx] = Gpu(
+                vendor=g.vendor,
+                driver=g.driver,
+                pci=g.pci,
+                name=g.name,
+                integrated=True,
+                primary=g.primary,
+                generation=g.generation,
+                vram_mb=g.vram_mb,
+            )
     nvidia_driver = _read(root / "sys/module/nvidia/version")
     return HardwareProfile(
         cpu_vendor=cpu_vendor,
@@ -225,9 +243,16 @@ def hardware() -> HardwareProfile:
 @lru_cache(maxsize=1)
 def mesa_version() -> tuple[int, int] | None:
     """Mesa (major, minor) from vulkaninfo, or None (no vulkaninfo, no Mesa driver). Slow: ~0.5 s."""
+    from .fsutil import clean_child_env
+
     try:
         out = subprocess.run(
-            ["vulkaninfo", "--summary"], capture_output=True, text=True, timeout=5, check=False
+            ["vulkaninfo", "--summary"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+            env=clean_child_env(),
         ).stdout
     except (OSError, subprocess.TimeoutExpired):
         return None

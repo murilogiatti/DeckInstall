@@ -76,8 +76,11 @@ class _Reader:
                 out[name] = self.cstring()
             elif kind == _T_WSTR:
                 end = self.pos
-                while self.data[end:end + 2] != b"\0\0":
+                limit = len(self.data)
+                while end + 1 < limit and self.data[end:end + 2] != b"\0\0":
                     end += 2
+                if end + 1 >= limit:
+                    raise ValueError("Unterminated UTF-16 string in appinfo.vdf")
                 out[name] = bytes(self.data[self.pos:end]).decode("utf-16-le", "replace")
                 self.pos = end + 2
             elif kind in _FIXED:

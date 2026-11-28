@@ -2737,6 +2737,9 @@ def _get_umu_db_index(db_path: Path) -> _UmuDbIndex | None:
         return index
 
 
+_MAX_UMU_DB_BYTES = 64 * 1024 * 1024
+
+
 def _ensure_umu_database_impl(
     force_update: bool = False,
     progress_cb: ProgressCallback | None = None,
@@ -2769,9 +2772,15 @@ def _ensure_umu_database_impl(
             fd, tmp_name = tempfile.mkstemp(prefix=".umu-database_", suffix=".csv", dir=str(db_path.parent))
             tmp_path = Path(tmp_name)
             with os.fdopen(fd, "wb") as handle:
+                written = 0
                 for chunk in resp.iter_content(chunk_size=65536):
                     if chunk:
+                        written += len(chunk)
+                        if written > _MAX_UMU_DB_BYTES:
+                            raise RuntimeError("umu-database.csv exceeds size limit")
                         handle.write(chunk)
+                handle.flush()
+                os.fsync(handle.fileno())
         _validate_umu_csv_header(tmp_path)
         os.replace(tmp_path, db_path)
         tmp_path = None

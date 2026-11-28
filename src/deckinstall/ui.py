@@ -243,9 +243,18 @@ _OLD_LAST_PREFS_FLAGS = (
 )
 
 
-def _inside_any(path: Path, dirs: list[str]) -> bool:
-    p = os.path.normpath(str(path))
-    return any(p == d or p.startswith(d + os.sep) for d in dirs)
+def _inside_any(path: Path, dirs: set[str] | list[str]) -> bool:
+    if not dirs:
+        return False
+    dir_set = dirs if isinstance(dirs, set) else set(dirs)
+    cur = os.path.normpath(str(path))
+    while True:
+        if cur in dir_set:
+            return True
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return False
+        cur = parent
 
 
 def _setting_int(settings: QSettings, key: str, default: int = 0) -> int:
@@ -689,6 +698,9 @@ class MainWindow(QMainWindow):
         self._quit_if_hidden_for_close()
         updated_path, self._relaunch_after_close = self._relaunch_after_close, None
         if updated_path is not None:
+            guard = getattr(self, "_single_instance", None)
+            if guard is not None:
+                guard.release()
             try:
                 relaunch_appimage(updated_path)
             except OSError:
@@ -2253,7 +2265,7 @@ class MainWindow(QMainWindow):
             primary = primary_owned_shortcuts(entries, owned)
             repairs = None
         self._library_steam_games = {entry.appid_u32: owned[entry.appid_u32] for entry in primary.values()}
-        standalone_dirs = [os.path.normpath(str(g.game_dir)) for g in standalone_games]
+        standalone_dirs = {os.path.normpath(str(g.game_dir)) for g in standalone_games}
         self._queue_shortcut_repairs(
             entries, standalone_games, repairs=repairs if self.paths is paths_snapshot else None,
         )
@@ -3589,6 +3601,7 @@ class MainWindow(QMainWindow):
             self.btn_reload,
             self.btn_install,
             self.shortcuts_list,
+            self.library_grid,
             self.btn_play_game,
             self.btn_configure_game,
             self.act_favorite,
@@ -4440,6 +4453,8 @@ def _install_qt_translator(app: QApplication, lang: str) -> bool:
 
 
 def _qt_message_handler(mode, _context, message: str) -> None:
+    if "QWaylandTextInputv3::disableSurface" in message:
+        return
     logging.warning("Qt[%s]: %s", mode, message)
 
 
@@ -4491,20 +4506,43 @@ def main() -> int:
         app.setWindowIcon(QIcon(str(icon_file)))
     install_touch_scroll(app)
     smoke = "--smoke-test" in args
-    win = MainWindow(app, smoke=smoke)
-    if smoke:
-        if not _wait_for_workers(app, win, _SMOKE_WAIT_S):
-            print("Smoke test failed: background worker timed out", file=sys.stderr)
-            return 1
-        if not win.close():
-            print("Smoke test failed: MainWindow did not close cleanly", file=sys.stderr)
-            return 1
-        app.processEvents()
-        return 0
-    win.showMaximized()
-    code = app.exec()
-    win.settings.sync()
-    return code
+    guard = None
+    if not smoke:
+        from .single_instance import SingleInstanceGuard
+
+        guard = SingleInstanceGuard()
+        if not guard.try_acquire():
+            return 0
+    try:
+        win = MainWindow(app, smoke=smoke)
+        if guard is not None:
+            win._single_instance = guard  # type: ignore[attr-defined]
+
+            def _bring_to_front() -> None:
+                if win.isMinimized():
+                    win.showNormal()
+                else:
+                    win.show()
+                win.raise_()
+                win.activateWindow()
+
+            guard.set_on_activate(_bring_to_front)
+        if smoke:
+            if not _wait_for_workers(app, win, _SMOKE_WAIT_S):
+                print("Smoke test failed: background worker timed out", file=sys.stderr)
+                return 1
+            if not win.close():
+                print("Smoke test failed: MainWindow did not close cleanly", file=sys.stderr)
+                return 1
+            app.processEvents()
+            return 0
+        win.showMaximized()
+        code = app.exec()
+        win.settings.sync()
+        return code
+    finally:
+        if guard is not None:
+            guard.release()
 
 
 def exit_now(code: int) -> NoReturn:

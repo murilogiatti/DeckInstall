@@ -72,6 +72,8 @@ def offer_steam_sandbox_access(win: MainWindow, steam_root: Path, folders: list[
         return
 
     def _grant() -> tuple[bool, str]:
+        import shlex
+
         from .system_changes import KIND_FLATPAK_ACCESS, record_change
 
         ok, out = grant_flatpak_access(new)
@@ -79,7 +81,7 @@ def offer_steam_sandbox_access(win: MainWindow, steam_root: Path, folders: list[
             for folder in new:
                 record_change(
                     KIND_FLATPAK_ACCESS, str(folder),
-                    f"flatpak override --user --nofilesystem={folder} com.valvesoftware.Steam",
+                    f"flatpak override --user --nofilesystem={shlex.quote(str(folder))} com.valvesoftware.Steam",
                     needs_root=False, detail="Flatpak Steam can open this game folder",
                 )
         return ok, out

@@ -566,7 +566,14 @@ def build_library_page(win: MainWindow) -> QWidget:
     lib_layout.addWidget(win.shortcuts_list, 1)
     from .ui_library_grid import build_library_grid
 
-    lib_layout.addWidget(build_library_grid(win), 1)
+    grid_widget = build_library_grid(win)
+    del_grid_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), win.library_grid)
+    del_grid_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+    del_grid_shortcut.activated.connect(win._remove_selected_shortcut)
+    win.shortcuts_list.setAccessibleName(tr("nav.library"))
+    win.library_grid.setAccessibleName(tr("nav.library"))
+    win.library_search_input.setAccessibleName(tr("library.search_placeholder"))
+    lib_layout.addWidget(grid_widget, 1)
     lib_layout.addWidget(_build_library_empty_state(win), 1)
     lib_layout.addWidget(_build_library_no_results_state(win), 1)
 

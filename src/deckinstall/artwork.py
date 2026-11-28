@@ -95,24 +95,46 @@ def search_steam_games(query: str, limit: int = 8) -> list[SteamMatch]:
     return matches
 
 
+_ALLOWED_ARTWORK_HOSTS = frozenset({
+    "shared.fastly.steamstatic.com",
+    "shared.akamai.steamstatic.com",
+    "shared.cloudflare.steamstatic.com",
+    "cdn.cloudflare.steamstatic.com",
+    "cdn.akamai.steamstatic.com",
+    "cdn.fastly.steamstatic.com",
+    "steamcdn-a.akamaihd.net",
+    "cdn2.steamgriddb.com",
+})
+
+
+def _get_validated_image(url: str, timeout: float) -> bytes | None:
+    from .runtime_manager import _request_with_validated_redirects
+
+    with _request_with_validated_redirects(
+        url,
+        allowed_hosts=_ALLOWED_ARTWORK_HOSTS,
+        headers={"User-Agent": USER_AGENT},
+        timeout=timeout,
+        stream=True,
+        label="artwork",
+    ) as resp:
+        return _read_bounded_image(resp)
+
+
 def fetch_header_preview(steam_appid: int) -> bytes | None:
     """Fetch official Steam header.jpg bytes safely for UI preview."""
     appid = _validate_appid(steam_appid)
     url = f"{STEAM_CDN_BASE}/{appid}/header.jpg"
     try:
-        with requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=10, stream=True) as resp:
-            return _read_bounded_image(resp)
-    except requests.RequestException:
+        return _get_validated_image(url, timeout=10.0)
+    except (requests.RequestException, ValueError):
         return None
 
 
 def _download_first(urls: list[str], dest: Path, alt_remove: list[Path] | None = None) -> bool:
     for url in urls:
         try:
-            with requests.get(
-                url, headers={"User-Agent": USER_AGENT}, timeout=15, stream=True
-            ) as resp:
-                data = _read_bounded_image(resp)
+            data = _get_validated_image(url, timeout=15.0)
             if data is not None:
                 fd, tmp_name = tempfile.mkstemp(
                     prefix=f".{dest.name}.", suffix=".tmp", dir=str(dest.parent)
@@ -137,7 +159,7 @@ def _download_first(urls: list[str], dest: Path, alt_remove: list[Path] | None =
                     except OSError:
                         pass
                     raise
-        except (requests.RequestException, OSError):
+        except (requests.RequestException, OSError, ValueError, RuntimeError):
             continue
     return False
 

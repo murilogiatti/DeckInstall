@@ -177,7 +177,13 @@ def _v1_fields(raw: dict[str, Any], game_dir: Path) -> dict[str, Any]:
     }
 
 
-def _v2_fields(raw: dict[str, Any], game_dir: Path) -> dict[str, Any]:
+_KNOWN_V2_TOP_KEYS = frozenset({
+    "schema", "id", "name", "created_at", "updated_at", "app_version",
+    "game", "source", "runtime", "prefix", "cache", "created", "logs",
+})
+
+
+def _v2_fields(raw: dict[str, Any], game_dir: Path, *, schema_version: int = SCHEMA_VERSION) -> dict[str, Any]:
     game = _section(raw, "game")
     rel_dir = _str(game.get("dir")).strip()
     if rel_dir.startswith(("/", "~")):
@@ -210,8 +216,9 @@ def _v2_fields(raw: dict[str, Any], game_dir: Path) -> dict[str, Any]:
     desktop_files = _paths(created.get("desktop_files"), root)
     shortcuts = _paths(created.get("desktop_shortcuts"), root)
 
+    extra_top = {k: v for k, v in raw.items() if k not in _KNOWN_V2_TOP_KEYS}
     return {
-        "schema": SCHEMA_VERSION,
+        "schema": schema_version,
         "uid": sanitize_uid(_str(raw.get("id"))),
         "name": _str(raw.get("name")) or game_dir.name,
         "game_dir": game_dir,
@@ -242,16 +249,20 @@ def _v2_fields(raw: dict[str, Any], game_dir: Path) -> dict[str, Any]:
             ),
             "prefix_location": _str(prefix.get("location")) or "library",
             "icons": _paths(created.get("icons"), root),
+            **({"desktop_files_extra": desktop_files[1:]} if len(desktop_files) > 1 else {}),
+            **({"desktop_shortcuts_extra": shortcuts[1:]} if len(shortcuts) > 1 else {}),
             "steam": _section(created, "steam"),
             "optiscaler": _section(created, "optiscaler"),
             "logs": _section(raw, "logs"),
             **({"launch_script_backup": decode_path(backup_raw, root)} if backup_raw else {}),
+            **({"read_only_future": True} if schema_version > SCHEMA_VERSION else {}),
+            **({"_extra_top": extra_top} if extra_top else {}),
         },
     }
 
 
 def read_manifest_fields(manifest_path: Path) -> dict[str, Any] | None:
-    """Read a v1 or v2 manifest into a flat dict of absolute paths, or None if unreadable.
+    """Read a v1, v2, or forward-compatible future manifest into a flat dict of absolute paths.
 
     Keys: schema, uid, name, game_dir, exe_path, prefix_dir, proton_name, steam_appid,
     winedlloverrides, launch_options, launch_script, desktop_file, desktop_shortcut,
@@ -264,7 +275,11 @@ def read_manifest_fields(manifest_path: Path) -> dict[str, Any] | None:
         game_dir = manifest_path.parent.resolve()
         schema = raw.get("schema")
         if schema == SCHEMA_VERSION:
-            return _v2_fields(raw, game_dir)
+            return _v2_fields(raw, game_dir, schema_version=SCHEMA_VERSION)
+        if isinstance(schema, int) and not isinstance(schema, bool) and schema > SCHEMA_VERSION:
+            # Conservative forward-compatible read: keeps the game visible and its prefix protected
+            # when a shared microSD moves between a newer Steam Machine and an older DeckInstall.
+            return _v2_fields(raw, game_dir, schema_version=schema)
         if schema is None and "exe_path" in raw:
             return _v1_fields(raw, game_dir)
         logging.warning("Unsupported manifest schema %r in %s", schema, manifest_path)
@@ -341,20 +356,47 @@ def build_manifest_v2(fields: dict[str, Any], library_root: Path | None) -> dict
         "created": {
             "launch_script": enc(fields.get("launch_script")),
             **({"launch_script_backup": enc(meta["launch_script_backup"])} if meta.get("launch_script_backup") else {}),
-            "desktop_files": [enc(fields["desktop_file"])] if fields.get("desktop_file") else [],
-            "desktop_shortcuts": [enc(fields["desktop_shortcut"])] if fields.get("desktop_shortcut") else [],
+            "desktop_files": [
+                *([enc(fields["desktop_file"])] if fields.get("desktop_file") else []),
+                *(enc(p) for p in meta.get("desktop_files_extra") or []),
+            ],
+            "desktop_shortcuts": [
+                *([enc(fields["desktop_shortcut"])] if fields.get("desktop_shortcut") else []),
+                *(enc(p) for p in meta.get("desktop_shortcuts_extra") or []),
+            ],
             "icons": [enc(p) for p in meta.get("icons") or []],
             "steam": dict(meta.get("steam") or {}),
             "optiscaler": dict(meta.get("optiscaler") or {}),
         },
         "logs": dict(meta.get("logs") or {}),
     }
+    extra_top = meta.get("_extra_top")
+    if isinstance(extra_top, dict):
+        for k, v in extra_top.items():
+            if k not in payload:
+                payload[k] = v
     return payload
 
 
 def write_manifest_v2(fields: dict[str, Any], library_root: Path | None) -> tuple[Path, dict[str, Any]]:
-    """Write <game_dir>/.deckinstall.json atomically and return (path, payload)."""
-    payload = build_manifest_v2(fields, library_root)
+    """Write <game_dir>/.deckinstall.json atomically and return (path, payload).
+
+    Refuses to overwrite a manifest written by a newer schema (> SCHEMA_VERSION) so an older
+    DeckInstall never silently downgrades a shared microSD game.
+    """
     path = Path(fields["game_dir"]) / MANIFEST_V2
+    if path.is_file() and not path.is_symlink():
+        existing = _read_json(path)
+        existing_schema = existing.get("schema") if isinstance(existing, dict) else None
+        if (
+            isinstance(existing_schema, int)
+            and not isinstance(existing_schema, bool)
+            and existing_schema > SCHEMA_VERSION
+        ):
+            raise ValueError(
+                f"Manifest {path} uses newer schema {existing_schema} (> {SCHEMA_VERSION}); "
+                "update DeckInstall before modifying this game"
+            )
+    payload = build_manifest_v2(fields, library_root)
     atomic_write_text(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
     return path, payload

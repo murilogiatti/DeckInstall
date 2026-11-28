@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
 import logging
@@ -11,7 +12,8 @@ import shutil
 import struct
 import subprocess
 import tempfile
-from contextlib import ExitStack
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -66,7 +68,6 @@ from .steam_paths import (
     resolve_proton_dir,
 )
 from .steam_vdf import (
-    _SHELL_OPS,
     ShortcutEntry,
     _atomic_write_text,
     _is_env_assignment,
@@ -158,8 +159,31 @@ def get_legacy_prefixes_dir() -> Path:
     return get_prefixes_dir() if _legacy_layout() else _DEFAULT_PREFIXES_DIR
 
 
+_LISTING_MEMO: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "_LISTING_MEMO", default=None,
+)
+
+
+@contextmanager
+def _listing_memo() -> Iterator[dict[str, Any]]:
+    """Per-listing memo for mounts, library.json roots and Desktop dir (discarded after the call)."""
+    existing = _LISTING_MEMO.get()
+    if existing is not None:
+        yield existing
+        return
+    memo: dict[str, Any] = {"disk_roots": None, "lib_roots": {}, "desktop_dir": None}
+    token = _LISTING_MEMO.set(memo)
+    try:
+        yield memo
+    finally:
+        _LISTING_MEMO.reset(token)
+
+
 def _library_roots_on_disks() -> list[Path]:
     """Return library roots on mounted disks (not the internal one)."""
+    memo = _LISTING_MEMO.get()
+    if memo is not None and memo["disk_roots"] is not None:
+        return list(memo["disk_roots"])
     roots: list[Path] = []
     if _legacy_layout():
         return roots
@@ -167,13 +191,26 @@ def _library_roots_on_disks() -> list[Path]:
         root = mount / _lib.LIBRARY_DIRNAME
         if read_library_file(root) is not None:
             roots.append(root)
+    if memo is not None:
+        memo["disk_roots"] = list(roots)
     return roots
+
+
+def _find_library_root_cached(game_dir: Path) -> Path | None:
+    memo = _LISTING_MEMO.get()
+    if memo is None:
+        return find_library_root(game_dir)
+    cache: dict[Path, Path | None] = memo["lib_roots"]
+    parent = game_dir.parent
+    if parent not in cache:
+        cache[parent] = find_library_root(game_dir)
+    return cache[parent]
 
 
 def _games_roots_for(game_dir: Path) -> list[Path]:
     """Games folders DeckInstall manages: empty wrappers are pruned up to (not including) them."""
     roots = [get_games_dir(), get_legacy_games_dir()]
-    lib_root = find_library_root(game_dir)
+    lib_root = _find_library_root_cached(game_dir)
     if lib_root is not None:
         roots.append(lib_root / _lib.GAMES)
     return roots
@@ -189,7 +226,7 @@ def _managed_roots(sub: str, game_dir: Path | None = None) -> list[Path]:
         roots.append(internal_library_root() / sub)
         roots.extend(r / sub for r in _library_roots_on_disks())
     if game_dir is not None:
-        lib_root = find_library_root(game_dir)
+        lib_root = _find_library_root_cached(game_dir)
         if lib_root is not None:
             roots.append(lib_root / sub)
     out: list[Path] = []
@@ -453,9 +490,7 @@ def _unquote_launch_token(token: str) -> str:
 
 
 def _quote_game_arg(arg: str) -> str:
-    """Quote a game argument unless it is a shell operator (excluding %command%)."""
-    if arg in _SHELL_OPS and arg != "%command%":
-        return arg
+    """Always quote a standalone game argument literally (Before/After hooks handle shell commands)."""
     return shlex.quote(_unquote_launch_token(arg))
 
 
@@ -723,27 +758,28 @@ def _single_run_lines(command: str, why: str) -> list[str]:
     )
     return [
         "rc=0",
-        "_di_started=",
+        "_di_dir=",
         "if command -v systemd-inhibit >/dev/null 2>&1; then",
-        '  _di_started="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/deckinstall-run.XXXXXX" 2>/dev/null)" || _di_started=',
+        '  _di_dir="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/deckinstall-run.XXXXXX" 2>/dev/null)" || _di_dir=',
         "fi",
-        'if [ -n "$_di_started" ]; then',
+        'if [ -n "$_di_dir" ] && : > "$_di_dir/started" 2>/dev/null; then',
         f"  {inhibit} \\",
         # systemd-inhibit closes extra file descriptors, so its own error (if any) simply goes to
         # the run log right above the line below
         # The child records the game's own status: systemd-inhibit turns a game killed by a
         # signal into a plain exit code 1.
-        '    bash -c \'rm -f -- "$0"; "$@"; s=$?; printf %s "$s" > "$0.rc" 2>/dev/null; exit "$s"\' '
-        '"$_di_started" ' + command + " || rc=$?",
-        '  if [ -s "$_di_started.rc" ]; then rc="$(cat "$_di_started.rc")"; fi',
-        '  if [ -e "$_di_started" ]; then',
+        '    bash -c \'rm -f -- "$0/started"; "$@"; s=$?; printf %s "$s" > "$0/rc" 2>/dev/null; exit "$s"\' '
+        '"$_di_dir" ' + command + " || rc=$?",
+        '  if [ -s "$_di_dir/rc" ]; then rc="$(cat "$_di_dir/rc")"; fi',
+        '  if [ -e "$_di_dir/started" ]; then',
         '    echo "== DeckInstall: could not keep the PC awake while the game runs'
         ' (systemd-inhibit refused, see above); starting the game without it" >&2',
         "    rc=0",
         f"    {command} || rc=$?",
         "  fi",
-        '  rm -f "$_di_started" "$_di_started.rc"',
+        '  rm -rf "$_di_dir"',
         "else",
+        '  [ -n "$_di_dir" ] && rm -rf "$_di_dir"',
         f"  {command} || rc=$?",
         "fi",
     ]
@@ -959,7 +995,11 @@ def _resolve_desktop_shortcut_path(safe_dir_name: str, target_game_dir: Path) ->
 
 def get_desktop_dir() -> Path:
     """Return the user's Desktop directory (via xdg-user-dir DESKTOP or ~/Desktop)."""
+    memo = _LISTING_MEMO.get()
+    if memo is not None and memo["desktop_dir"] is not None:
+        return memo["desktop_dir"]
     xdg = shutil.which("xdg-user-dir")
+    result = Path.home() / "Desktop"
     if xdg:
         try:
             res = subprocess.run(
@@ -971,10 +1011,12 @@ def get_desktop_dir() -> Path:
             )
             out = res.stdout.strip()
             if res.returncode == 0 and out:
-                return Path(out).expanduser()
+                result = Path(out).expanduser()
         except Exception:
             pass
-    return Path.home() / "Desktop"
+    if memo is not None:
+        memo["desktop_dir"] = result
+    return result
 
 
 def _rva_to_offset(rva: int, sections: list[tuple[int, int, int, int]]) -> int | None:
@@ -1468,6 +1510,10 @@ def change_standalone_exe(game_dir: Path, new_exe: Path) -> StandaloneGame:
     game = _load_manifest(manifest) if manifest is not None else None
     if game is None:
         raise FileNotFoundError(f"Standalone manifest not found in {game_dir}")
+    if game.meta.get("read_only_future"):
+        raise ValueError(
+            f"Game {game.name} uses a newer manifest schema; update DeckInstall before modifying it"
+        )
     if not new_exe.is_file() or not is_within(new_exe, game.game_dir, strict=True):
         raise ValueError(f"The executable must be a file inside the game folder: {new_exe}")
     native = is_native_linux_exe(new_exe)
@@ -2032,19 +2078,20 @@ def planned_game_dir(games_dir: Path, game_name: str, source_dir: Path) -> Path:
 
 def list_standalone_games(games_dir: Path | None = None) -> list[StandaloneGame]:
     """Load games from games_dir, or by default from every library plus the legacy ~/Games."""
-    if games_dir is not None:
-        return _list_games_in(games_dir, set())
-    roots = [get_games_dir(), get_legacy_games_dir(), *(r / _lib.GAMES for r in _library_roots_on_disks())]
-    seen: set[Path] = set()
-    games: list[StandaloneGame] = []
-    done: list[Path] = []
-    for root in roots:
-        if root in done:
-            continue
-        done.append(root)
-        games.extend(_list_games_in(root, seen))
-    games.sort(key=lambda g: g.name.lower())
-    return games
+    with _listing_memo():
+        if games_dir is not None:
+            return _list_games_in(games_dir, set())
+        roots = [get_games_dir(), get_legacy_games_dir(), *(r / _lib.GAMES for r in _library_roots_on_disks())]
+        seen: set[Path] = set()
+        games: list[StandaloneGame] = []
+        done: list[Path] = []
+        for root in roots:
+            if root in done:
+                continue
+            done.append(root)
+            games.extend(_list_games_in(root, seen))
+        games.sort(key=lambda g: g.name.lower())
+        return games
 
 
 def _list_games_in(root: Path, seen: set[Path]) -> list[StandaloneGame]:
@@ -2103,19 +2150,35 @@ def _list_games_in(root: Path, seen: set[Path]) -> list[StandaloneGame]:
     return games
 
 
-def refresh_launcher_if_outdated(game: StandaloneGame) -> bool:
-    """Rewrite a launch.sh that DeckInstall wrote in an older format (True when it did).
+def _launcher_paths_stale(text: str, game: StandaloneGame) -> bool:
+    """True if a managed launch.sh still embeds an old mountpoint/exe dir or WINEPREFIX."""
+    expected_cd = f"cd {shlex.quote(str(game.exe_path.parent))}"
+    expected_pfx = f"export WINEPREFIX={shlex.quote(str(game.prefix_dir))}"
+    lines = text.splitlines()
+    has_cd = any(line.strip().startswith("cd ") for line in lines)
+    if has_cd and not any(line.strip() == expected_cd for line in lines):
+        return True
+    has_pfx = any(line.strip().startswith("export WINEPREFIX=") for line in lines)
+    if has_pfx and not any(line.strip() == expected_pfx for line in lines):
+        return True
+    return False
 
-    A launch.sh the user replaced with their own is never touched.
+
+def refresh_launcher_if_outdated(game: StandaloneGame) -> bool:
+    """Rewrite a launch.sh that DeckInstall wrote in an older format or for an old mountpoint.
+
+    A launch.sh the user replaced with their own (or belonging to a newer manifest schema) is never touched.
     """
+    if game.meta.get("read_only_future"):
+        return False
     script = game.launch_script
     if script.is_symlink() or not script.is_file() or not _is_deckinstall_launcher(script):
         return False
     try:
-        head = script.read_bytes()[:512].decode("utf-8", errors="replace")
+        text = script.read_bytes()[:8192].decode("utf-8", errors="replace")
     except OSError:
         return False
-    if _LAUNCHER_FORMAT_LINE in head.splitlines():
+    if _LAUNCHER_FORMAT_LINE in text.splitlines() and not _launcher_paths_stale(text, game):
         return False
     if game.cache_dir is None:
         game.cache_dir = get_game_cache_dir(game.game_dir)
@@ -2127,7 +2190,8 @@ def refresh_launcher_if_outdated(game: StandaloneGame) -> bool:
     except OSError as exc:
         logging.warning("Could not keep a copy of %s: %s", script, exc)
     _write_game_launcher(game)
-    _write_manifest(game)
+    if not game.meta.get("read_only_future"):
+        _write_manifest(game)
     logging.info("Rewrote the launcher of %s (format %d)", game.name, LAUNCHER_FORMAT)
     return True
 
@@ -2145,6 +2209,10 @@ def update_standalone_launch_options(
     game = _load_manifest(manifest) if manifest is not None else None
     if game is None:
         raise FileNotFoundError(f"Standalone manifest not found in {game_dir}")
+    if game.meta.get("read_only_future"):
+        raise ValueError(
+            f"Game {game.name} uses a newer manifest schema; update DeckInstall before modifying it"
+        )
 
     game.winedlloverrides = "" if game.native_linux else winedlloverrides.strip()
     game.launch_options = launch_options.strip()
@@ -2561,10 +2629,20 @@ def import_standalone_to_steam(
     match_existing_name: bool = True,
 ) -> int:
     """Import a standalone game into Steam shortcuts.vdf and compatdata/<appid>/pfx."""
-    from .launch_presets import OBSOLETE_KEYS
+    from .launch_presets import OBSOLETE_KEYS, prime_vendor
 
     env_pairs, wrappers, _, dll_overrides = _parse_launch_tokens(game.launch_options, game.winedlloverrides)
     env_map = dict(env_pairs)
+    has_prime = (
+        env_map.get("__NV_PRIME_RENDER_OFFLOAD") == "1"
+        or env_map.get("__GLX_VENDOR_LIBRARY_NAME") == "nvidia"
+        or env_map.get("DRI_PRIME") == "1"
+    )
+    detected_vendor = (
+        "nvidia"
+        if (env_map.get("__NV_PRIME_RENDER_OFFLOAD") == "1" or env_map.get("__GLX_VENDOR_LIBRARY_NAME") == "nvidia")
+        else ("mesa" if env_map.get("DRI_PRIME") == "1" else prime_vendor())
+    )
 
     steam_launch = apply_launch_presets(
         game.launch_options,
@@ -2574,10 +2652,8 @@ def import_standalone_to_steam(
         wined3d=env_map.get("PROTON_USE_WINED3D") == "1",
         no_fsync=env_map.get("PROTON_NO_FSYNC") == "1",
         winedlloverrides=dll_overrides,
-        prime_offload=(
-            env_map.get("__NV_PRIME_RENDER_OFFLOAD") == "1"
-            or env_map.get("__GLX_VENDOR_LIBRARY_NAME") == "nvidia"
-        ),
+        prime_offload=has_prime,
+        prime_vendor=detected_vendor,
         # The shader cache is on by default (launch.sh adds it): Steam's Proton needs it written.
         extra_envs=() if "PROTON_LOCAL_SHADER_CACHE" in env_map else ("PROTON_LOCAL_SHADER_CACHE=1",),
     )

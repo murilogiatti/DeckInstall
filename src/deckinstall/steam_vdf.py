@@ -2847,22 +2847,30 @@ def _is_clean_double_quoted(s: str) -> bool:
 
 
 def _is_whole_quoted(s: str) -> bool:
-    """Return True if s is a single complete '...' or "..." quoted string (allowing escapes in double quotes)."""
+    """Return True if s is a single complete '...' or "..." quoted string.
+
+    Double-quoted strings allow safe variable references ($VAR / ${VAR}) and escaped quotes,
+    but reject command substitution ($(...), $((...)), `...`) so untrusted/imported options
+    cannot bypass shell quoting.
+    """
     if len(s) < 2:
         return False
     if s[0] == "'" and s[-1] == "'":
         return "'" not in s[1:-1]
     if s[0] == '"' and s[-1] == '"':
         i = 1
-        while i < len(s) - 1:
+        end = len(s) - 1
+        while i < end:
             ch = s[i]
             if ch == "\\":
                 i += 2
                 continue
-            if ch == '"':
+            if ch in ('"', "`"):
+                return False
+            if ch == "$" and i + 1 < end and s[i + 1] == "(":
                 return False
             i += 1
-        return i == len(s) - 1
+        return i == end
     return False
 
 
@@ -2871,7 +2879,11 @@ def _is_balanced_shell_quoted(s: str) -> bool:
         return True
     if "=" in s:
         head, _, val = s.partition("=")
-        if head.startswith("-") and _is_whole_quoted(val):
+        if (
+            head.startswith("-")
+            and not any(ch in head for ch in ("$", "`", ";", "|", "&", "<", ">", "(", ")", "\n", "\r"))
+            and _is_whole_quoted(val)
+        ):
             return True
     return False
 
