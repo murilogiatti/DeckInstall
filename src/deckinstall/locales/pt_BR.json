@@ -113,7 +113,7 @@
   "cleanup.wine_running": "Feche o jogo do Windows que está aberto antes de continuar.",
   "migrate.done": "Migração em massa concluída. Jogos migrados: {count}.",
   "about.title": "Sobre o {app}",
-  "about.body": "<h3>{app} v{version}</h3><p>Instala, roda e mantém jogos no Linux de desktop e no SteamOS, pela Steam ou de forma autônoma, com saves, runtimes e limpeza.</p><p><b>Licença:</b> MIT License<br><b>Autor:</b> Murilo Giatti<br><b>Repositório:</b> <a href='https://github.com/murilogiatti/DeckInstall'>github.com/murilogiatti/DeckInstall</a></p><p>As traduções ficam em <code>locales/*.json</code>. O idioma principal é o inglês.</p>",
+  "about.body": "<h3>{app} v{version}</h3><p>Instala, roda e mantém jogos de Windows no Linux de desktop e no SteamOS, pela Steam ou de forma autônoma, com saves, runtimes e limpeza.</p><p><b>Licença:</b> MIT License<br><b>Autor:</b> Murilo Giatti<br><b>Repositório:</b> <a href='https://github.com/murilogiatti/DeckInstall'>github.com/murilogiatti/DeckInstall</a><br><b>Guias:</b> <a href='https://github.com/murilogiatti/DeckInstall/tree/main/docs'>Primeiros Passos, Save Sync e Solução de Problemas</a></p><p>As traduções ficam em <code>locales/*.json</code>. O idioma principal é o inglês.</p>",
   "lang.changed": "Idioma definido para {name}. Reinicie o DeckInstall para aplicar em toda a interface.",
   "status.closing_wait": "Esperando a tarefa em andamento terminar para fechar...",
   "status.closing_force_prompt": "Ainda há tarefas em andamento depois de 5 segundos. Fechar o DeckInstall mesmo assim?",
