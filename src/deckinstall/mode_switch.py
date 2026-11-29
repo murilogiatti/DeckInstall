@@ -120,8 +120,19 @@ def switch_to_standalone(
         for appid in match_owned_shortcuts(entries, [game], paths.user_id):
             remove_shortcut(paths, appid)
             removed_appids.append(appid)
+    check_appids: list[int] = list(removed_appids)
+    meta_steam = game.meta.get("steam")
+    if isinstance(meta_steam, dict):
+        meta_aid = meta_steam.get("shortcut_appid")
+        if (
+            isinstance(meta_aid, int)
+            and not isinstance(meta_aid, bool)
+            and meta_aid > 0
+            and meta_aid not in check_appids
+        ):
+            check_appids.append(meta_aid)
     shared_with_other_account = paths is not None and any(
-        _other_steam_user_has_shortcut(paths, aid) is not False for aid in removed_appids
+        _other_steam_user_has_shortcut(paths, aid) is not False for aid in check_appids
     )
     if not shared_with_other_account:
         _unlink_steam_compatdata(game)

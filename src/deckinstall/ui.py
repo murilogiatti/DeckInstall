@@ -2741,6 +2741,25 @@ class MainWindow(QMainWindow):
             if not self._closing_pending:
                 self.notify(msg, "warning")
 
+        from .adopt import interrupted_adoptions
+
+        try:
+            adoptions = interrupted_adoptions()
+        except Exception as exc:
+            logging.warning("Could not check interrupted adoptions: %s", exc)
+            return
+        for item in adoptions:
+            msg = tr(
+                "adopt.interrupted",
+                name=item.name or "?",
+                step=item.step,
+                dst=str(item.game_dir),
+                journal=str(item.journal),
+            )
+            logging.warning("%s", msg)
+            if not self._closing_pending:
+                self.notify(msg, "warning")
+
     def _report_vdf_queue_load_problem(self) -> None:
         """Tell the user once when the saved Steam edit queue could not be read as it was."""
         problem = self._vdf_queue.load_problem

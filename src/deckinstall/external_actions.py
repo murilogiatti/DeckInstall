@@ -236,7 +236,10 @@ def save_external_launch_presets(ext: ExternalLauncherGame, launch_options: str)
             except Exception:
                 data = {}
         data[key] = launch_options
+        from .fsutil import atomic_write_text
+
         _PRESETS_FALLBACK_FILE.parent.mkdir(parents=True, exist_ok=True)
-        _PRESETS_FALLBACK_FILE.write_text(
-            json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
+        atomic_write_text(
+            _PRESETS_FALLBACK_FILE,
+            json.dumps(data, indent=2, ensure_ascii=False),
         )

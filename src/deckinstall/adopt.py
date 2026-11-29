@@ -1183,6 +1183,100 @@ def _source_meta(plan: AdoptionPlan) -> dict[str, Any]:
     return meta
 
 
+def _adoption_journal_dir() -> Path:
+    base = os.environ.get("XDG_STATE_HOME", "").strip()
+    return (Path(base) if base else Path.home() / ".local" / "state") / "DeckInstall" / "adoptions"
+
+
+def _adoption_journal_path(plan: AdoptionPlan) -> Path:
+    key = plan.uid or "".join(ch if ch.isalnum() else "-" for ch in plan.name)[:60] or "game"
+    return _adoption_journal_dir() / f"{key}.json"
+
+
+def _write_adoption_journal(path: Path, data: dict[str, Any], *, required: bool = False) -> None:
+    from .fsutil import atomic_write_text
+
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(path, json.dumps(data, indent=2, ensure_ascii=False))
+    except OSError as exc:
+        if required:
+            raise AdoptionError(f"Could not start the adoption journal: {exc}") from exc
+        logging.warning("Could not write the adoption journal %s: %s", path, exc)
+
+
+@dataclass(frozen=True)
+class InterruptedAdoption:
+    name: str
+    step: str
+    game_dir: Path
+    moves: tuple[tuple[str, Path, Path], ...]
+    snapshot: Path | None
+    journal: Path
+
+
+def interrupted_adoptions() -> list[InterruptedAdoption]:
+    """Adoptions that did not finish (app closed or power lost), after conservative reconciliation.
+
+    Only removes a journal when nothing was moved yet (with target volume present) or when
+    the v2 manifest with the same uid is present and every source folder is gone. Never moves
+    or deletes game files automatically.
+    """
+    from .manifest import read_manifest_fields
+
+    out: list[InterruptedAdoption] = []
+    try:
+        journals = sorted(_adoption_journal_dir().glob("*.json"))
+    except OSError:
+        return out
+    for path in journals:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(raw, dict):
+            continue
+        game_dir_s = str(raw.get("game_dir") or "")
+        lib_root_s = str(raw.get("library_root") or "")
+        uid = str(raw.get("uid") or "")
+        if not game_dir_s:
+            continue
+        game_dir = Path(game_dir_s)
+        lib_root = Path(lib_root_s) if lib_root_s else game_dir.parent
+        raw_moves = raw.get("moves")
+        moves: list[tuple[str, Path, Path]] = []
+        if isinstance(raw_moves, list):
+            for item in raw_moves:
+                if isinstance(item, dict) and item.get("src") and item.get("dst"):
+                    moves.append((str(item.get("what") or ""), Path(str(item["src"])), Path(str(item["dst"]))))
+        target_present = lib_root.is_dir()
+        nothing_moved = (
+            target_present
+            and not find_manifest(game_dir)
+            and all(src.exists() and not dst.exists() for _, src, dst in moves)
+        )
+        m = find_manifest(game_dir) if game_dir.is_dir() else None
+        fields = read_manifest_fields(m) if m is not None else None
+        all_done = (
+            fields is not None
+            and (not uid or fields.get("uid") == uid)
+            and all(not src.exists() for _, src, _ in moves)
+        )
+        if nothing_moved or all_done:
+            path.unlink(missing_ok=True)
+            continue
+        snap_s = str(raw.get("snapshot") or "")
+        out.append(InterruptedAdoption(
+            name=str(raw.get("name") or ""),
+            step=str(raw.get("step") or "?"),
+            game_dir=game_dir,
+            moves=tuple(moves),
+            snapshot=Path(snap_s) if snap_s else None,
+            journal=path,
+        ))
+    return out
+
+
 def _default_snapshot(prefix: Path, name: str, reason: str, key_prefix: str) -> Path | None:
     return save_sync.auto_snapshot(prefix, name, reason, key_prefix)
 
@@ -1218,6 +1312,26 @@ def adopt(
         except Exception as exc:
             raise AdoptionError(f"Save snapshot failed, nothing was changed: {exc}") from exc
 
+    journal = _adoption_journal_path(plan)
+    record: dict[str, Any] = {
+        "schema": 1,
+        "name": plan.name,
+        "uid": plan.uid,
+        "library_root": str(plan.library_root),
+        "game_dir": str(plan.game_dir),
+        "prefix_action": plan.prefix_action,
+        "prefix_dir": str(plan.prefix_dir) if plan.prefix_dir is not None else "",
+        "snapshot": str(snapshot) if snapshot is not None else "",
+        "step": "started",
+        "moves": [{"what": m.what, "src": str(m.src), "dst": str(m.dst)} for m in plan.moves],
+    }
+    _write_adoption_journal(journal, record, required=True)
+
+    def _step(step: str) -> None:
+        record["step"] = step
+        _write_adoption_journal(journal, record)
+        progress(step)
+
     undo = _Undo()
     result_warnings = list(plan.warnings)
     try:
@@ -1232,17 +1346,17 @@ def adopt(
         if game_move is not None:
             if icon_path is not None and is_within(icon_path, game_move.src, strict=True):
                 icon_path = game_move.dst / _resolved(icon_path).relative_to(_resolved(game_move.src))
-            progress(STEP_MOVE_GAME)
+            _step(STEP_MOVE_GAME)
             _move_tree(game_move.src, game_move.dst)
             undo.push(f"move {game_move.dst} back", _move_back(game_move.src, game_move.dst))
 
         # 3. Prefix: moved (never copied) to Prefixes/<uid>.
         if plan.prefix_action == "move" and src_prefix is not None and plan.prefix_dir is not None:
-            progress(STEP_MOVE_PREFIX)
+            _step(STEP_MOVE_PREFIX)
             _move_prefix(plan, src_prefix, plan.prefix_dir, undo)
 
         # 4. launch.sh, .desktop, v2 manifest, library registration.
-        progress(STEP_LAUNCHER)
+        _step(STEP_LAUNCHER)
         launch_sh = plan.game_dir / "launch.sh"
         backup_path = _foreign_launch_backup_path(launch_sh)
         if backup_path is None:
@@ -1392,9 +1506,19 @@ def adopt(
     except Exception as exc:
         logging.exception("Adoption of %s failed; undoing it", plan.name)
         problems = undo.run()
+        ambiguous = any(m.src.exists() and m.dst.exists() for m in plan.moves)
+        if ambiguous:
+            problems.append("both source and destination exist after failure")
+        if problems:
+            record["step"] = f"rollback incomplete after {record['step']}"
+            record["problems"] = problems
+            _write_adoption_journal(journal, record)
+        else:
+            journal.unlink(missing_ok=True)
         msg = str(exc) if not problems else f"{exc} (undo problems: {'; '.join(problems)})"
         raise AdoptionError(msg, rolled_back=not problems, problems=problems) from exc
 
+    journal.unlink(missing_ok=True)
     progress(STEP_DONE)
     return AdoptionResult(
         game=game,
