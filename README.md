@@ -14,9 +14,13 @@ Every game uses one clean mode:
 
 | Guide | What you will learn |
 |---|---|
-| **[Getting Started](docs/GETTING_STARTED.md)** | Download the AppImage, pick Steam vs Standalone mode, install or adopt your first game, and use microSD libraries. |
-| **[Save Sync & Backups](docs/SAVE_SYNC.md)** | Automatic save snapshots, syncing saves between Steam Deck and PC (Syncthing, rclone, rsync, SFTP), resolving conflicts, and Ludusavi import/export. |
-| **[Troubleshooting & Diagnostics](docs/TROUBLESHOOTING.md)** | FUSE, Flatpak Steam access, `bwrap` user namespaces, `--doctor --share`, game run logs, interrupted move/adopt recovery, and clean uninstall. |
+| **[Getting Started](docs/GETTING_STARTED.md)** | Download the AppImage, pick Steam vs Standalone mode, and run your first game. |
+| **[Library & Bulk Actions](docs/LIBRARY.md)** | List vs Covers view, columns, search/filters, favorites, Play/Stop, artwork, moving/uninstalling, and bulk Proton/OptiScaler tools. |
+| **[Installing & Adopting Games](docs/INSTALL_AND_ADOPT.md)** | The 3-step Install game flow, Scan Folders, supported Windows installers (GOG, repacks, Inno/NSIS/MSI), install options, and Adopt games wizard. |
+| **[Configure Game & Prefix Tools](docs/CONFIGURE_GAME.md)** | Proton & rollback, GPU/PRIME, FPS cap, launch options, OptiScaler, mode switching, Winetricks, Wine tools, and Before/After hooks. |
+| **[Save Sync & Backups](docs/SAVE_SYNC.md)** | Automatic save snapshots, syncing saves between Steam Deck and PC (Syncthing, rclone, rsync, SFTP), resolving conflicts, shared microSD cards, and Ludusavi. |
+| **[Settings, Components & Cleanup](docs/SETTINGS_AND_CLEANUP.md)** | Updates, Components (Proton, `umu-run`, MangoHud, OptiScaler, system tools), Preferences, Cleanup categories & safety rules, and clean removal. |
+| **[Troubleshooting & Diagnostics](docs/TROUBLESHOOTING.md)** | `--doctor --share`, FUSE, Flatpak Steam access, `bwrap` user namespaces, run logs, interrupted move/adopt recovery, and disabling update checks. |
 
 ## Quick Start (AppImage)
 
