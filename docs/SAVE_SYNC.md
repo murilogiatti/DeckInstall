@@ -17,7 +17,21 @@ Snapshots are deduplicated, so unchanged saves don't take extra space. You can b
 
 ## 2. Syncing saves between devices
 
-Save Sync works with a folder. You point DeckInstall at a local folder on each device, and your sync tool keeps that folder the same everywhere.
+You have two ways to sync saves between a Steam Deck, a desktop PC and any other Linux machine:
+
+### Option A: Direct LAN / Tailscale sync (no extra tools)
+
+Open **Saves → Sync on LAN…** on both devices:
+
+![DeckInstall LAN Save Sync dialog](screenshots/lan_sync.png)
+
+1. On one device, open the **Share this device** tab and click **Start sharing**. DeckInstall starts a temporary TLS 1.3 server (using your system's `openssl`), shows a 6-digit code (`XXX-XXX`), the device ID fingerprint, and its LAN and Tailscale `IP:port` addresses. The server stops as soon as you close the window.
+2. On the other device, open **Connect to a device**. Devices on the same Wi-Fi show up automatically, or you can type the `IP:port` (including a Tailscale IP) by hand. Enter the 6-digit code and click **Connect and sync**.
+3. DeckInstall exchanges missing save revisions directly into a local replica and opens the standard Save Sync review window so you can check the plan and resolve any conflict. Wrong codes are blocked after 5 attempts.
+
+### Option B: Syncing with a shared folder (Syncthing, rclone, rsync, SFTP)
+
+Save Sync also works with a local folder kept in step by your sync tool.
 
 Tools that work:
 

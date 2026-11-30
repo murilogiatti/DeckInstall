@@ -132,7 +132,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     # Footer
     foot = QHBoxLayout()
     foot.addStretch(1)
-    btn_close = QPushButton(tr("common.close"))
+    btn_close = QPushButton(tr("configure.btn_close"))
     btn_close.clicked.connect(dlg.reject)
     foot.addWidget(btn_close)
     layout.addLayout(foot)

@@ -1,6 +1,6 @@
 # Settings, components and cleanup
 
-The **Settings** tab is one scrolling page with six sections, from top to bottom.
+The **Settings** tab is one scrolling page with six sections, from top to bottom. Use the jump buttons at the top (**Updates and Components**, **Preferences and System**, **Cleanup**) to skip straight to a section on the Steam Deck.
 
 ![DeckInstall Settings tab](screenshots/settings.png)
 

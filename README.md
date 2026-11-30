@@ -17,9 +17,13 @@ Each game runs in one of two modes:
 |---|---|
 | ![DeckInstall Library list view](docs/screenshots/library_list.png) | ![DeckInstall Library covers view](docs/screenshots/library_grid.png) |
 
-| Install game | Settings (Updates & Components) |
+| Install game | LAN / Tailscale Save Sync |
 |---|---|
-| ![DeckInstall Install game tab](docs/screenshots/install_game.png) | ![DeckInstall Settings tab](docs/screenshots/settings.png) |
+| ![DeckInstall Install game tab](docs/screenshots/install_game.png) | ![DeckInstall LAN Save Sync dialog](docs/screenshots/lan_sync.png) |
+
+| Saves | Settings (Updates and Components) |
+|---|---|
+| ![DeckInstall Saves tab](docs/screenshots/saves.png) | ![DeckInstall Settings tab](docs/screenshots/settings.png) |
 
 ## Guides
 
@@ -82,7 +86,7 @@ The built-in updater only downloads from this repository's GitHub Releases over 
 ### Saves, sync and maintenance
 
 - Save snapshots are taken before risky actions and after play sessions. They are deduplicated by content. Paths under `$HOME` are strictly checked, and a safety snapshot is taken before every restore.
-- Save Sync stores each revision as its own ZIP under `<game>/revs/`, so it works with Syncthing, rclone, rsync and SFTP. It never overwrites saves you made offline. Conflicts are shown clearly, with *Skip* as the default. Shared microSD cards get a sync base per device. You can also import and export Ludusavi backups.
+- Save Sync stores each revision as its own ZIP under `<game>/revs/`, so it works with Syncthing, rclone, rsync and SFTP. You can also sync directly over your Wi-Fi or Tailscale with **Saves > Sync on LAN…** using TLS 1.3 and a 6-digit code, with no extra tools installed. It never overwrites saves you made offline. Conflicts are shown clearly, with *Skip* as the default. Shared microSD cards get a sync base per device. You can also import and export Ludusavi backups.
 - `--doctor` checks your OS, FUSE, GPU, `bwrap` user namespaces, Steam installs (native and Flatpak), runtimes and libraries. Add `--json` for machine-readable output or `--share` to mask personal data.
 - **Settings > Remove DeckInstall from this PC** removes runtimes, caches and recorded system changes. Your games and saves stay where they are.
 
