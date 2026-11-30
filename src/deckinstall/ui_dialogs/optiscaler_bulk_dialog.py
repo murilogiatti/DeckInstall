@@ -205,9 +205,28 @@ def _write_vdf(paths: SteamPaths, writes: list[VdfWrite]) -> list[str]:
     return errors
 
 
+_UPSCALER_DISPLAY_NAMES: dict[str, str] = {
+    "fsr": "FSR",
+    "fsr3": "FSR 3.1",  # the fsr3 backend selects OptiScaler's fsr31 upscaler
+    "fsr31": "FSR 3.1",
+    "fsr22": "FSR 2.2",
+    "fsr21": "FSR 2.1",
+    "xess": "XeSS",
+    "dlss": "DLSS",
+}
+
+
+def format_upscaler_name(name: str) -> str:
+    """Human name for an upscaler/backend id: 'fsr22'/'FSR22' -> 'FSR 2.2', 'XESS' -> 'XeSS'."""
+    return _UPSCALER_DISPLAY_NAMES.get(name.strip().lower(), name)
+
+
 def _tier_text(compat: OptiScalerCompatibility) -> str:
     if compat.tier == "verified":
-        return tr("optiscaler_bulk.tier_verified", upscalers=", ".join(compat.upscalers))
+        return tr(
+            "optiscaler_bulk.tier_verified",
+            upscalers=", ".join(format_upscaler_name(u) for u in compat.upscalers),
+        )
     if compat.tier == "no_upscaler":
         return tr("optiscaler_bulk.tier_no_upscaler")
     if compat.tier == "unsupported_api":
@@ -366,7 +385,9 @@ def _show(
     form = QFormLayout()
     combo_backend = QComboBox()
     for b in OPTISCALER_BACKENDS:
-        combo_backend.addItem(b.upper() if b != "auto" else tr("optiscaler.backend_auto"), b)
+        combo_backend.addItem(
+            format_upscaler_name(b) if b != "auto" else tr("optiscaler.backend_auto"), b
+        )
     form.addRow(tr("optiscaler.backend_label"), combo_backend)
     if not cleanup_only:
         lay.addLayout(form)

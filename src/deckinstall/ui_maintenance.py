@@ -5,14 +5,13 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QPoint, Qt, QUrl
-from PySide6.QtGui import QAction, QDesktopServices
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup,
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QMenu,
     QMessageBox,
     QPushButton,
     QTableWidget,
@@ -128,12 +127,20 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
     win.maint_list.setSortingEnabled(True)
     win.maint_list.sortItems(2, Qt.SortOrder.DescendingOrder)
     win.maint_list.setMinimumHeight(220)
-    win.maint_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-    win.maint_list.customContextMenuRequested.connect(
-        lambda pos: show_maint_context_menu(win, pos)
-    )
     win.maint_list.itemChanged.connect(lambda item: on_maint_item_changed(win, item))
+    win.maint_list.itemSelectionChanged.connect(lambda: _update_maint_row_actions(win))
     clean_layout.addWidget(win.maint_list, 1)
+
+    # Actions for the selected row, visible instead of hidden in a right-click menu.
+    row_actions = QHBoxLayout()
+    win.btn_maint_open_folder = QPushButton(tr("maint.ctx_open_folder"))
+    win.btn_maint_open_folder.clicked.connect(lambda: maint_open_selected_folder(win))
+    win.btn_maint_backup_saves = QPushButton(tr("maint.ctx_backup_saves"))
+    win.btn_maint_backup_saves.clicked.connect(lambda: maint_backup_selected_saves(win))
+    row_actions.addWidget(win.btn_maint_open_folder)
+    row_actions.addWidget(win.btn_maint_backup_saves)
+    row_actions.addStretch()
+    clean_layout.addLayout(row_actions)
 
     footer = QHBoxLayout()
     win.lbl_maint_summary = QLabel()
@@ -279,6 +286,7 @@ def _populate_maint_list(win: MainWindow) -> None:
     win.maint_list.setSortingEnabled(True)
     win.maint_list.blockSignals(False)
     _update_maint_summary(win)
+    _update_maint_row_actions(win)
 
 
 def _update_maint_summary(win: MainWindow) -> None:
@@ -508,66 +516,75 @@ def _run_maint_delete(
     worker.start()
 
 
-def show_maint_context_menu(win: MainWindow, pos: QPoint) -> None:
-    """Show the context menu for a maintenance cleanup item."""
-    item = win.maint_list.itemAt(pos)
+def _selected_maint_candidate(win: MainWindow) -> CleanupCandidate | None:
+    """Return the cleanup candidate of the single selected row, if any."""
+    rows = {idx.row() for idx in win.maint_list.selectionModel().selectedRows()}
+    if len(rows) != 1:
+        return None
+    item = win.maint_list.item(next(iter(rows)), 0)
     if item is None:
-        return
-    item = win.maint_list.item(item.row(), 0)
-    if item is None:
-        return
+        return None
     cand = item.data(Qt.ItemDataRole.UserRole)
-    if not isinstance(cand, CleanupCandidate):
+    return cand if isinstance(cand, CleanupCandidate) else None
+
+
+def _can_backup_saves(cand: CleanupCandidate) -> bool:
+    """Saves backup applies to a prefix folder the scanner flagged as holding saves."""
+    return cand.has_saves and cand.path.is_dir()
+
+
+def _update_maint_row_actions(win: MainWindow) -> None:
+    """Enable the per-row buttons according to the selected candidate."""
+    if not hasattr(win, "btn_maint_open_folder"):
         return
+    cand = _selected_maint_candidate(win)
+    win.btn_maint_open_folder.setEnabled(cand is not None)
+    win.btn_maint_backup_saves.setEnabled(cand is not None and _can_backup_saves(cand))
 
-    menu = QMenu(win)
-    act_open = menu.addAction(tr("maint.ctx_open_folder"))
-    act_backup: QAction | None = None
-    if cand.path.is_dir() and cand.category in (
-        "Prefixo Externo",
-        "Orphan Game Prefix",
-        "external_prefix",
-        "Compatdata Órfão",
-        "orphan_compatdata",
-    ):
-        act_backup = menu.addAction(tr("maint.ctx_backup_saves"))
 
-    chosen = menu.exec(win.maint_list.viewport().mapToGlobal(pos))
-    if chosen is None:
+def maint_open_selected_folder(win: MainWindow) -> None:
+    """Open the selected candidate's folder (or its parent, for files) in the file manager."""
+    cand = _selected_maint_candidate(win)
+    if cand is None:
         return
-    if chosen is act_open:
-        target = cand.path if cand.path.is_dir() else cand.path.parent
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
-    elif act_backup is not None and chosen is act_backup:
-        win._begin_busy()
-        win.status_label.setText(tr("maint.backup_running"))
+    target = cand.path if cand.path.is_dir() else cand.path.parent
+    QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
-        def _on_backup_done(zip_str: str, files_backed: int) -> None:
-            win._end_busy()
-            win.status_label.setText(tr("status.ready"))
-            if win._closing_pending:
-                return
-            if files_backed > 0:
-                if hasattr(win, "_refresh_saves_list"):
-                    win._refresh_saves_list()
-                win.notify(tr("maint.backup_done", path=zip_str, files=files_backed), "success")
-            else:
-                win.notify(tr("maint.backup_empty"), "info")
 
-        def _on_backup_failed(err: str) -> None:
-            win._end_busy()
-            win.status_label.setText(tr("status.ready"))
-            if win._closing_pending:
-                return
-            QMessageBox.critical(
-                _dialog_parent(win), __app_name__, tr("maint.backup_error", err=err)
-            )
+def maint_backup_selected_saves(win: MainWindow) -> None:
+    """Zip the saves found inside the selected prefix candidate."""
+    cand = _selected_maint_candidate(win)
+    if cand is None or not _can_backup_saves(cand):
+        return
+    win._begin_busy()
+    win.status_label.setText(tr("maint.backup_running"))
 
-        worker = MaintBackupWorker(cand)
-        win._track_worker(worker)
-        worker.done.connect(_on_backup_done)
-        worker.failed.connect(_on_backup_failed)
-        worker.start()
+    def _on_backup_done(zip_str: str, files_backed: int) -> None:
+        win._end_busy()
+        win.status_label.setText(tr("status.ready"))
+        if win._closing_pending:
+            return
+        if files_backed > 0:
+            if hasattr(win, "_refresh_saves_list"):
+                win._refresh_saves_list()
+            win.notify(tr("maint.backup_done", path=zip_str, files=files_backed), "success")
+        else:
+            win.notify(tr("maint.backup_empty"), "info")
+
+    def _on_backup_failed(err: str) -> None:
+        win._end_busy()
+        win.status_label.setText(tr("status.ready"))
+        if win._closing_pending:
+            return
+        QMessageBox.critical(
+            _dialog_parent(win), __app_name__, tr("maint.backup_error", err=err)
+        )
+
+    worker = MaintBackupWorker(cand)
+    win._track_worker(worker)
+    worker.done.connect(_on_backup_done)
+    worker.failed.connect(_on_backup_failed)
+    worker.start()
 
 
 def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = None) -> None:

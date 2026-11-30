@@ -369,6 +369,8 @@ class MainWindow(QMainWindow):
     _maint_filter_group: QButtonGroup
     maint_list: QTableWidget
     btn_maint_scan: QPushButton
+    btn_maint_open_folder: QPushButton
+    btn_maint_backup_saves: QPushButton
     btn_maint_toggle_filter: QPushButton
     btn_maint_clean_safe: QPushButton
     btn_maint_delete_selected: QPushButton
@@ -416,6 +418,7 @@ class MainWindow(QMainWindow):
     btn_save_backup: QPushButton
     btn_save_restore: QPushButton
     btn_save_sync: QPushButton
+    btn_save_lan_sync: QPushButton
     btn_save_refresh: QPushButton
     btn_save_snapshot_now: QPushButton
     btn_save_restore_selected: QPushButton
@@ -747,10 +750,23 @@ class MainWindow(QMainWindow):
         settings_lay = QVBoxLayout(settings_body)
         settings_lay.setContentsMargins(0, 0, 0, 0)
         settings_lay.setSpacing(12)
+        jump_row = QHBoxLayout()
+        jump_row.setSpacing(6)
+        self._settings_scroll = _wrap_scroll(settings_body)
+        for label_key, target_section in (
+            ("settings.jump_components", runtimes_section),
+            ("settings.jump_prefs", general_section),
+            ("settings.jump_cleanup", maint_section),
+        ):
+            jbtn = QPushButton(tr(label_key))
+            jbtn.setObjectName("FilterPill")
+            jbtn.clicked.connect(lambda _=False, w=target_section: self._settings_scroll.ensureWidgetVisible(w, 0, 12))
+            jump_row.addWidget(jbtn)
+        jump_row.addStretch(1)
+        settings_lay.addLayout(jump_row)
         for section in (runtimes_section, general_section, maint_section):
             settings_lay.addWidget(section)
         settings_lay.addStretch(1)
-        self._settings_scroll = _wrap_scroll(settings_body)
         self._settings_anchors = {PAGE_RUNTIMES: runtimes_section, PAGE_MAINT: maint_section}
         self.stack.addWidget(self._settings_scroll)  # PAGE_SETTINGS
         self.stack.setCurrentIndex(PAGE_LIBRARY)  # always open on the Library (no jump after the scan)
@@ -1704,15 +1720,27 @@ class MainWindow(QMainWindow):
             self._populate_game_form(self._detected_games[game_index])
 
     def _save_last_launch_prefs(self, launch_opts: str, winedll: str) -> None:
-        """Remember the presets chosen last (every preset, current and future: the managed part of
-        the line, without the game's own arguments) for the next install."""
+        """Remember only general user preferences (never per-game compatibility workarounds or DLL overrides)."""
+        _ = winedll
+        inherited_keys = {
+            "gamemode",
+            "mangohud",
+            "mh_level",
+            "mh_fps_limit",
+            "mh_position",
+            "frame_rate",
+            "local_shader_cache",
+            "prime",
+        }
         try:
-            presets_only = apply_presets("", parse_presets(launch_opts), winedlloverrides="")
+            parsed = parse_presets(launch_opts)
+            filtered = {k: v for k, v in parsed.items() if k in inherited_keys}
+            presets_only = apply_presets("", filtered, winedlloverrides="")
         except ValueError:
             return
         self.settings.setValue("last_launch_opts/has_saved", True)
         self.settings.setValue("last_launch_opts/presets", presets_only)
-        self.settings.setValue("last_launch_opts/winedll", winedll.strip())
+        self.settings.setValue("last_launch_opts/winedll", "")
 
     def _load_last_launch_prefs(self) -> tuple[str, str]:
         """The presets chosen last (empty on a first install)."""

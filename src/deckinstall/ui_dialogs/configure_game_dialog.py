@@ -209,12 +209,15 @@ def open_scan_folders_dialog(win: MainWindow) -> None:
             _apply()
             _update_remove_state()
 
+    # Changes are saved right away but the (slow) library rescan runs once, on close.
+    dirty = [False]
+
     def _on_restore_defaults() -> None:
         removed_defaults.clear()
         win._save_scan_folders([], win._load_scan_folders()[1], [])
         _populate()
         _update_remove_state()
-        win._refresh_games()
+        dirty[0] = True
 
     btn_add.clicked.connect(_on_add_folder)
     btn_remove.clicked.connect(_on_remove_folder)
@@ -240,7 +243,7 @@ def open_scan_folders_dialog(win: MainWindow) -> None:
             elif kind == "custom":
                 new_custom.append({"path": str(p_str), "enabled": checked})
         win._save_scan_folders(new_disabled, new_custom, sorted(removed_defaults))
-        win._refresh_games()
+        dirty[0] = True
 
     folder_list.itemChanged.connect(lambda _item: _apply())
     buttons.rejected.connect(dlg.accept)
@@ -248,6 +251,8 @@ def open_scan_folders_dialog(win: MainWindow) -> None:
 
     dlg.exec()
     dlg.deleteLater()
+    if dirty[0] and not win._closing_pending:
+        win._refresh_games()
 
 
 def _launcher_checkboxes(win: MainWindow, dlg: QDialog, game: StandaloneGame, steam_mode: bool = False) -> QWidget:
@@ -405,6 +410,11 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     game_group, game_tab_lay = _group()
     run_group, run_tab_lay = _group()
     tools_group, prefix_lay = _group()
+    # Header: what the game is and how it runs (Mode, Executable), always visible on top.
+    header_group, header_lay = _group()
+    header_form = QFormLayout()
+    header_lay.addLayout(header_form)
+    body_layout.addWidget(header_group)
     body_layout.addWidget(run_group)
     body_layout.addWidget(tools_group)
     body_layout.addStretch(1)
@@ -454,6 +464,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
                 exe_combo.setCurrentIndex(exe_combo.findData(str(game_obj.exe_path)))
                 return
             game_obj.exe_path = updated.exe_path
+            shortcut_repair_queued = False
             if is_steam and isinstance(obj, ShortcutEntry) and win.paths is not None:
                 win.enqueue_vdf_edit(
                     QueuedVdfEdit(
@@ -471,34 +482,39 @@ def open_configure_game_dialog(win: MainWindow) -> None:
                         },
                     )
                 )
+                shortcut_repair_queued = True
             msg = tr("configure.exe_switched", name=new_exe.name)
-            if updated.meta.get("steam"):
+            # Only ask to re-add to Steam when the shortcut is NOT already being repaired.
+            if updated.meta.get("steam") and not shortcut_repair_queued:
                 msg += " " + tr("configure.exe_switched_steam_note")
             win.status_label.setText(msg)
             win._refresh_shortcuts()
 
         exe_combo.activated.connect(_on_exe_activated)
-        game_form.addRow(tr("configure.lbl_exe"), exe_combo)
+        header_form.addRow(tr("configure.lbl_exe"), exe_combo)
     else:
-        game_form.addRow(tr("configure.lbl_exe"), lbl_exe)
+        header_form.addRow(tr("configure.lbl_exe"), lbl_exe)
     btn_open_dir = QPushButton(tr("configure.btn_open_folder"))
     btn_open_dir.setEnabled(Path(dir_str).is_dir())
     btn_open_dir.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(dir_str)))
     game_form.addRow(tr("configure.lbl_dir"), _with_button(lbl_dir, btn_open_dir))
     game_tab_lay.addWidget(files_card)
 
-    mode_card, mode_lay, _top = section_card(tr("configure.card_mode"))
-    mode_form = QFormLayout()
-    mode_lay.addLayout(mode_form)
     if is_steam or is_standalone:
         lbl_mode = QLabel(tr("mode.steam") if is_steam else tr("mode.standalone"))
         lbl_mode.setToolTip(tr("mode.desc_steam") if is_steam else tr("mode.desc_standalone"))
         if sa_obj is None:
-            mode_form.addRow(tr("mode.label"), lbl_mode)
+            header_form.insertRow(0, tr("mode.label"), lbl_mode)
         else:
-            mode_form.addRow(tr("mode.label"), _mode_switch_row(win, dlg, sa_obj, lbl_mode, is_steam))
+            header_form.insertRow(0, tr("mode.label"), _mode_switch_row(win, dlg, sa_obj, lbl_mode, is_steam))
     elif is_external and isinstance(obj, ExternalLauncherGame):
-        mode_form.addRow(tr("mode.label"), QLabel(tr("configure.via_launcher", launcher=obj.source.title())))
+        header_form.insertRow(
+            0, tr("mode.label"), QLabel(tr("configure.via_launcher", launcher=obj.source.title()))
+        )
+
+    mode_card, mode_lay, _top = section_card(tr("configure.card_mode"))
+    mode_form = QFormLayout()
+    mode_lay.addLayout(mode_form)
     if sa_obj is not None:
         mode_form.addRow(tr("configure.lbl_launchers"), _launcher_checkboxes(win, dlg, sa_obj, steam_mode=is_steam))
     if mode_form.rowCount():

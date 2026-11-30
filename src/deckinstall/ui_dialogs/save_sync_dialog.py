@@ -349,12 +349,17 @@ def build_saves_page(win: MainWindow) -> QWidget:
     win.btn_save_restore.clicked.connect(win._restore_saves_backup)
     win.btn_save_sync = QPushButton(tr("saves.btn_sync"))
     win.btn_save_sync.clicked.connect(win._open_save_sync_dialog)
+    from .lan_sync_dialog import open_lan_sync_dialog
+
+    win.btn_save_lan_sync = QPushButton(tr("saves.btn_lan_sync"))
+    win.btn_save_lan_sync.clicked.connect(lambda: open_lan_sync_dialog(win))
     action_row(grid, 0, win.btn_save_backup, tr("saves.backup_hint"))
     action_row(grid, 1, win.btn_save_restore, tr("saves.restore_hint"))
     action_row(grid, 2, win.btn_save_sync, tr("saves.sync_hint"))
+    action_row(grid, 3, win.btn_save_lan_sync, tr("saves.lan_sync_hint"))
     win.btn_save_import = QPushButton(tr("saves.btn_import"))
     win.btn_save_import.clicked.connect(lambda: _ludusavi_pick(win, export=False))
-    action_row(grid, 3, win.btn_save_import, tr("saves.import_hint"))
+    action_row(grid, 4, win.btn_save_import, tr("saves.import_hint"))
     all_layout.addLayout(grid)
     layout.addWidget(all_card)
 

@@ -118,9 +118,7 @@ class VdfEditQueue:
         self._queue: list[QueuedVdfEdit] = []
         self._store_path = store_path
         self.load_problem: QueueLoadProblem | None = None
-        if store_path is not None:
-            with self._store_lock():
-                self._queue = self._load()
+        self.reload()
 
     def _load(self) -> list[QueuedVdfEdit]:
         """Read the queue file; a bad file is preserved aside and reported (never fatal)."""
@@ -203,6 +201,8 @@ class VdfEditQueue:
     def clear(self) -> None:
         """Discard all pending edits. Raises VdfQueueSaveError when the file cannot be removed."""
         with self._lock, self._store_lock():
+            if self._store_path is not None:
+                self._queue = self._load()
             before = list(self._queue)
             self._queue.clear()
             try:
@@ -238,8 +238,9 @@ class VdfEditQueue:
             return self._apply_batch(paths, steam_running)
 
     def _apply_batch(self, paths: SteamPaths, steam_running: Callable[[], bool] | None = None) -> BatchApplyResult:
-        self.reload()
-        with self._lock:
+        with self._lock, self._store_lock():
+            if self._store_path is not None:
+                self._queue = self._load()
             batch = list(self._queue)
         if not batch:
             return BatchApplyResult(applied=0, errors=[])
@@ -502,16 +503,15 @@ def load_queue_file(path: Path) -> tuple[list[QueuedVdfEdit], QueueLoadProblem |
     """
     try:
         text = path.read_text(encoding="utf-8")
+        if not text.strip():
+            return [], None
+        raw = json.loads(text)
     except FileNotFoundError:
         return [], None
     except OSError as exc:
         logging.warning("Cannot read the Steam edit queue %s: %s", path, exc)
         return [], QueueLoadProblem("unreadable", None, 0, 0, str(exc))
-    if not text.strip():
-        return [], None
-    try:
-        raw = json.loads(text)
-    except ValueError as exc:
+    except ValueError as exc:  # Covers UnicodeDecodeError from read_text and invalid JSON.
         kept = _preserve_bad_queue(path, "invalid")
         logging.warning("Unreadable Steam edit queue %s set aside as %s: %s", path, kept, exc)
         return [], QueueLoadProblem("unreadable", kept, 0, 0, str(exc))

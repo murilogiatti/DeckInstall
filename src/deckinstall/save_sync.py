@@ -54,6 +54,10 @@ _LUDUSAVI_MANIFEST_MAX_BYTES = 64 * 1024 * 1024
 _PREFIX_STATE_MAX_BYTES = 256 * 1024 * 1024
 
 
+class SyncRemoteChangedError(repo.SyncRemoteChanged):
+    """The current remote head IDs differ from the ones the caller reviewed."""
+
+
 @dataclass(frozen=True)
 class SaveFingerprint:
     """Deterministic fingerprint of all save files inside a Wine/Proton prefix."""
@@ -2255,6 +2259,11 @@ def _record_sync_base(
         logging.warning("Could not record sync base for %s in %s", slug, prefix_dir, exc_info=True)
 
 
+def _check_expected_heads(state: repo.RepoState, expected_heads: set[str] | frozenset[str] | None) -> None:
+    if expected_heads is not None and {head.rev_id for head in state.heads()} != expected_heads:
+        raise SyncRemoteChangedError("The shared save versions changed since they were checked; review them again")
+
+
 def push_game_saves(
     game_name: str,
     prefix_dir: Path,
@@ -2264,12 +2273,14 @@ def push_game_saves(
     extra_dirs: ExtraDirs | None = None,
     *,
     resolve_heads: bool = False,
+    expected_heads: set[str] | frozenset[str] | None = None,
 ) -> Path | None:
     """Publish the prefix saves as a new immutable revision in <sync_root>/<slug>/revs/.
 
     Nothing in the shared folder is ever replaced. With resolve_heads the new revision replaces
     every current version (the user resolved a conflict); otherwise the push refuses, with
     SyncRemoteChanged, when another device published something this device has not seen.
+    Pass expected_heads to require an exact match with the reviewed remote revision IDs.
     """
     if not prefix_dir.is_dir() and not extra_dirs:
         return None
@@ -2303,6 +2314,7 @@ def push_game_saves(
                     return None
                 # Decide the parents only now, right before publishing (the folder may have changed).
                 state = repo.scan_game_folder(game_sync_dir)
+                _check_expected_heads(state, expected_heads)
                 if not resolve_heads:
                     problem = _identity_problem(state.heads(), linked_save_id, steam_appid)
                     if problem:
@@ -2474,17 +2486,21 @@ def pull_game_saves(
     allow_home: bool = False,
     extra_dirs: ExtraDirs | None = None,
     rev_id: str = "",
+    expected_heads: set[str] | frozenset[str] | None = None,
 ) -> tuple[int, Path | None]:
     """Verify a private copy of the shared version, snapshot local saves, then restore that copy.
 
     rev_id picks one version when several conflict; without it there must be exactly one.
+    Pass expected_heads to require an exact match with the reviewed remote revision IDs.
     """
     repo.open_sync_root(sync_root)
     slug, game_sync_dir, linked_save_id = _game_sync_folder(sync_root, game_name, prefix_dir, game_dir)
     if not game_sync_dir.is_dir() or game_sync_dir.is_symlink():
+        _check_expected_heads(repo.RepoState(), expected_heads)
         return 0, None
     with repo.game_lock(game_sync_dir):
         state = repo.scan_game_folder(game_sync_dir)
+        _check_expected_heads(state, expected_heads)
         distinct = state.distinct_heads()
         if not distinct:
             legacy = game_sync_dir / repo.LEGACY_ZIP

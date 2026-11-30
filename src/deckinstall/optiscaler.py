@@ -9,7 +9,7 @@ import re
 import shutil
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -103,6 +103,7 @@ class OptiScalerState:
     # False while files are being copied: a crash leaves a journal that "remove" can undo.
     complete: bool = True
     needs_repair: bool = False
+    rollback_originals: dict[Path, Path | None] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -479,6 +480,12 @@ def _write_state_manifest(state: OptiScalerState) -> None:
         "prefix_snapshot": str(state.prefix_snapshot) if state.prefix_snapshot is not None else None,
         "complete": state.complete,
     }
+    if not state.complete:
+        manifest_data["rollback_originals"] = {
+            _serialize_manifest_path(exe_dir, path): _serialize_manifest_path(exe_dir, saved)
+            if saved is not None else None
+            for path, saved in state.rollback_originals.items()
+        }
     atomic_write_text(
         exe_dir / OPTISCALER_MANIFEST,
         json.dumps(manifest_data, indent=2, sort_keys=True) + "\n",
@@ -829,6 +836,7 @@ def install_optiscaler_for_game(
             overlay_menu=overlay_menu,
             prefix_snapshot=prefix_snapshot,
             complete=complete,
+            rollback_originals={} if complete else originals,
         )
 
     def _journal() -> None:
@@ -842,21 +850,22 @@ def install_optiscaler_for_game(
             return
         if not path.parent.resolve().is_relative_to(launch_dir):
             raise ValueError(f"OptiScaler path escapes game folder: {path}")
-        saved = rollback_dir / str(len(originals))
+        backup_path = rollback_dir / str(len(originals))
+        saved: Path | None = backup_path
         if path.is_symlink():
-            saved.symlink_to(path.readlink())
+            backup_path.symlink_to(path.readlink())
         elif path.is_file():
-            atomic_copy_file(path, saved)
+            atomic_copy_file(path, backup_path)
         elif path.exists():
             raise OSError(f"OptiScaler expected a file: {path}")
         else:
-            originals[path] = None
-            return
+            saved = None
         originals[path] = saved
+        # The caller may mutate the path as soon as track() returns.
+        _journal()
 
     try:
         track(exe_dir / OPTISCALER_MANIFEST)
-        _journal()
         _backup_if_needed(target_proxy_path, managed_paths, backed_up_files, track)
         _journal()
 

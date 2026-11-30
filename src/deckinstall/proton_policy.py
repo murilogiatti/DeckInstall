@@ -168,11 +168,12 @@ def retarget_stale_default_games(games: Iterable[StandaloneGame] | None = None) 
         if baked == str(newest) or (Path(baked).is_dir() and not legacy):
             continue
         try:
+            # Match _apply: persist the launcher before committing the manifest.
+            refresh_integration_files(game)
             if legacy and Path(baked).is_dir():
                 game.meta["proton_previous"] = Path(baked).name
                 game.meta["proton_mode"] = DEFAULT
                 _write_manifest(game)
-            refresh_integration_files(game)
             moved += 1
         except OSError as exc:
             logging.warning("Could not retarget %s: %s", game.name, exc)
