@@ -242,3 +242,55 @@ def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: P
     assert restore_entry_blocked(("users", "steamuser", "Documents", "mod.asi"), 0) is True
     assert restore_entry_blocked(("users", "steamuser", "Documents", "run.hta"), 0) is True
     assert restore_entry_blocked(("users", "steamuser", "Documents", "slot1.sav"), 0) is False
+
+
+def test_discover_peers_excludes_self(tmp_path: Path) -> None:
+    import json
+    import socket
+    import threading
+    import time
+
+    trusted_self = tmp_path / "trusted_self.json"
+    self_id = lan_sync.get_self_device_id(trusted_self)
+    other_id = "a" * 32
+
+    # Pick an available UDP port for the test
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        test_port = probe.getsockname()[1]
+
+    self_beacon = json.dumps(
+        {
+            "proto": lan_sync.PROTO_VERSION,
+            "device": "SteamDeck",
+            "device_id": self_id,
+            "port": 40001,
+            "salt": "1" * 32,
+            "cert_fp": "2" * 64,
+        }
+    ).encode("utf-8")
+    other_beacon = json.dumps(
+        {
+            "proto": lan_sync.PROTO_VERSION,
+            "device": "DesktopPC",
+            "device_id": other_id,
+            "port": 40002,
+            "salt": "3" * 32,
+            "cert_fp": "4" * 64,
+        }
+    ).encode("utf-8")
+
+    def _emit() -> None:
+        time.sleep(0.08)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tx:
+            tx.sendto(self_beacon, ("127.0.0.1", test_port))
+            tx.sendto(other_beacon, ("127.0.0.1", test_port))
+
+    t = threading.Thread(target=_emit, daemon=True)
+    t.start()
+    peers = lan_sync.discover_peers(timeout=0.35, listen_port=test_port, trusted_path=trusted_self)
+    t.join(timeout=1.0)
+
+    assert len(peers) == 1
+    assert peers[0].device == "DesktopPC"
+    assert peers[0].device_id == other_id

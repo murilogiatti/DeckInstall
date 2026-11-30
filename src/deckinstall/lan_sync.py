@@ -764,8 +764,23 @@ class LanSyncServer:
         self.stop()
 
 
-def discover_peers(timeout: float = 2.0, *, listen_port: int = DISCOVERY_PORT) -> list[DiscoveredPeer]:
+def discover_peers(
+    timeout: float = 2.0,
+    *,
+    listen_port: int = DISCOVERY_PORT,
+    exclude_self: bool = True,
+    exclude_device_ids: Sequence[str] = (),
+    exclude_cert_fps: Sequence[str] = (),
+    trusted_path: Path | None = None,
+) -> list[DiscoveredPeer]:
     """Listen for LAN UDP sync beacons for *timeout* seconds and return unique peers."""
+    skip_ids = {d for d in exclude_device_ids if d}
+    skip_fps = {fp for fp in exclude_cert_fps if fp}
+    if exclude_self:
+        try:
+            skip_ids.add(get_self_device_id(trusted_path))
+        except OSError:
+            pass
     found: dict[tuple[str, int], DiscoveredPeer] = {}
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -800,9 +815,12 @@ def discover_peers(timeout: float = 2.0, *, listen_port: int = DISCOVERY_PORT) -
             device_id = str(msg.get("device_id") or "")
             if not (1 <= port <= 65535) or len(salt_hex) != 32 or not CERT_FP_RE.match(cert_fp):
                 continue
+            valid_device_id = device_id if PEER_ID_RE.match(device_id) else ""
+            if (valid_device_id and valid_device_id in skip_ids) or (cert_fp in skip_fps):
+                continue
             found[(addr[0], port)] = DiscoveredPeer(
                 addr[0], port, device, salt_hex, cert_fp,
-                device_id=device_id if PEER_ID_RE.match(device_id) else "",
+                device_id=valid_device_id,
             )
     finally:
         sock.close()

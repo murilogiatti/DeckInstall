@@ -220,10 +220,16 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             btn_scan.setEnabled(True)
             peers = result if isinstance(result, list) else []
             trusted = list_trusted_peers()
+            srv = server_box[0]
             peers_list.clear()
             peers_by_key.clear()
             for p in peers:
                 if not isinstance(p, DiscoveredPeer):
+                    continue
+                if srv is not None and (
+                    (p.device_id and p.device_id == srv.device_id)
+                    or (srv.cert_fp and p.cert_fp == srv.cert_fp)
+                ):
                     continue
                 key = f"{p.host}:{p.port}"
                 peers_by_key[key] = p
