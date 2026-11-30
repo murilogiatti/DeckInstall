@@ -1,82 +1,84 @@
-# Troubleshooting & Diagnostics
+# Troubleshooting
 
-Quick fixes for the most common issues on desktop Linux and SteamOS.
+Fixes for the most common problems on desktop Linux and SteamOS.
 
-## 1. Run `--doctor` First
+## 1. Run `--doctor` first
 
-DeckInstall includes a built-in diagnostic command that inspects your OS, FUSE, GPU, `bwrap` user namespaces, Steam installations, runtimes, libraries, and helper tools:
+DeckInstall has a built-in check that looks at your OS, FUSE, GPU, `bwrap` user namespaces, Steam installs, runtimes, libraries and helper tools:
 
 ```bash
 ./DeckInstall-*-x86_64.AppImage --doctor
 ```
 
-To share a report in a GitHub issue **without leaking personal data** (masks your home folder, username, hostname, media volume labels, and Steam account names):
+To post the report in a GitHub issue, add `--share`. It hides your home folder, username, hostname, drive labels and Steam account names.
 
 ```bash
 ./DeckInstall-*-x86_64.AppImage --doctor --share
 ```
 
-Or click **Settings → System → Copy diagnostics** inside the app.
+You can also click **Settings → System → Copy diagnostics** in the app.
 
-Exit codes: `0` all fine, `1` warnings, `2` failures.
+Exit codes: `0` means all fine, `1` means warnings, `2` means failures.
 
-## 2. The AppImage Does Not Open (FUSE Error)
+## 2. The AppImage does not open (FUSE error)
 
-If you see an error mentioning `fuse` or `fusermount`:
+If you see an error about `fuse` or `fusermount`, install FUSE 3:
 
-- **Install FUSE 3:**
-  - Ubuntu / Debian: `sudo apt install fuse3`
-  - Fedora: `sudo dnf install fuse3`
-  - Arch / Manjaro: `sudo pacman -S fuse3`
-- **Or run without FUSE:**
-  ```bash
-  ./DeckInstall-*-x86_64.AppImage --appimage-extract-and-run
-  ```
+- Ubuntu / Debian: `sudo apt install fuse3`
+- Fedora: `sudo dnf install fuse3`
+- Arch / Manjaro: `sudo pacman -S fuse3`
 
-## 3. Flatpak Steam Cannot See Your Game Library
+Or run the AppImage without FUSE:
 
-Flatpak Steam runs in a sandbox and may not have permission to read `~/DeckInstall` or an external disk.
+```bash
+./DeckInstall-*-x86_64.AppImage --appimage-extract-and-run
+```
 
-- DeckInstall detects this automatically and offers to grant access via `flatpak override --user`.
-- Every override is recorded in `system-changes.json` and automatically undone if you ever remove DeckInstall.
-- *Note:* **Snap Steam** is not supported and is flagged by `--doctor`.
+## 3. Flatpak Steam can't see your games
 
-## 4. Multiple Steam Installations
+Flatpak Steam runs in a sandbox, so it may not be allowed to read `~/DeckInstall` or an external disk.
 
-If you have both native and Flatpak Steam installed, DeckInstall uses whichever one is currently running, or the first one with a logged-in user. To force a specific Steam root:
+DeckInstall notices this and offers to give Steam access with `flatpak override --user`. Each override is saved in `system-changes.json` and undone if you remove DeckInstall.
+
+Snap Steam is not supported. `--doctor` flags it.
+
+## 4. More than one Steam installed
+
+If you have both native and Flatpak Steam, DeckInstall uses the one that's running. If neither is running, it uses the first one with a logged-in user. To pick one yourself:
 
 ```bash
 DECKINSTALL_STEAM_ROOT=~/.var/app/com.valvesoftware.Steam/.local/share/Steam ./DeckInstall-*-x86_64.AppImage
 ```
 
-## 5. `umu-run` Fails With User Namespace / `bwrap` Error
+## 5. `umu-run` fails with a user namespace or `bwrap` error
 
-On Ubuntu 24.04+ and some hardened distros, AppArmor restricts unprivileged user namespaces needed by `bwrap` (used by `umu-run` and the Steam Linux Runtime).
+On Ubuntu 24.04 and newer, and on some hardened distros, AppArmor blocks the unprivileged user namespaces that `bwrap` needs. Both `umu-run` and the Steam Linux Runtime use `bwrap`.
 
-- Run `--doctor` to confirm the `sandbox / userns` check.
-- DeckInstall shows a guided fix dialog when this restriction is detected (adds a dedicated `/etc/apparmor.d/bwrap` profile and records the exact undo command in `system-changes.json`; as a manual alternative, `sysctl kernel.apparmor_restrict_unprivileged_userns=0` also lifts the restriction).
+Run `--doctor` and look at the `sandbox / userns` check. When DeckInstall detects this block, it opens a dialog that walks you through the fix. The fix adds a dedicated `/etc/apparmor.d/bwrap` profile and saves the exact undo command in `system-changes.json`. If you'd rather do it by hand, `sysctl kernel.apparmor_restrict_unprivileged_userns=0` also lifts the block.
 
-## 6. A Game Fails to Start or Closes Immediately
+## 6. A game won't start or closes right away
 
 1. Open **Library → Configure Game → View Last Execution Log…**.
-   - **Standalone games** keep the last 5 rotating runs in `~/.local/share/DeckInstall/logs/<game id>/run.log` with start time and exit code.
-   - **Steam-mode games** write their latest launch log to `~/.local/share/DeckInstall/logs/<game name>.log`.
-2. Try **Use previous version** in **Configure Game** if the issue started after a Proton update.
-3. For hybrid laptops, verify the GPU/PRIME setting in **Configure Game**.
+   - Standalone games keep their last 5 runs in `~/.local/share/DeckInstall/logs/<game id>/run.log`, with the start time and exit code.
+   - Steam mode games write their latest log to `~/.local/share/DeckInstall/logs/<game name>.log`.
+2. If the problem started after a Proton update, try **Use previous version** in **Configure Game**.
+3. On a laptop with two GPUs, check the GPU/PRIME setting in **Configure Game**.
 
-## 7. Interrupted Move or Adoption Warning at Startup
+## 7. Warning about an interrupted move or adoption
 
-If power was lost or the app was force-closed while moving or adopting a game:
-- DeckInstall **never deletes ambiguous copies** automatically.
-- At the next startup, a warning bar tells you the affected destination folder (and source folder for moves) plus the journal path (`~/.local/state/DeckInstall/relocations/` or `adoptions/`).
-- Check your folders (if the target disk was unplugged, mount it first and restart DeckInstall). Once you have verified your files, remove the journal file shown in the message.
+If the power went out or DeckInstall was killed while it was moving or adopting a game, it doesn't guess. It never deletes a copy when it can't tell which one is right.
 
-## 8. Disabling Background Update Checks
+The next time it starts, a warning bar shows the destination folder, the source folder (for moves) and the journal file in `~/.local/state/DeckInstall/relocations/` or `adoptions/`.
 
-DeckInstall checks for updates at most once per day and never downloads anything automatically. To turn off background checks:
-- Uncheck **Check once a day when DeckInstall opens** in the **Updates** card on the **Settings** page, or
+Check both folders. If the target disk was unplugged, mount it and restart DeckInstall first. Once your files look right, delete the journal file named in the warning.
+
+## 8. Turning off update checks
+
+DeckInstall checks for updates at most once a day and never downloads anything on its own. To stop the checks, do one of these:
+
+- Untick **Check once a day when DeckInstall opens** in the Updates section of **Settings**.
 - Set `DECKINSTALL_NO_UPDATE_CHECK=1`.
 
-## 9. Clean Removal
+## 9. Removing DeckInstall
 
-Open **Settings → Remove DeckInstall from this PC** to remove managed runtimes, caches, settings, and Flatpak overrides automatically; for root-level changes (installed system packages or the AppArmor profile), it lists the exact undo commands from `system-changes.json`. Your **games and saves are never touched**.
+Open **Settings → Remove DeckInstall from this PC**. It removes managed runtimes, caches, settings and Flatpak overrides. For changes that needed root (installed system packages or the AppArmor profile), it shows the exact undo commands saved in `system-changes.json`. Your games and saves are not touched.

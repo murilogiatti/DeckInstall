@@ -2,29 +2,40 @@
 
 # DeckInstall
 
-Install, run, and maintain Windows games on **desktop Linux** and **SteamOS** with a single Qt6 app.
+DeckInstall is a Qt6 app that installs, runs and maintains Windows games on desktop Linux and SteamOS.
 
-Every game uses one clean mode:
-- **Steam mode** — DeckInstall installs the game, links its prefix, and adds the Steam shortcut; Steam runs it with its own Proton and overlay.
-- **Standalone mode** — DeckInstall runs the game directly via `umu-run` + **UMU-Proton** from the Library, application menu, or desktop, with no Steam required.
+Each game runs in one of two modes:
+
+- In Steam mode, DeckInstall installs the game, links its prefix and adds a Steam shortcut. Steam then runs it with its own Proton and overlay.
+- In Standalone mode, DeckInstall runs the game itself with `umu-run` and UMU-Proton. You can start it from the Library, the application menu or the desktop. Steam is not needed.
 
 **Current version:** `0.43.1`
 
+## Screenshots
+
+| Library (List view) | Library (Covers view) |
+|---|---|
+| ![DeckInstall Library list view](docs/screenshots/library_list.png) | ![DeckInstall Library covers view](docs/screenshots/library_grid.png) |
+
+| Install game | Settings (Updates & Components) |
+|---|---|
+| ![DeckInstall Install game tab](docs/screenshots/install_game.png) | ![DeckInstall Settings tab](docs/screenshots/settings.png) |
+
 ## Guides
 
-| Guide | What you will learn |
+| Guide | What it covers |
 |---|---|
-| **[Getting Started](docs/GETTING_STARTED.md)** | Download the AppImage, pick Steam vs Standalone mode, and run your first game. |
-| **[Library & Bulk Actions](docs/LIBRARY.md)** | List vs Covers view, columns, search/filters, favorites, Play/Stop, artwork, moving/uninstalling, and bulk Proton/OptiScaler tools. |
-| **[Installing & Adopting Games](docs/INSTALL_AND_ADOPT.md)** | The 3-step Install game flow, Scan Folders, supported Windows installers (GOG, repacks, Inno/NSIS/MSI), install options, and Adopt games wizard. |
-| **[Configure Game & Prefix Tools](docs/CONFIGURE_GAME.md)** | Proton & rollback, GPU/PRIME, FPS cap, launch options, OptiScaler, mode switching, Winetricks, Wine tools, and Before/After hooks. |
-| **[Save Sync & Backups](docs/SAVE_SYNC.md)** | Automatic save snapshots, syncing saves between Steam Deck and PC (Syncthing, rclone, rsync, SFTP), resolving conflicts, shared microSD cards, and Ludusavi. |
-| **[Settings, Components & Cleanup](docs/SETTINGS_AND_CLEANUP.md)** | Updates, Components (Proton, `umu-run`, MangoHud, OptiScaler, system tools), Preferences, Cleanup categories & safety rules, and clean removal. |
-| **[Troubleshooting & Diagnostics](docs/TROUBLESHOOTING.md)** | `--doctor --share`, FUSE, Flatpak Steam access, `bwrap` user namespaces, run logs, interrupted move/adopt recovery, and disabling update checks. |
+| [Getting started](docs/GETTING_STARTED.md) | Download the AppImage, pick Steam or Standalone mode, and run your first game. |
+| [Library and bulk actions](docs/LIBRARY.md) | List and Covers views, columns, search and filters, favorites, Play/Stop, artwork, moving and uninstalling, and Proton or OptiScaler changes for many games at once. |
+| [Installing and adopting games](docs/INSTALL_AND_ADOPT.md) | The 3-step Install game flow, Scan Folders, supported Windows installers (GOG, repacks, Inno/NSIS/MSI), install options and the Adopt games wizard. |
+| [Configure Game and prefix tools](docs/CONFIGURE_GAME.md) | Proton and rollback, GPU/PRIME, FPS cap, launch options, OptiScaler, switching modes, Winetricks, Wine tools and before/after commands. |
+| [Save sync and backups](docs/SAVE_SYNC.md) | Automatic save snapshots, syncing saves between a Steam Deck and a PC (Syncthing, rclone, rsync, SFTP), conflicts, shared microSD cards and Ludusavi. |
+| [Settings, components and cleanup](docs/SETTINGS_AND_CLEANUP.md) | Updates, components (Proton, `umu-run`, MangoHud, OptiScaler, system tools), preferences, cleanup and how to remove DeckInstall. |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | `--doctor --share`, FUSE, Flatpak Steam access, `bwrap` user namespaces, run logs, interrupted moves or adoptions, and turning off update checks. |
 
-## Quick Start (AppImage)
+## Quick start (AppImage)
 
-Download `DeckInstall-0.43.1-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/DeckInstall/releases):
+Download `DeckInstall-0.43.1-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/DeckInstall/releases), then run:
 
 ```bash
 chmod +x DeckInstall-0.43.1-x86_64.AppImage
@@ -35,48 +46,55 @@ QT_QPA_PLATFORM=offscreen ./DeckInstall-0.43.1-x86_64.AppImage --smoke-test
 
 ### Verify the download
 
-Every release AppImage ships with `SHA256SUMS` and a signed Sigstore build provenance (no stored signing key):
+Each release comes with a `SHA256SUMS` file and a Sigstore build provenance. No signing key is stored anywhere.
 
 ```bash
 sha256sum -c SHA256SUMS
 gh attestation verify DeckInstall-0.43.1-x86_64.AppImage --repo murilogiatti/DeckInstall
 ```
 
-The built-in updater only downloads from this repository's GitHub Releases over HTTPS and verifies the SHA-256 against the GitHub Release digest (falling back to `SHA256SUMS`).
+The built-in updater only downloads from this repository's GitHub Releases over HTTPS. It checks the SHA-256 against the GitHub Release digest, or against `SHA256SUMS` if the digest is missing.
 
-## Key Features
+## Features
 
-### Library & Interface
-- **Four focused tabs:** **Library**, **Install game**, **Saves**, and **Settings** (`Ctrl+Tab` / `Ctrl+Shift+Tab` cycle tabs; `Ctrl+F` focuses search).
-- **List & Cover Grid views:** Sortable table (size, runner, graphics API, engine, executable) or Steam-style covers, instant source filters (`All`, `Steam`, `Standalone`, `External`), and favorites (`★`).
-- **Steam Deck friendly:** Automatic 125% scaling in Gaming Mode (never leaked to child games), kinetic touch scrolling, and non-blocking message bars.
-- **Single-instance window:** Launching DeckInstall while it is already open brings the existing window to the front instead of opening a duplicate.
-- **Play button like Steam:** Shows *Loading…* while starting and *Stop* while running; closing DeckInstall never kills a running game, and when the user `systemd` manager is available each game runs in its own scope so an OOM kill only stops the game.
+### Library and interface
 
-### Installing, Adopting & Moving Games
-- **Smart Windows installer support:** Handles extracted folders, GOG offline installers (`innoextract`), FitGirl/DODI repacks, Inno Setup, NSIS, MSI, and InstallShield. Repacks run inside a throwaway prefix whose Wine drive letters are limited to `C:`, the installer folder (`I:`), and the library (`D:`). *(Windows games only; native Linux binaries/installers are not supported.)*
-- **Portable per-disk libraries:** Stores `Games`, `Prefixes`, and `Caches` under `~/DeckInstall` or `<disk>/DeckInstall` with relative `.deckinstall.json` manifests. Works smoothly when moving a microSD card between a Steam Deck and another Linux PC / Steam Machine; `exFAT`/`NTFS` disks automatically keep Wine prefixes on internal storage.
-- **Adopt existing games:** Move games and prefixes from **Hydra**, **Heroic**, **Lutris**, **Bottles**, **UMU**, Steam shortcuts, or loose folders into your library with a pre-move save snapshot and an on-disk crash journal.
-- **Move & Uninstall cleanly:** Cross-disk moves flush the target filesystem (`syncfs`) before removing the source and record a recovery journal; Uninstall follows the game manifest and never deletes prefixes shared with other games.
+- The app has four tabs: Library, Install game, Saves and Settings. `Ctrl+Tab` and `Ctrl+Shift+Tab` switch tabs, and `Ctrl+F` jumps to search.
+- The Library has a sortable list (size, runner, graphics API, engine, executable) and a Steam-style cover grid. You can filter by source (`All`, `Steam`, `Standalone`, `External`) and mark favorites (`★`).
+- On the Steam Deck, Gaming Mode gets 125% scaling automatically. Games you launch don't inherit it. Touch scrolling works, and messages show up as bars that don't block the window.
+- Only one DeckInstall window runs at a time. Opening it again brings the existing window to the front.
+- The Play button works like Steam's. It shows *Loading…* while the game starts and *Stop* while it runs. Closing DeckInstall never kills a running game. When the user `systemd` manager is available, each game runs in its own scope, so an out-of-memory kill only stops the game.
 
-### Proton, Launch Options & OptiScaler
-- **UMU-Proton by default:** Downloads verified (SHA-512) UMU-Proton builds, keeps one-click **Use previous version** rollback, and applies bulk Proton changes across games.
-- **Configure Game:** One dialog for Proton, GPU/PRIME offload, FPS cap, per-game shader cache (on by default), Valve/UMU fixes, OptiScaler (DLSS/FSR/XeSS with automatic rollback and proxy conflict avoidance), Winetricks (via `umu-run winetricks`), running helper `.exe`s in the prefix, Before/After commands, and execution logs (last 5 rotating runs for Standalone games).
-- **Transactional Steam VDF edits:** Locked (`flock`) writes to `shortcuts.vdf` and `config.vdf` with backups, duplicate protection, and an on-disk edit queue in Gaming Mode that applies once Steam closes.
+### Installing, adopting and moving games
 
-### Saves, Sync & Maintenance
-- **Automatic save snapshots:** Taken before risky actions and after play sessions, deduplicated by content, with strict `$HOME` path guards and safety snapshots before every restore.
-- **Multi-device Save Sync:** Immutable per-revision ZIPs under `<game>/revs/` compatible with Syncthing, rclone, rsync, and SFTP. Never overwrites offline edits, shows conflicts clearly (*Skip* default), uses per-device sync bases for shared microSD cards, and imports/exports **Ludusavi** backups.
-- **Diagnostics & Clean Removal:** `--doctor` (`--json`, `--share` to mask personal data) checks OS, FUSE, GPU, `bwrap` user namespaces, Steam installs (native & Flatpak), runtimes, and libraries. **Settings > Remove DeckInstall from this PC** cleanly removes runtimes, caches, and recorded system changes while leaving games and saves untouched.
+- DeckInstall handles extracted folders, GOG offline installers (through `innoextract`), FitGirl and DODI repacks, Inno Setup, NSIS, MSI and InstallShield. Repacks run in a throwaway prefix that only sees three Wine drives: `C:`, the installer folder (`I:`) and the library (`D:`). Only Windows games are supported. Native Linux binaries and installers are not.
+- Each disk gets its own library under `~/DeckInstall` or `<disk>/DeckInstall`, with `Games`, `Prefixes` and `Caches` folders and relative `.deckinstall.json` manifests. You can move a microSD card between a Steam Deck and another Linux PC or Steam Machine. On `exFAT` and `NTFS` disks, Wine prefixes stay on internal storage.
+- You can adopt games from Hydra, Heroic, Lutris, Bottles, UMU, Steam shortcuts or loose folders. DeckInstall takes a save snapshot before the move and keeps a crash journal on disk.
+- Moves between disks flush the target filesystem (`syncfs`) before the source is removed, and a recovery journal is kept. Uninstall follows the game's manifest and never deletes a prefix that another game also uses.
+
+### Proton, launch options and OptiScaler
+
+- UMU-Proton is the default. Builds are verified with SHA-512, and **Use previous version** rolls back in one click. You can also change Proton for many games at once.
+- The Configure Game dialog covers Proton, GPU/PRIME offload, FPS cap, per-game shader cache (on by default), Valve and UMU fixes, OptiScaler, Winetricks (through `umu-run winetricks`), running helper `.exe` files in the prefix, before/after commands and run logs. Standalone games keep their last 5 run logs.
+- OptiScaler adds DLSS, FSR or XeSS. It rolls back on its own if something fails and avoids proxy DLL clashes.
+- Edits to Steam's `shortcuts.vdf` and `config.vdf` are locked with `flock`, backed up and protected against duplicates. In Gaming Mode they wait in a queue on disk and apply once Steam closes.
+
+### Saves, sync and maintenance
+
+- Save snapshots are taken before risky actions and after play sessions. They are deduplicated by content. Paths under `$HOME` are strictly checked, and a safety snapshot is taken before every restore.
+- Save Sync stores each revision as its own ZIP under `<game>/revs/`, so it works with Syncthing, rclone, rsync and SFTP. It never overwrites saves you made offline. Conflicts are shown clearly, with *Skip* as the default. Shared microSD cards get a sync base per device. You can also import and export Ludusavi backups.
+- `--doctor` checks your OS, FUSE, GPU, `bwrap` user namespaces, Steam installs (native and Flatpak), runtimes and libraries. Add `--json` for machine-readable output or `--share` to mask personal data.
+- **Settings > Remove DeckInstall from this PC** removes runtimes, caches and recorded system changes. Your games and saves stay where they are.
 
 ## Translating DeckInstall
 
-English (`en`) is the primary language. To add a translation:
-1. Copy [`src/deckinstall/locales/en.json`](src/deckinstall/locales/en.json) to `src/deckinstall/locales/<locale>.json` (e.g. `es.json`, `fr.json`, `de.json`).
-2. Translate the values while keeping every `{placeholder}` intact.
-3. DeckInstall automatically detects new `*.json` files in `locales/` and lists them in **Settings > Preferences > Language**.
+English (`en`) is the main language. To add a translation:
 
-## Local Development
+1. Copy [`src/deckinstall/locales/en.json`](src/deckinstall/locales/en.json) to `src/deckinstall/locales/<locale>.json`, for example `es.json`, `fr.json` or `de.json`.
+2. Translate the values. Keep every `{placeholder}` exactly as it is.
+3. DeckInstall finds new `*.json` files in `locales/` and lists them in **Settings > Preferences > Language**.
+
+## Local development
 
 ```bash
 python3 -m venv .venv
@@ -85,7 +103,7 @@ pip install -e '.[dev]'
 python main.py
 ```
 
-Run tests, lint, and type checks:
+Run the tests, linter and type checks:
 
 ```bash
 QT_QPA_PLATFORM=offscreen PYTHONPATH=src python3 -W error::ResourceWarning -m pytest -q -n auto -W error::ResourceWarning
@@ -93,10 +111,10 @@ ruff check .
 mypy src
 ```
 
-## Build AppImage (GitHub Actions)
+## Building the AppImage (GitHub Actions)
 
-Every push to `main` runs the full test suite on Python 3.10–3.13 plus `ruff` and `mypy`. When `VERSION` changes, CI also compiles the AppImage with Nuitka (`--require-hashes`), smoke-tests it on Ubuntu 24.04, Fedora, and Arch containers, and stores the artifact. Pushing a tag matching `VERSION` (e.g. `v0.43.1`) verifies checksums, signs build provenance with Sigstore, and publishes the GitHub Release.
+Every push to `main` runs the full test suite on Python 3.10 to 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.43.1`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
 
 ## License
 
-Distributed under the [MIT License](LICENSE).
+Released under the [MIT License](LICENSE).

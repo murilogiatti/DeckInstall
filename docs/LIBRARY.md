@@ -1,48 +1,63 @@
-# Library & Bulk Actions
+# Library and bulk actions
 
-DeckInstall always opens on the **Library** tab, showing your managed games (Steam mode and Standalone mode), existing Steam non-Steam shortcuts, and games detected from external launchers.
+DeckInstall opens on the **Library** tab. It lists the games DeckInstall manages (Steam mode and Standalone mode), your existing non-Steam shortcuts in Steam, and games it found in other launchers.
 
-## 1. List View vs Covers View
+## 1. List view and Covers view
 
-Use the **List** and **Covers** buttons at the top right of the Library to switch between:
+The **List** and **Covers** buttons at the top right switch between the two views.
 
-- **List view (sortable table):**
-  - Columns in order: **Name** (favorites show `★`), **Source** (`Steam`, `Standalone`, or external launcher name), **Proton / Runner**, **Graphics** (DirectX 8–12, Vulkan, OpenGL, DirectDraw, Glide — read statically from game binaries without launching), **Engine** (Unity, Unreal 1–5, Godot, RE Engine, Frostbite, Creation, Source 2, RPG Maker, etc., with version when present), **Size**, and **Executable**.
-  - Click any column header to sort. Hovering over a game's name shows its recorded play time (for games launched by DeckInstall).
-- **Covers view (Steam-style covers):**
-  - Displays portrait covers loaded from artwork already on disk (with initials tiles when no cover is cached yet).
-  - Clicking a cover selects the game for every action in the row below, and pressing `Delete` triggers **Uninstall** just like in List view.
-  - Double-clicking a row opens **Configure**.
+![DeckInstall Library list view](screenshots/library_list.png)
 
-## 2. Search, Filters & Keyboard Shortcuts
+List view is a sortable table. Its columns are:
 
-- **Search (`Ctrl+F`):** Filters the Library instantly across all columns (name, source, runner, graphics, engine, path). Use **Clear filters** to reset search and active pills.
-- **Source filter pills:** `All`, `Steam`, `Standalone`, `External`, and `★ Favorites`.
-- **Tab navigation:** `Ctrl+Tab` / `Ctrl+Shift+Tab` cycles across **Library**, **Install game**, **Saves**, and **Settings**.
-- **Unavailable games:** Games stored on an unmounted microSD or USB disk are listed in a notice banner above the Library until the disk is mounted again.
-- **Refresh button:** Re-scans Steam shortcuts, DeckInstall libraries, and external launchers.
+| Column | Shows |
+|---|---|
+| Name | The game name. Favorites have a `★`. |
+| Source | `Steam`, `Standalone` or the name of the external launcher. |
+| Proton / Runner | The Proton build or runner the game uses. |
+| Graphics | DirectX 8 to 12, Vulkan, OpenGL, DirectDraw or Glide. DeckInstall reads this from the game files without starting the game. |
+| Engine | Unity, Unreal 1 to 5, Godot, RE Engine, Frostbite, Creation, Source 2, RPG Maker and others, with the version when it can find one. |
+| Size | Space used on disk. |
+| Executable | The file that starts the game. |
 
-## 3. Actions for the Selected Game
+Click a column header to sort by it. Hover over a game's name to see how long you've played it, for games started through DeckInstall.
 
-The row under the list/grid shows every action available for the currently selected game (no hidden context menus):
+Covers view shows portrait covers from artwork already on disk. Games without a cover get a tile with their initials. Click a cover to select the game for the buttons below. `Delete` starts **Uninstall**, the same as in List view.
+
+![DeckInstall Library covers view](screenshots/library_grid.png)
+
+Double-click a game to open **Configure**.
+
+## 2. Search, filters and shortcuts
+
+- `Ctrl+F` searches the Library as you type. It matches name, source, runner, graphics, engine and path. **Clear filters** resets the search and the filter buttons.
+- The filter buttons are `All`, `Steam`, `Standalone`, `External` and `★ Favorites`.
+- `Ctrl+Tab` and `Ctrl+Shift+Tab` move between **Library**, **Install game**, **Saves** and **Settings**.
+- If some games live on a microSD card or USB disk that isn't mounted, a banner above the Library lists them. They come back once you mount the disk.
+- **Refresh** scans Steam shortcuts, DeckInstall libraries and external launchers again.
+
+## 3. Actions for the selected game
+
+All actions for the selected game are in the row of buttons under the list or grid. There are no hidden right-click menus.
 
 | Action | What it does |
 |---|---|
-| **Play / Stop** | Starts the game like Steam (*Loading…* while starting, *Stop* while running). Multiple games can run at once; closing DeckInstall never closes a running game. Warns before starting if total free RAM + swap is under 8 GiB (*Cancel* is the default). |
-| **Configure** | Opens the unified [Configure Game](CONFIGURE_GAME.md) dialog (Proton, GPU, FPS cap, launch options, OptiScaler, files, mode, prefix tools, logs). |
-| **★ Favorite** | Pins/unpins the game for the `★ Favorites` filter. |
-| **Artwork** | Fetches SteamGridDB artwork (covers, heroes, logos) for the selected game (requires a SteamGridDB API key in **Settings → Preferences**). |
-| **Move to another disk…** | Moves the game (and its prefix/cache when the destination filesystem supports Linux permissions) to another DeckInstall library on microSD/USB, with a pre-move save snapshot, `syncfs` durability, and a crash recovery journal. |
-| **Uninstall** | For managed games, follows the `.deckinstall.json` manifest and shows each item (game files, prefix, save snapshot, Steam link, menu/desktop shortcuts, artwork, OptiScaler, cache, logs) with the disk space it frees — never deleting a prefix shared with another game. For standalone Steam shortcuts, removes the shortcut. |
+| Play / Stop | Starts the game like Steam does. It shows *Loading…* while starting and *Stop* while running. You can run several games at once, and closing DeckInstall never closes a game. If free RAM plus swap is under 8 GiB, it warns you first. *Cancel* is the default. |
+| Configure | Opens [Configure Game](CONFIGURE_GAME.md), where you set Proton, GPU, FPS cap, launch options, OptiScaler, files, mode, prefix tools and logs. |
+| ★ Favorite | Adds the game to the `★ Favorites` filter, or removes it. |
+| Artwork | Downloads covers, hero images and logos from SteamGridDB. You need a SteamGridDB API key in **Settings → Preferences**. |
+| Move to another disk… | Moves the game to another DeckInstall library on a microSD card or USB disk. The prefix and cache move too if the target filesystem supports Linux permissions. DeckInstall takes a save snapshot first, uses `syncfs` so the data is really written, and keeps a recovery journal in case of a crash. |
+| Uninstall | For games DeckInstall manages, it reads the `.deckinstall.json` manifest and lists everything it will remove: game files, prefix, save snapshot, Steam link, menu and desktop shortcuts, artwork, OptiScaler, cache and logs. Each item shows how much space it frees. A prefix shared with another game is never deleted. For plain Steam shortcuts, it removes the shortcut. |
 
-For **External** games (detected from Heroic, Lutris, Bottles, Hydra, UMU), DeckInstall instead offers:
-- **Add to Steam** — Creates a Steam shortcut for that game (warns if Steam already has a shortcut pointing to it).
-- **Import Saves to…** — Copies saves from the external game's Wine prefix into a Steam or Standalone game prefix.
+External games (found in Heroic, Lutris, Bottles, Hydra or UMU) get two different buttons:
 
-## 4. All Games at Once (Bulk Actions)
+- **Add to Steam** creates a Steam shortcut for the game. It warns you if Steam already has a shortcut pointing to it.
+- **Import Saves to…** copies saves from the external game's Wine prefix into the prefix of a Steam or Standalone game.
 
-Below the Library card, the **All games at once** card provides batch operations:
+## 4. Changing many games at once
 
-- **Proton of several games…** — View and update Proton versions across DeckInstall games and Steam shortcuts in one pass (or switch them back to **Default**).
-- **OptiScaler in several games…** — Install, update, or remove OptiScaler across DeckInstall games, Steam shortcuts, and Steam library games with automatic compatibility checks (in Desktop Mode, Steam closes and reopens once; in Gaming Mode, Steam edits are queued until Steam closes).
-- **Fetch missing artwork** — Downloads missing covers, banners, and logos via SteamGridDB for games that do not have complete artwork on disk yet.
+The **All games at once** card below the Library has three tools:
+
+- **Proton of several games…** shows the Proton version of every DeckInstall game and Steam shortcut, and lets you change them all in one go or set them back to **Default**.
+- **OptiScaler in several games…** installs, updates or removes OptiScaler in DeckInstall games, Steam shortcuts and Steam library games. It checks compatibility for each game. In Desktop Mode, Steam closes and reopens once. In Gaming Mode, the Steam changes wait until Steam closes.
+- **Fetch missing artwork** downloads covers, banners and logos from SteamGridDB for games that don't have them yet.
