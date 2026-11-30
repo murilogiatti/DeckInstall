@@ -22,12 +22,12 @@ Use direct sync when two devices can reach each other on a local network or thro
 
 ![DeckInstall LAN Save Sync dialog](screenshots/lan_sync.png)
 
-1. On one device, open **Saves > Sync on LAN…**, choose **Share this device**, and click **Start sharing**. Keep the window open. DeckInstall publishes newer local saves to its replica, starts a temporary encrypted server (TLS 1.3 with TLS 1.2 fallback via your system's `openssl`), and shows the host address and port, a six-digit code and a short certificate fingerprint labeled **Device ID**.
-2. On the other device, open **Saves > Sync on LAN… > Connect to a device**. Select the host from the UDP discovery list or enter the host's `IP:port` directly (including a Tailscale IPv4 address). Enter the six-digit code and click **Connect and sync**.
-3. DeckInstall publishes that device's newer local saves to its replica, exchanges missing revisions in both directions, and opens the Save Sync review window pointing at `~/Games/saves/lan_sync_replica`. Review the plan and click **Sync Now** to apply incoming saves (games installed only on the other device stay safely stored in the replica as backups). If the sharing device also received revisions, stop sharing and review the replica there through **Sync with a folder...**.
+1. Open **Saves > Sync on LAN…** on both devices. Each device automatically publishes its newer local saves to its replica, starts a temporary encrypted server (TLS 1.3 with TLS 1.2 fallback via your system's `openssl`), and shows its six-digit code, `IP:port` addresses (LAN and Tailscale), and short **Device ID** right at the top.
+2. On whichever device you want to connect from, click the other device in the list below (or type its `IP:port` for Tailscale), enter the six-digit code shown at the top of the other screen, and click **Connect and sync**.
+3. DeckInstall exchanges missing revisions in both directions and opens the Save Sync review window pointing at `~/Games/saves/lan_sync_replica`. Review the plain-language plan (Receive, Send, Conflict, Up to date) and click **Sync Now** to apply incoming saves (games installed only on the other device stay safely stored in the replica as backups). If the other device also received revisions, close the LAN Sync window there and review the replica via **Sync with a folder...**.
 4. For a third device or more, repeat the exchange one pair at a time. A revision can travel through a device that already has it. If you publish a new revision or resolve a conflict after an exchange, connect again to pass that update on.
 
-Five failed pairing attempts lock the sharing session. Click **Stop sharing** and then **Start sharing** to generate a new code. Closing the sharing window also stops the server. For connection problems, see [LAN or Tailscale Save Sync cannot connect](TROUBLESHOOTING.md#lan-or-tailscale-save-sync-cannot-connect).
+Five failed pairing attempts lock the session. Click **New code** to generate a fresh code. Closing the window stops the server automatically. For connection problems, see [LAN or Tailscale Save Sync cannot connect](TROUBLESHOOTING.md#lan-or-tailscale-save-sync-cannot-connect).
 
 ### Option B. Sync with a shared folder
 

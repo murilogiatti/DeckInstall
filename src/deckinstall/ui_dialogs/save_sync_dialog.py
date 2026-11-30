@@ -6,6 +6,7 @@ import logging
 import re
 import time
 import zipfile
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -44,6 +45,7 @@ from ..save_sync import (
     SyncDryRunPreview,
     SyncGameTarget,
     SyncPlanItem,
+    SyncRemoteChangedError,
     _resolve_wine_root,
     _slugify,
     archive_has_steamcloud,
@@ -113,10 +115,9 @@ def describe_shared_versions(heads: tuple[Any, ...]) -> str:
     """One line per shared version: device, date, size and number of files."""
     lines = []
     for head in heads:
-        size_kib = max(1, (head.uncompressed_bytes or head.stored_bytes) // 1024)
         lines.append(tr(
             "save_sync.version_line", device=head.device_label or "?", date=_format_version_date(head.created_at),
-            size=f"{size_kib:,} KiB".replace(",", "."), files=head.file_count,
+            size=format_size_bytes(head.uncompressed_bytes or head.stored_bytes), files=head.file_count,
             version=head.app_version or "?",
         ))
     return "\n".join(lines)
@@ -1096,6 +1097,33 @@ def _ludusavi_pick(win: MainWindow, *, export: bool) -> None:
     _pick_dir_async(_dialog_parent(win), tr("saves.pick_export"), start, _picked)
 
 
+def _localize_sync_reason(reason: str) -> str:
+    """Translate standard English sync plan reasons produced by save_sync.plan_sync_all."""
+    exact = {
+        "Local and remote save digests match": tr("save_sync.reason_match"),
+        "Local saves present; no remote sync archive yet": tr("save_sync.reason_local_only"),
+        "Remote sync archive available; no local saves": tr("save_sync.reason_remote_only"),
+        "Only local saves changed since last sync": tr("save_sync.reason_local_changed"),
+        "Only remote saves changed since last sync": tr("save_sync.reason_remote_changed"),
+        "Both local and remote saves changed since last sync": tr("save_sync.reason_both_changed"),
+        "No previous sync recorded on this device; choose which saves to keep": tr("save_sync.reason_no_base"),
+        "No saves found locally or remotely": tr("save_sync.reason_none"),
+        "Remote metadata missing or unreadable (the old archive could not be verified)": tr(
+            "save_sync.reason_unverified"
+        ),
+        "Older shared versions are still arriving; wait for the transfer to finish (or choose)": tr(
+            "save_sync.reason_arriving"
+        ),
+        "The shared saves do not continue the version this device synced last": tr("save_sync.reason_diverged"),
+    }
+    if reason in exact:
+        return exact[reason]
+    if reason.endswith("different shared versions (made offline on different devices)"):
+        count = reason.split(" ", 1)[0]
+        return tr("save_sync.reason_multi_heads", count=count)
+    return reason
+
+
 def open_save_sync_dialog(win: MainWindow) -> None:
     """Open the folder-based Save Sync dialog."""
     dlg_alive = {"open": True}
@@ -1180,7 +1208,20 @@ def open_save_sync_dialog(win: MainWindow) -> None:
     btn_close.clicked.connect(dlg.reject)
     lay.addLayout(dialog_footer(btn_sync, btn_close, left=(btn_preview,)))
 
+    no_saves_label = tr("save_sync.action_skip")
+    action_labels = {
+        "PUSH": tr("save_sync.action_push"),
+        "PULL": tr("save_sync.action_pull"),
+        "CONFLICT": tr("save_sync.action_conflict"),
+        "IN_SYNC": tr("save_sync.action_in_sync"),
+        "SKIP": no_saves_label,
+        "NO_SAVES": no_saves_label,
+        "UNAVAILABLE": tr("save_sync.action_unavailable"),
+    }
+    action_order = {"CONFLICT": 0, "PULL": 1, "PUSH": 2}
     current_plan: list[SyncPlanItem] = []
+    planned_root: Path | None = None
+    plan_summary = ""
 
     def _collect_games_for_sync() -> list[SyncGameTarget]:
         return [
@@ -1226,11 +1267,18 @@ def open_save_sync_dialog(win: MainWindow) -> None:
                 self.failed.emit(self._req_id, _format_worker_error(exc))
 
     def _apply_plan_items(items: list[SyncPlanItem]) -> None:
+        nonlocal plan_summary
         plan_list.setSortingEnabled(False)
         plan_list.clearSpans()
         plan_list.setRowCount(0)
         current_plan.clear()
         current_plan.extend(items)
+        counts = Counter(item.action for item in items)
+        plan_summary = tr(
+            "save_sync.plan_summary",
+            pull=counts["PULL"], push=counts["PUSH"], conflict=counts["CONFLICT"], ok=counts["IN_SYNC"],
+        ) + "\n" + tr("save_sync.plan_safety")
+        lbl_status.setText(plan_summary)
         if not items:
             plan_list.setRowCount(1)
             plan_list.setSpan(0, 0, 1, 3)
@@ -1240,28 +1288,33 @@ def open_save_sync_dialog(win: MainWindow) -> None:
             btn_sync.setEnabled(False)
             btn_preview.setEnabled(False)
             return
-        actionable = False
         for row, item in enumerate(items):
-            if item.action in ("PUSH", "PULL", "CONFLICT"):
-                actionable = True
             plan_list.insertRow(row)
             it = QTableWidgetItem(item.game_name)
             it.setData(Qt.ItemDataRole.UserRole, item)
             plan_list.setItem(row, 0, it)
-            plan_list.setItem(row, 1, QTableWidgetItem(item.action))
-            plan_list.setItem(row, 2, QTableWidgetItem(item.reason))
+            order = action_order.get(item.action, len(action_order))
+            plan_list.setItem(row, 1, _SortableTableItem(action_labels.get(item.action, ""), sort_key=order))
+            localized_reason = _localize_sync_reason(item.reason)
+            reason = QTableWidgetItem(localized_reason)
+            reason.setToolTip(localized_reason)
+            plan_list.setItem(row, 2, reason)
+        plan_list.horizontalHeader().setSortIndicator(1, Qt.SortOrder.AscendingOrder)
         plan_list.setSortingEnabled(True)
-        btn_sync.setEnabled(actionable)
-        btn_preview.setEnabled(bool(items))
+        btn_sync.setEnabled(any(counts[action] for action in action_order))
+        btn_preview.setEnabled(True)
 
     def _refresh_plan() -> None:
+        nonlocal planned_root
         if not dlg_alive["open"] or win._closing_pending or syncing["active"]:
             return
         plan_req["id"] += 1
         req_id = plan_req["id"]
         sync_root = _current_sync_root()
         games = _collect_games_for_sync()
+        planned_root = None
         btn_sync.setEnabled(False)
+        btn_preview.setEnabled(False)
         btn_refresh.setEnabled(False)
         lbl_status.setText(tr("save_sync.loading_plan"))
 
@@ -1269,10 +1322,11 @@ def open_save_sync_dialog(win: MainWindow) -> None:
         win._track_worker(worker)
 
         def _on_plan_ready(r_id: int, items: list[SyncPlanItem]) -> None:
+            nonlocal planned_root
             if not dlg_alive["open"] or win._closing_pending or syncing["active"] or r_id != plan_req["id"]:
                 return
             btn_refresh.setEnabled(True)
-            lbl_status.setText(tr("status.ready"))
+            planned_root = sync_root
             _apply_plan_items(items)
 
         def _on_plan_err(r_id: int, err: str) -> None:
@@ -1317,12 +1371,15 @@ def open_save_sync_dialog(win: MainWindow) -> None:
                 for item, action in self._ops:
                     if self.isInterruptionRequested():
                         break
+                    sending = action in ("PUSH", "PUSH_RESOLVE")
                     self.status.emit(
-                        tr("save_sync.syncing_game", name=item.game_name, action=action)
+                        tr("save_sync.syncing_game", name=item.game_name,
+                           action=action_labels["PUSH" if sending else "PULL"])
                     )
                     try:
+                        expected_heads = frozenset(h.rev_id for h in item.heads)
                         pull_rev = action.split(":", 1)[1] if action.startswith("PULL:") else ""
-                        if action in ("PUSH", "PUSH_RESOLVE"):
+                        if sending:
                             if (
                                 push_game_saves(
                                     item.game_name,
@@ -1332,6 +1389,7 @@ def open_save_sync_dialog(win: MainWindow) -> None:
                                     steam_appid=item.steam_appid,
                                     extra_dirs=item.extra_dirs,
                                     resolve_heads=action == "PUSH_RESOLVE",
+                                    expected_heads=expected_heads,
                                 )
                                 is not None
                             ):
@@ -1354,16 +1412,20 @@ def open_save_sync_dialog(win: MainWindow) -> None:
                                 max_keep=self._max_keep,
                                 extra_dirs=item.extra_dirs,
                                 rev_id=pull_rev,
+                                expected_heads=expected_heads,
                             )
                             if restored > 0:
                                 pulled += 1
                             if pull_rev and len(item.heads) > 1:
-                                # the chosen version replaces every other one in the shared folder
+                                # Publish the chosen saves only if the reviewed versions are still current.
                                 push_game_saves(
                                     item.game_name, item.prefix_dir, self._sync_root,
                                     game_dir=item.game_dir, steam_appid=item.steam_appid,
                                     extra_dirs=item.extra_dirs, resolve_heads=True,
+                                    expected_heads=expected_heads,
                                 )
+                    except SyncRemoteChangedError:
+                        errors.append(tr("save_sync.remote_changed", name=item.game_name))
                     except Exception as exc:
                         errors.append(f"{item.game_name}: {_format_worker_error(exc)}")
                 self.finished_ok.emit(pushed, pulled, errors)
@@ -1374,9 +1436,12 @@ def open_save_sync_dialog(win: MainWindow) -> None:
         if syncing["active"] or win._steam_busy or win._closing_pending:
             return
         sync_root = _current_sync_root()
-        plan_snapshot = list(current_plan)
+        if sync_root != planned_root:
+            _refresh_plan()
+            return
+        req_id = plan_req["id"]
         ops: list[tuple[SyncPlanItem, str]] = []
-        for item in plan_snapshot:
+        for item in list(current_plan):
             if not dlg_alive["open"] or win._closing_pending:
                 return
             if item.action in ("PUSH", "PULL"):
@@ -1415,7 +1480,7 @@ def open_save_sync_dialog(win: MainWindow) -> None:
                     if clicked == btn:
                         ops.append((item, f"PULL:{head.rev_id}"))
 
-        if not dlg_alive["open"] or win._closing_pending:
+        if not dlg_alive["open"] or win._closing_pending or req_id != plan_req["id"]:
             return
         if not ops:
             QMessageBox.information(dlg, __app_name__, tr("save_sync.nothing_to_sync"))
@@ -1442,7 +1507,6 @@ def open_save_sync_dialog(win: MainWindow) -> None:
                 return
             for w in (btn_refresh, btn_browse, btn_close, sync_dir_edit):
                 w.setEnabled(True)
-            btn_preview.setEnabled(bool(current_plan))
             msg = tr("save_sync.done", pushed=pushed, pulled=pulled)
             if errors:
                 msg += tr("save_sync.partial_errors", errs="\n".join(errors))
@@ -1476,12 +1540,16 @@ def open_save_sync_dialog(win: MainWindow) -> None:
         if syncing["active"]:
             return
         sync_root = _current_sync_root()
+        if sync_root != planned_root:
+            _refresh_plan()
+            return
+        req_id = plan_req["id"]
         cur_item = plan_list.item(plan_list.currentRow(), 0)
         selected_plan = cur_item.data(Qt.ItemDataRole.UserRole) if cur_item is not None else None
         if isinstance(selected_plan, SyncPlanItem):
             targets = [selected_plan]
         else:
-            targets = [it for it in current_plan if it.action in ("PUSH", "PULL", "CONFLICT")]
+            targets = [it for it in current_plan if it.action in action_order]
             if not targets:
                 targets = list(current_plan)
         if not targets:
@@ -1523,25 +1591,25 @@ def open_save_sync_dialog(win: MainWindow) -> None:
         win._track_worker(p_worker)
 
         def _on_prev_ok(previews: list[SyncDryRunPreview]) -> None:
-            if not dlg_alive["open"] or win._closing_pending:
+            if not dlg_alive["open"] or win._closing_pending or syncing["active"] or req_id != plan_req["id"]:
                 return
-            btn_preview.setEnabled(bool(current_plan) and not syncing["active"])
-            lbl_status.setText(tr("status.ready"))
+            btn_preview.setEnabled(True)
+            lbl_status.setText(plan_summary)
             lines: list[str] = []
-            for pv in previews:
+            for item, pv in zip(targets, previews, strict=True):
                 lines.append(
                     tr(
                         "save_sync.preview_header",
-                        action=pv.action,
+                        action=action_labels.get(pv.action, ""),
                         name=pv.game_name,
                         count=len(pv.files),
-                        size=f"{pv.total_bytes:,} B",
+                        size=format_size_bytes(pv.total_bytes),
                         reg=pv.registry_entries,
                     )
                 )
-                lines.append(f"  {pv.reason}")
+                lines.append(f"  {item.reason if item.action == pv.action else pv.reason}")
                 for f in pv.files[:200]:
-                    lines.append(f"  [{f.operation}] {f.rel_path} ({f.size_bytes:,} B)")
+                    lines.append(f"  {f.rel_path} ({format_size_bytes(f.size_bytes)})")
                 if len(pv.files) > 200:
                     lines.append(tr("save_sync.preview_truncated", extra=len(pv.files) - 200))
                 lines.append("")
@@ -1561,9 +1629,9 @@ def open_save_sync_dialog(win: MainWindow) -> None:
             pv_dlg.deleteLater()
 
         def _on_prev_err(err: str) -> None:
-            if not dlg_alive["open"] or win._closing_pending:
+            if not dlg_alive["open"] or win._closing_pending or syncing["active"] or req_id != plan_req["id"]:
                 return
-            btn_preview.setEnabled(bool(current_plan) and not syncing["active"])
+            btn_preview.setEnabled(True)
             lbl_status.setText(tr("save_sync.error", err=err))
             QMessageBox.critical(dlg, __app_name__, tr("save_sync.error", err=err))
 
