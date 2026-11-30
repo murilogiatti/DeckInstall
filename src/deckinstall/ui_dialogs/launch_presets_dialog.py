@@ -981,7 +981,10 @@ def save_launch_options(
                 op="set_launch_options",
                 appid_u32=entry.appid_u32,
                 label=title_name,
-                payload={"launch_options": new_opts},
+                payload={
+                    "launch_options": new_opts,
+                    "expected_launch_options": entry.launch_options,
+                },
             )
         ):
             if managed_game is not None:

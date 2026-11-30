@@ -670,7 +670,8 @@ def build_optiscaler_panel(
             if not win.enqueue_vdf_edit(
                 QueuedVdfEdit(
                     f"set_launch_options:{entry.appid_u32}", "set_launch_options",
-                    entry.appid_u32, entry.app_name, {"launch_options": new_opts},
+                    entry.appid_u32, entry.app_name,
+                    {"launch_options": new_opts, "expected_launch_options": current_steam_opts},
                 ),
                 trigger_watch=win.should_queue_vdf_edits(),
             ):

@@ -465,12 +465,12 @@ def _move_file_replace(src_f: Path, dst_f: Path) -> None:
             raise
 
 
-def _unwrap_single_folder(temp_dir: Path, final_dir: Path) -> None:
+def _unwrap_single_folder(temp_dir: Path, final_dir: Path, *, unwrap: bool = True) -> None:
     """Move extracted contents to final_dir, merging safely without following symlinks."""
     entries = list(temp_dir.iterdir())
     source_root = (
         entries[0]
-        if len(entries) == 1 and entries[0].is_dir() and not entries[0].is_symlink()
+        if unwrap and len(entries) == 1 and entries[0].is_dir() and not entries[0].is_symlink()
         else temp_dir
     )
     if final_dir.is_symlink():
@@ -972,9 +972,8 @@ def run_windows_installer(
     data_size = _repack_data_size(installer_exe) if repack else _installer_data_size(installer_exe)
     check_disk_space(target_dir, max(data_size * 2, 512 * 1024 * 1024))
     keep = (not repack) if keep_prefix is None else keep_prefix
-    args = [] if repack else installer_arguments(installer_exe, target_dir)
-    drives = installer_drives(installer_exe, target_dir)
 
+    target_dir.parent.mkdir(parents=True, exist_ok=True)
     target_dir.mkdir(parents=True, exist_ok=True)
     pre_existing = _collect_regular_files(target_dir)
     watch_roots = _installed_elsewhere_roots(target_dir)
@@ -983,7 +982,17 @@ def run_windows_installer(
     prefix_parent = _installer_prefix_parent(target_dir)
     if prefix_parent.stat().st_dev != target_dir.stat().st_dev:
         check_disk_space(prefix_parent, 512 * 1024 * 1024)
-    with tempfile.TemporaryDirectory(prefix="deckinstall_pfx_", dir=str(prefix_parent)) as tmp:
+    # Map D: to a fresh per-install staging folder instead of target_dir.parent so a buggy or
+    # malicious Windows installer can never see, overwrite, or delete sibling games in the library.
+    with (
+        tempfile.TemporaryDirectory(prefix=".deckinstall_stage_", dir=str(target_dir.parent)) as stage_tmp,
+        tempfile.TemporaryDirectory(prefix="deckinstall_pfx_", dir=str(prefix_parent)) as tmp,
+    ):
+        stage_root = Path(stage_tmp)
+        stage_target = stage_root / target_dir.name
+        stage_target.mkdir(parents=True, exist_ok=True)
+        args = [] if repack else installer_arguments(installer_exe, stage_target)
+        drives = installer_drives(installer_exe, stage_target)
         tmp_pfx = Path(tmp)
         cmd, env, inst_pfx = _installer_command(installer_exe, args, tmp_pfx, on_log, cancel_flag)
         if repack:
@@ -1003,7 +1012,7 @@ def run_windows_installer(
                 f"Isolated installer prefix: {INSTALLER_SOURCE_DRIVE.upper()} = {drives[INSTALLER_SOURCE_DRIVE]}, "
                 f"{INSTALLER_TARGET_DRIVE.upper()} = {drives[INSTALLER_TARGET_DRIVE]}"
             )
-            on_log(f"Destination: {to_wine_path(target_dir, drives)}")
+            on_log(f"Destination: {to_wine_path(stage_target, drives)}")
         unarc_hits: list[str] = []
 
         def _handle_inst_line(line: str) -> None:
@@ -1037,10 +1046,23 @@ def run_windows_installer(
                 raise UnarcError("", f"installer exit code {rc}")
             raise RuntimeError(f"Installer exited with code {rc}.")
 
+        # Publish files written inside the isolated D: staging root into target_dir (preserving layout).
+        if not stage_target.is_symlink() and stage_target.is_dir() and _collect_regular_files(stage_target):
+            _strip_symlinks_and_specials(stage_target)
+            _unwrap_single_folder(stage_target, target_dir, unwrap=False)
+        else:
+            stage_other = {
+                d for d in stage_root.iterdir()
+                if d.is_dir() and not d.is_symlink() and d != stage_target
+            }
+            if stage_other:
+                _adopt_installed_elsewhere(stage_other, target_dir, started, on_log)
+
         if not (_collect_regular_files(target_dir) - pre_existing):
             new_dirs = {
                 d for d in _child_dirs(watch_roots) - dirs_before
-                if d != target_dir and d != tmp_pfx and not d.name.startswith("deckinstall_pfx_")
+                if d != target_dir and d != tmp_pfx and d != stage_root
+                and not d.name.startswith(("deckinstall_pfx_", ".deckinstall_stage_"))
             }
             moved = _adopt_installed_elsewhere(new_dirs, target_dir, started, on_log)
             if not moved and not _adopt_from_drive_c(inst_pfx / "drive_c", target_dir):
@@ -1115,7 +1137,17 @@ def extract_gog_installer(
     if tool is None:
         raise ToolMissingError("innoextract is not installed")
     check_disk_space(dest_root, _installer_data_size(installer) * 2)
-    final_dir = dest_root / sanitize_folder_name(game_folder_name)
+    base_name = sanitize_folder_name(game_folder_name)
+    final_dir = dest_root / base_name
+    # Never silently overwrite files in an existing non-empty game directory.
+    if final_dir.exists() and (not final_dir.is_dir() or any(final_dir.iterdir())):
+        idx = 2
+        while True:
+            cand = dest_root / f"{base_name} ({idx})"
+            if not cand.exists():
+                final_dir = cand
+                break
+            idx += 1
     dest_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="deckinstall_gog_", dir=str(dest_root)) as tmp:
         tmp_path = Path(tmp)

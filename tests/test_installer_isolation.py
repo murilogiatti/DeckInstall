@@ -154,7 +154,9 @@ def test_inno_installer_runs_isolated_with_dir_on_d(tmp_path: Path) -> None:
 
     assert out == target
     assert "/DIR=D:\\My Game" in seen.cmd and not any(a.startswith("/DIR=Z:") for a in seen.cmd)
-    assert seen.drives["d:"] == str(target.parent.resolve())
+    d_root = Path(seen.drives["d:"])
+    assert d_root != target.parent.resolve()
+    assert d_root.parent == target.parent.resolve() and d_root.name.startswith(".deckinstall_stage_")
     assert seen.drives["i:"] == str(setup.parent.resolve())
     assert seen.drives["z:"] != "/" and "/" not in seen.drives.values()
     assert seen.env["PROTON_SET_GAME_DRIVE"] == "0" and seen.env["PROTON_SET_STEAM_DRIVE"] == "0"

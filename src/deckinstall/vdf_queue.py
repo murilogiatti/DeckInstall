@@ -165,6 +165,22 @@ class VdfEditQueue:
             before = list(self._queue)
             if edit.op in _COALESCIBLE_OPS:
                 key = _coalescing_key(edit)
+                # When chaining edits on top of a previous queued value (before Steam closes),
+                # inherit the earlier on-disk baseline (or drop expected if the earlier edit had none).
+                # If the user re-read a fresh value from Steam, keep the new baseline.
+                for existing in self._queue:
+                    if _coalescing_key(existing) != key:
+                        continue
+                    prev_target = existing.payload.get("launch_options")
+                    new_expected = edit.payload.get("expected_launch_options")
+                    if isinstance(prev_target, str) and new_expected == prev_target:
+                        new_payload = dict(edit.payload)
+                        if isinstance(existing.payload.get("expected_launch_options"), str):
+                            new_payload["expected_launch_options"] = existing.payload["expected_launch_options"]
+                        else:
+                            new_payload.pop("expected_launch_options", None)
+                        edit = replace(edit, payload=new_payload)
+                    break
                 self._queue = [
                     existing for existing in self._queue if _coalescing_key(existing) != key
                 ]
@@ -274,11 +290,17 @@ class VdfEditQueue:
             if any(e.op == "set_app_launch_options" for e in batch) and getattr(paths, "localconfig_vdf", None):
                 _backup_file(paths.localconfig_vdf)
 
+            from .steam_vdf import LaunchOptionsConflictError
+
             for edit in batch:
                 try:
                     if self._dispatch_edit(paths, edit) is ALREADY_DONE:
                         already_done += 1
                     applied += 1
+                    succeeded.append(edit)
+                except LaunchOptionsConflictError as exc:
+                    # Drop the conflicting edit so it doesn't retry forever on every Steam exit.
+                    errors.append(f"{edit.label}: {exc}")
                     succeeded.append(edit)
                 except Exception as exc:
                     errors.append(f"{edit.label}: {exc}")
@@ -365,12 +387,20 @@ class VdfEditQueue:
         elif edit.op == "set_launch_options":
             target_paths = VdfEditQueue._resolve_edit_paths(paths, payload)
             launch_options = str(payload.get("launch_options", ""))
-            if not update_shortcut_launch_options(target_paths, edit.appid_u32, launch_options):
+            raw_expected = payload.get("expected_launch_options")
+            expected = str(raw_expected) if isinstance(raw_expected, str) else None
+            if not update_shortcut_launch_options(
+                target_paths, edit.appid_u32, launch_options, expected_launch_options=expected
+            ):
                 raise RuntimeError(f"Atalho {edit.appid_u32} não encontrado em shortcuts.vdf")
         elif edit.op == "set_app_launch_options":
             target_paths = VdfEditQueue._resolve_edit_paths(paths, payload)
             launch_options = str(payload.get("launch_options", ""))
-            if not set_steam_app_launch_options(target_paths, edit.appid_u32, launch_options):
+            raw_expected = payload.get("expected_launch_options")
+            expected = str(raw_expected) if isinstance(raw_expected, str) else None
+            if not set_steam_app_launch_options(
+                target_paths, edit.appid_u32, launch_options, expected_launch_options=expected
+            ):
                 raise RuntimeError(f"localconfig.vdf ausente para o jogo {edit.appid_u32}")
         elif edit.op == "bulk_migrate_compat":
             target_paths = VdfEditQueue._resolve_edit_paths(paths, payload)

@@ -203,6 +203,12 @@ def plan_uninstall(game: StandaloneGame) -> UninstallPlan:
             prefix_item.size_bytes = dir_size_bytes(pfx)
         if not prefix_item.locked:
             items.append(UninstallItem(SAVES, [pfx], requires=PREFIX))
+        elif gd.is_dir() and not gd.is_symlink() and is_within(pfx, gd, strict=False):
+            # A locked/protected prefix sits inside game_dir: lock GAME_FILES too so recursive
+            # deletion of game_dir can never wipe the protected prefix.
+            for it in items:
+                if it.id == GAME_FILES:
+                    it.checked, it.locked, it.reason = False, True, REASON_PROTECTED
         items.append(prefix_item)
 
     if not any(item.id == PREFIX for item in items) and gd.is_dir() and not gd.is_symlink():
@@ -384,7 +390,16 @@ def execute_uninstall(
     game_item = plan.item(GAME_FILES)
     if game_item is not None and GAME_FILES in chosen:
         gd = game.game_dir
-        if gd.is_symlink() or _is_protected_dir(gd):
+        nested_protected_prefix = (
+            prefix_item is not None
+            and is_within(game.prefix_dir, gd, strict=False)
+            and (
+                prefix_item.locked
+                or PREFIX not in chosen
+                or _prefix_used_by_other_game(game.prefix_dir, gd)
+            )
+        )
+        if gd.is_symlink() or _is_protected_dir(gd) or nested_protected_prefix:
             done(game_item, False)
         else:
             remove_path_or_tree(gd)

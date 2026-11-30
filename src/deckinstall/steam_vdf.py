@@ -672,10 +672,16 @@ def add_or_update_shortcut(
     return appid_u32
 
 
+class LaunchOptionsConflictError(RuntimeError):
+    """Raised when Steam's LaunchOptions changed since a queued edit was created."""
+
+
 def update_shortcut_launch_options(
     paths: SteamPaths,
     appid_u32: int,
     launch_options: str,
+    *,
+    expected_launch_options: str | None = None,
 ) -> bool:
     """Update only LaunchOptions on an existing shortcut without altering AppID or metadata."""
     with _steam_transaction_lock(paths.shortcuts_vdf):
@@ -689,6 +695,12 @@ def update_shortcut_launch_options(
                 continue
             item_u32 = _entry_appid_u32(item)
             if item_u32 is not None and item_u32 == appid_u32:
+                if expected_launch_options is not None:
+                    cur = str(_ci_dict_get(item, "LaunchOptions", "") or "")
+                    if cur != expected_launch_options and cur != launch_options:
+                        raise LaunchOptionsConflictError(
+                            f"Launch options for shortcut {appid_u32} changed in Steam since this edit was queued"
+                        )
                 _ci_dict_set_unique(item, "LaunchOptions", launch_options)
                 updated = True
                 break
@@ -984,7 +996,13 @@ def get_steam_app_launch_options(paths: SteamPaths, appid: int) -> str:
     return str(value or "")
 
 
-def set_steam_app_launch_options(paths: SteamPaths, appid: int, launch_options: str) -> bool:
+def set_steam_app_launch_options(
+    paths: SteamPaths,
+    appid: int,
+    launch_options: str,
+    *,
+    expected_launch_options: str | None = None,
+) -> bool:
     """Write LaunchOptions of a Steam store game into localconfig.vdf (backup first). Steam must be closed."""
     cfg = paths.localconfig_vdf
     with _steam_transaction_lock(cfg):
@@ -996,6 +1014,12 @@ def set_steam_app_launch_options(paths: SteamPaths, appid: int, launch_options: 
             return False
         app = _ensure_vdf_section(apps, str(appid))
         key = next((str(k) for k in app if str(k).lower() == "launchoptions"), "LaunchOptions")
+        if expected_launch_options is not None:
+            cur = str(app.get(key, "") or "")
+            if cur != expected_launch_options and cur != launch_options:
+                raise LaunchOptionsConflictError(
+                    f"Launch options for app {appid} changed in Steam since this edit was queued"
+                )
         _vdf_set_unique(app, key, launch_options)
         _backup_file(cfg)
         _dump_vdf_mapping(cfg, data)
@@ -1931,6 +1955,41 @@ _DRIVE_C_SYSTEM_DIRS = {
 }
 
 
+_PROGRAM_FILES_SYSTEM_DIRS = {
+    "common files",
+    "internet explorer",
+    "windows media player",
+    "windows nt",
+    "microsoft.net",
+    "microsoft",
+    "microsoft sdks",
+    "reference assemblies",
+    "msbuild",
+    "dotnet",
+    "uninstall information",
+    "windows defender",
+    "windows mail",
+    "windows photo viewer",
+    "windows portable devices",
+}
+
+_LIKELY_SAVE_SUFFIXES = (".sav", ".save", ".dat", ".slot", ".profile", ".srm", ".state")
+_LIKELY_SAVE_DIR_HINTS = ("save", "userdata", "profile")
+
+
+def _is_likely_program_files_save(rel_parts: tuple[str, ...]) -> bool:
+    """True when a file under Program Files looks like a game save rather than runtime/installer files."""
+    if not rel_parts:
+        return False
+    fname = rel_parts[-1].lower()
+    if fname.endswith(_LIKELY_SAVE_SUFFIXES) or fname.startswith("save"):
+        return True
+    return any(
+        any(hint in part.lower() for hint in _LIKELY_SAVE_DIR_HINTS)
+        for part in rel_parts[:-1]
+    )
+
+
 def _prefix_has_unconventional_saves(prefix_dir: Path, src_users: Path | None = None) -> bool:
     """Return True if drive_c contains non-symlink files outside standard Windows user/system dirs."""
     users_dir = src_users if src_users is not None else _prefix_users_dir(prefix_dir)
@@ -1941,7 +2000,31 @@ def _prefix_has_unconventional_saves(prefix_dir: Path, src_users: Path | None = 
         return True
     try:
         for sub in drive_c.iterdir():
-            if sub.is_symlink() or not sub.is_dir() or sub.name.lower() in _DRIVE_C_SYSTEM_DIRS:
+            if sub.is_symlink():
+                continue
+            # Regular files directly under drive_c (e.g. C:\save.dat) may be saves.
+            if sub.is_file():
+                return True
+            if not sub.is_dir():
+                continue
+            low = sub.name.lower()
+            if low in ("program files", "program files (x86)"):
+                # Games or Steam installed inside Program Files may store portable saves there.
+                for pf_child in sub.iterdir():
+                    if pf_child.is_symlink():
+                        continue
+                    if pf_child.is_file():
+                        return True
+                    if pf_child.is_dir() and pf_child.name.lower() not in _PROGRAM_FILES_SYSTEM_DIRS:
+                        for dirpath, _, filenames in os.walk(pf_child, followlinks=False, onerror=_raise_oserror):
+                            cur = Path(dirpath)
+                            for fname in filenames:
+                                fp = cur / fname
+                                if not fp.is_symlink() and fp.is_file():
+                                    if _is_likely_program_files_save(fp.relative_to(pf_child).parts):
+                                        return True
+                continue
+            if low in _DRIVE_C_SYSTEM_DIRS:
                 continue
             for dirpath, _, filenames in os.walk(sub, followlinks=False, onerror=_raise_oserror):
                 cur = Path(dirpath)

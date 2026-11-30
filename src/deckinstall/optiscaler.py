@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -104,6 +105,8 @@ class OptiScalerState:
     complete: bool = True
     needs_repair: bool = False
     rollback_originals: dict[Path, Path | None] = field(default_factory=dict)
+    # SHA-256 hex digest per relative installed binary path, to avoid deleting game-updated DLLs.
+    installed_hashes: dict[str, str] = field(default_factory=dict, compare=False)
 
 
 @dataclass(frozen=True)
@@ -448,6 +451,12 @@ def _read_state_manifest(exe_dir: Path) -> OptiScalerState | None:
         if isinstance(raw_snapshot, str) and raw_snapshot.strip()
         else None
     )
+    raw_hashes = data.get("installed_hashes")
+    installed_hashes = (
+        {str(k): str(v) for k, v in raw_hashes.items() if isinstance(k, str) and isinstance(v, str)}
+        if isinstance(raw_hashes, dict)
+        else {}
+    )
     return OptiScalerState(
         proxy_dll=proxy_dll,
         backend=backend,
@@ -461,11 +470,34 @@ def _read_state_manifest(exe_dir: Path) -> OptiScalerState | None:
         overlay_menu=overlay_menu,
         prefix_snapshot=prefix_snapshot,
         complete=data.get("complete", True) is not False,
+        installed_hashes=installed_hashes,
     )
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+_OPTISCALER_HASHED_SUFFIXES = (".dll", ".asi", ".so", ".exe")
 
 
 def _write_state_manifest(state: OptiScalerState) -> None:
     exe_dir = state.exe_dir
+    hashes = dict(state.installed_hashes)
+    if state.complete:
+        for p in state.installed_files:
+            if p.suffix.lower() not in _OPTISCALER_HASHED_SUFFIXES:
+                continue
+            rel = _serialize_manifest_path(exe_dir, p)
+            if rel not in hashes and p.is_file() and not p.is_symlink():
+                try:
+                    hashes[rel] = _file_sha256(p)
+                except OSError:
+                    pass
     manifest_data = {
         "proxy_dll": state.proxy_dll,
         "backend": state.backend,
@@ -479,6 +511,7 @@ def _write_state_manifest(state: OptiScalerState) -> None:
         "overlay_menu": state.overlay_menu,
         "prefix_snapshot": str(state.prefix_snapshot) if state.prefix_snapshot is not None else None,
         "complete": state.complete,
+        "installed_hashes": hashes,
     }
     if not state.complete:
         manifest_data["rollback_originals"] = {
@@ -1016,8 +1049,22 @@ def _remove_state_files(
     state: OptiScalerState, *, track: Callable[[Path], None] | None = None
 ) -> tuple[int, int]:
     removed_count = 0
+    preserved: set[Path] = set()
     for installed in state.installed_files:
         if installed.is_file() or installed.is_symlink():
+            rel = _serialize_manifest_path(state.exe_dir, installed)
+            expected_hash = state.installed_hashes.get(rel)
+            if expected_hash and installed.is_file() and not installed.is_symlink():
+                try:
+                    if _file_sha256(installed) != expected_hash:
+                        logging.warning(
+                            "Preserving %s during OptiScaler removal: file changed since install",
+                            installed,
+                        )
+                        preserved.add(installed)
+                        continue
+                except OSError:
+                    pass
             if track is not None:
                 track(installed)
             installed.unlink(missing_ok=True)
@@ -1026,6 +1073,12 @@ def _remove_state_files(
 
     restored_count = 0
     for orig in state.backed_up_files:
+        if orig in preserved:
+            logging.warning(
+                "Skipping backup restore for %s: preserving newer file installed after OptiScaler",
+                orig,
+            )
+            continue
         backup = orig.with_name(f"{orig.name}.deckinstall.bak")
         if backup.is_file() and not backup.is_symlink() and not orig.is_symlink():
             if track is not None:
