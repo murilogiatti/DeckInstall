@@ -29,19 +29,20 @@ def test_bidirectional_sync_between_three_devices(tmp_path: Path) -> None:
     _make_rev(repo_laptop, "cindervale", "rev-lap-1", b"lap-save")
 
     # PC <-> Deck
-    with lan_sync.LanSyncServer(repo_pc, "PC", bind_host="127.0.0.1", broadcast=False) as srv:
+    t_pc, t_deck, t_lap = tmp_path / "t_pc.json", tmp_path / "t_deck.json", tmp_path / "t_lap.json"
+    with lan_sync.LanSyncServer(repo_pc, "PC", bind_host="127.0.0.1", broadcast=False, trusted_path=t_pc) as srv:
         peer = lan_sync.probe_peer("127.0.0.1", srv.port)
         assert peer.device == "PC" and peer.cert_fp == srv.cert_fp
-        res = lan_sync.sync_with_peer(peer, srv.formatted_code, repo_deck)
+        res = lan_sync.sync_with_peer(peer, srv.formatted_code, repo_deck, trusted_path=t_deck)
         assert res.pulled == 1 and res.pushed == 1
         assert res.tls_version in ("TLSv1.3", "TLSv1.2")
 
     assert lan_sync.list_repo_revisions(repo_pc) == lan_sync.list_repo_revisions(repo_deck)
 
     # Deck <-> Laptop (3rd device converges with all 3 games)
-    with lan_sync.LanSyncServer(repo_deck, "Deck", bind_host="127.0.0.1", broadcast=False) as srv:
+    with lan_sync.LanSyncServer(repo_deck, "Deck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_deck) as srv:
         peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        res = lan_sync.sync_with_peer(peer, srv.code, repo_laptop)
+        res = lan_sync.sync_with_peer(peer, srv.code, repo_laptop, trusted_path=t_lap)
         assert res.pulled == 2 and res.pushed == 1
 
     expected = {
@@ -58,7 +59,8 @@ def test_security_wrong_code_lockout_replay_traversal_and_zipslip(tmp_path: Path
     repo_client = tmp_path / "client"
     _make_rev(repo_host, "kiborg", "rev-1", b"ok")
 
-    with lan_sync.LanSyncServer(repo_host, "Host", bind_host="127.0.0.1", broadcast=False) as srv:
+    t_host, t_cli = tmp_path / "t_host.json", tmp_path / "t_cli.json"
+    with lan_sync.LanSyncServer(repo_host, "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv:
         peer = lan_sync.probe_peer("127.0.0.1", srv.port)
 
         # Path traversal & zip-slip rejected
@@ -89,9 +91,9 @@ def test_security_wrong_code_lockout_replay_traversal_and_zipslip(tmp_path: Path
         wrong = "000000" if srv.code != "000000" else "999999"
         for _ in range(lan_sync.MAX_AUTH_FAILURES):
             with pytest.raises(lan_sync.LanSyncError, match="Invalid pairing code"):
-                lan_sync.sync_with_peer(peer, wrong, repo_client)
+                lan_sync.sync_with_peer(peer, wrong, repo_client, trusted_path=t_cli)
         with pytest.raises(lan_sync.LanSyncError, match="Too many wrong"):
-            lan_sync.sync_with_peer(peer, srv.code, repo_client)
+            lan_sync.sync_with_peer(peer, srv.code, repo_client, trusted_path=t_cli)
 
 
 def test_prepare_lan_replica_publishes_new_local_saves_automatically(tmp_path: Path) -> None:
@@ -114,3 +116,129 @@ def test_prepare_lan_replica_publishes_new_local_saves_automatically(tmp_path: P
     second = lan_sync.prepare_lan_replica(targets, replica)
     assert second == 0
     assert save_file.read_bytes() == b"hero-progress-v1"
+
+
+def test_trusted_peer_pairing_token_reconnect_and_revocation(tmp_path: Path) -> None:
+    repo_host = tmp_path / "host"
+    repo_cli = tmp_path / "cli"
+    t_host = tmp_path / "trusted_host.json"
+    t_cli = tmp_path / "trusted_cli.json"
+    _make_rev(repo_host, "stella", "rev-1", b"v1")
+
+    # 1. First sync with 6-digit code pairs both devices
+    with lan_sync.LanSyncServer(repo_host, "SteamDeck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv:
+        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
+        assert peer.device_id
+        res1 = lan_sync.sync_with_peer(peer, srv.formatted_code, repo_cli, trusted_path=t_cli)
+        assert res1.pulled == 1 and res1.paired is True
+
+    assert (t_host.stat().st_mode & 0o777) == 0o600
+    assert (t_cli.stat().st_mode & 0o777) == 0o600
+    saved_on_cli = lan_sync.list_trusted_peers(t_cli)
+    saved_on_host = lan_sync.list_trusted_peers(t_host)
+    assert peer.device_id in saved_on_cli
+    client_id = next(iter(saved_on_host))
+    token_bytes = bytes.fromhex(saved_on_cli[peer.device_id]["token"])
+
+    # 2. Second session (new ephemeral port & code): reconnect with blank code via saved 256-bit token
+    _make_rev(repo_cli, "stella", "rev-2", b"v2-from-pc")
+    with lan_sync.LanSyncServer(repo_host, "SteamDeck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv2:
+        peer2 = lan_sync.probe_peer("127.0.0.1", srv2.port)
+        res2 = lan_sync.sync_with_peer(peer2, "", repo_cli, trusted_path=t_cli)
+        assert res2.pushed == 1 and res2.pulled == 0 and res2.paired is True
+
+        # 3. /pair MUST reject token-only auth (requires 6-digit code)
+        st_pair, *_ = lan_sync._https_request(
+            "127.0.0.1",
+            srv2.port,
+            "POST",
+            "/pair",
+            key=token_bytes,
+            expected_fp=srv2.cert_fp,
+            body=b'{"peer_id":"attacker","device":"evil"}',
+            peer_id=client_id,
+        )
+        assert st_pair == 403
+
+        # 4. Revoking the peer on the host immediately blocks token reconnects
+        assert lan_sync.forget_trusted_peer(client_id, path=t_host) is True
+        with pytest.raises(lan_sync.LanSyncError):
+            lan_sync.sync_with_peer(peer2, "", repo_cli, trusted_path=t_cli)
+
+
+def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: Path) -> None:
+    import json
+
+    from deckinstall.save_sync import _is_registry_subkey_safe, _restore_registry_saves
+    from deckinstall.steam_vdf import restore_entry_blocked
+
+    # 1. Impersonation with same device_id but different TLS cert is rejected by pinned cert_fp
+    repo_real = tmp_path / "real"
+    repo_rogue = tmp_path / "rogue"
+    repo_cli = tmp_path / "cli"
+    t_real = tmp_path / "t_real.json"
+    t_rogue = tmp_path / "t_rogue.json"
+    t_cli = tmp_path / "t_cli.json"
+    _make_rev(repo_real, "stella", "rev-1", b"real-save")
+
+    with lan_sync.LanSyncServer(repo_real, "RealDeck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_real) as real_srv:
+        real_peer = lan_sync.probe_peer("127.0.0.1", real_srv.port)
+        lan_sync.sync_with_peer(real_peer, real_srv.formatted_code, repo_cli, trusted_path=t_cli)
+
+        # Immutable revision protection: PUT to existing rev_id returns 409 and preserves original
+        tampered = io.BytesIO()
+        with zipfile.ZipFile(tampered, "w") as zf:
+            zf.writestr("save.dat", b"tampered")
+        st_conflict, *_ = lan_sync._https_request(
+            "127.0.0.1",
+            real_srv.port,
+            "PUT",
+            "/rev/stella/rev-1",
+            key=real_srv.key,
+            expected_fp=real_srv.cert_fp,
+            body=tampered.getvalue(),
+        )
+        assert st_conflict == 409
+        with zipfile.ZipFile(repo_real / "stella" / "revs" / "rev-1.zip") as zf:
+            assert zf.read("save.dat") == b"real-save"
+
+    # Rogue server has its own TLS cert, but client receives a spoofed peer advertising real_peer.device_id
+    with lan_sync.LanSyncServer(repo_rogue, "RealDeck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_rogue) as rogue_srv:
+        spoofed = lan_sync.DiscoveredPeer(
+            host="127.0.0.1",
+            port=rogue_srv.port,
+            device="RealDeck",
+            salt_hex=rogue_srv.salt.hex(),
+            cert_fp=rogue_srv.cert_fp,
+            device_id=real_peer.device_id,
+        )
+        with pytest.raises(lan_sync.LanSyncError, match="fingerprint"):
+            lan_sync.sync_with_peer(spoofed, "", repo_cli, trusted_path=t_cli)
+
+    # 2. Registry save restore blocks autostart/services/classes keys while allowing normal game keys
+    assert _is_registry_subkey_safe(r"Software\MyStudio\MyGame") is True
+    assert _is_registry_subkey_safe(r"Software\Microsoft\Windows\CurrentVersion\Run") is False
+    assert _is_registry_subkey_safe(r"Software\Microsoft\Windows\CurrentVersion\RunOnce") is False
+    assert _is_registry_subkey_safe(r"System\CurrentControlSet\Services\Backdoor") is False
+    assert _is_registry_subkey_safe(r"Software\Classes\exefile\shell\open\command") is False
+
+    pfx = tmp_path / "pfx"
+    pfx.mkdir()
+    reg_payload = json.dumps({
+        "version": 1,
+        "entries": [
+            {"hive": "HKCU", "subkey": r"Software\Microsoft\Windows\CurrentVersion\Run", "lines": ['"evil"="cmd /c calc"']},
+            {"hive": "HKLM", "subkey": r"System\CurrentControlSet\Services\Backdoor", "lines": ['"ImagePath"="evil.exe"']},
+            {"hive": "HKCU", "subkey": r"Software\MyStudio\MyGame", "lines": ['"volume"=dword:00000050']},
+        ],
+    }).encode("utf-8")
+    assert _restore_registry_saves(pfx, reg_payload) == 1
+    user_reg = (pfx / "user.reg").read_text(encoding="utf-8")
+    assert "MyGame" in user_reg and "CurrentVersion\\\\Run" not in user_reg
+    assert not (pfx / "system.reg").exists()
+
+    # 3. Startup folder and dangerous script/plugin suffixes are blocked
+    assert restore_entry_blocked(("users", "steamuser", "Start Menu", "Programs", "Startup", "note.txt"), 0) is True
+    assert restore_entry_blocked(("users", "steamuser", "Documents", "mod.asi"), 0) is True
+    assert restore_entry_blocked(("users", "steamuser", "Documents", "run.hta"), 0) is True
+    assert restore_entry_blocked(("users", "steamuser", "Documents", "slot1.sav"), 0) is False

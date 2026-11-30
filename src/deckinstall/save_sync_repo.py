@@ -377,11 +377,15 @@ def _ignored_name(name: str) -> bool:
 def scan_game_folder(game_dir: Path) -> RepoState:
     """Revisions of one game (valid ones by id; files that are not usable yet are listed apart)."""
     state = RepoState()
+    if game_dir.is_symlink():
+        return state
     legacy, unverified = _legacy_revision(game_dir)
     state.legacy_unverified = unverified
     if legacy is not None:
         state.revisions[legacy.rev_id] = legacy
     revs = game_dir / REVS_DIR
+    if revs.is_symlink():
+        return state
     try:
         entries = sorted(os.scandir(revs), key=lambda e: e.name)
     except OSError:
@@ -460,6 +464,9 @@ def apply_cleanup(plan: CleanupPlan) -> int:
     The marker is written before the ZIP is deleted, so the history (which revision replaced
     which) survives; a device that synced one of these versions still recognises its base.
     """
+    if plan.game_dir.is_symlink() or (plan.game_dir / REVS_DIR).is_symlink():
+        return 0
+    revs_resolved = (plan.game_dir / REVS_DIR).resolve()
     freed = 0
     with game_lock(plan.game_dir):
         current = plan_cleanup(plan.game_dir)
@@ -467,7 +474,11 @@ def apply_cleanup(plan: CleanupPlan) -> int:
         for rev in plan.remove:
             if rev.rev_id not in allowed:
                 continue  # it became current again (e.g. a branch arrived meanwhile)
+            if rev.path.is_symlink():
+                continue
             try:
+                if not rev.path.resolve().is_relative_to(revs_resolved):
+                    continue
                 with zipfile.ZipFile(rev.path) as zf:
                     manifest = zf.read(REV_MANIFEST)
                 marker = rev.path.with_name(rev.rev_id + PRUNED_SUFFIX)
@@ -487,7 +498,11 @@ def folder_usage(sync_root: Path) -> tuple[int, int]:
     """(bytes used by revisions, bytes a cleanup would free) for the whole sync folder."""
     used = freed = 0
     try:
-        games = [Path(e.path) for e in os.scandir(sync_root) if e.is_dir() and not e.name.startswith(".")]
+        games = [
+            Path(e.path)
+            for e in os.scandir(sync_root)
+            if e.is_dir(follow_symlinks=False) and not e.name.startswith(".")
+        ]
     except OSError:
         return 0, 0
     for game_dir in games:

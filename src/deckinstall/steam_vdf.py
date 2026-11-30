@@ -2401,14 +2401,21 @@ def backup_prefix_candidates_to_zip(
 
 # Save restores write data, never programs: these are refused in every restored archive section.
 _RESTORE_BLOCKED_SUFFIXES = (
-    ".exe", ".dll", ".bat", ".cmd", ".com", ".scr", ".pif", ".cpl", ".msi", ".lnk", ".vbs", ".ps1",
+    ".exe", ".dll", ".bat", ".cmd", ".com", ".scr", ".pif", ".cpl", ".msi", ".lnk", ".vbs", ".vbe",
+    ".ps1", ".js", ".jse", ".wsf", ".wsh", ".hta", ".asi", ".reg", ".inf", ".url",
     ".jar", ".so", ".sh", ".desktop", ".appimage",
 )
 
 
 def restore_entry_blocked(rel_parts: tuple[str, ...], external_attr: int) -> bool:
-    """True for an archive entry that is a program (by suffix or Unix exec bit) and must not be restored."""
-    if rel_parts and rel_parts[-1].lower().endswith(_RESTORE_BLOCKED_SUFFIXES):
+    """True for an archive entry that is a program, Startup item, or executable and must not be restored."""
+    if not rel_parts:
+        return False
+    low_parts = [p.lower() for p in rel_parts]
+    if low_parts[-1].endswith(_RESTORE_BLOCKED_SUFFIXES):
+        return True
+    # Block Windows Startup folders (e.g. Start Menu/Programs/Startup) to prevent autostart persistence.
+    if "startup" in low_parts and ("start menu" in low_parts or "programs" in low_parts):
         return True
     return bool((external_attr >> 16) & 0o111)
 

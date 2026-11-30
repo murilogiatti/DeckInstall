@@ -816,6 +816,35 @@ def _extract_registry_saves(prefix_dir: Path, reg_paths: list[str]) -> bytes | N
     return json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
 
 
+_REGISTRY_BLOCKED_SEGMENTS = (
+    "\\currentversion\\run",
+    "\\currentversion\\runonce",
+    "\\currentversion\\runservices",
+    "\\currentversion\\winlogon",
+    "\\currentversion\\windows",
+    "\\currentversion\\policies\\explorer\\run",
+    "\\currentversion\\image file execution options",
+    "\\active setup\\",
+    "\\appinit_dlls",
+    "\\environment",
+    "\\classes\\",
+    "\\shell\\open\\command",
+)
+
+
+def _is_registry_subkey_safe(subkey: str) -> bool:
+    """Only allow game-save subkeys under Software\\; block autostart, services, and command-exec keys."""
+    low = "\\" + subkey.lower().strip("\\")
+    if not low.startswith("\\software\\"):
+        return False
+    if low in ("\\software", "\\software\\classes") or low.startswith("\\software\\classes\\"):
+        return False
+    for bad in _REGISTRY_BLOCKED_SEGMENTS:
+        if bad in low:
+            return False
+    return True
+
+
 def _restore_registry_saves(prefix_dir: Path, reg_json_bytes: bytes) -> int:
     """Restore registry key entries from JSON bytes into Wine .reg files in prefix_dir."""
     if len(reg_json_bytes) > _RESTORE_MAX_FILE_BYTES:
@@ -838,6 +867,9 @@ def _restore_registry_saves(prefix_dir: Path, reg_json_bytes: bytes) -> int:
         subkey = str(item.get("subkey", "")).strip().replace("/", "\\").strip("\\")
         raw_lines = item.get("lines")
         if not subkey or "\n" in subkey or "\r" in subkey or "\0" in subkey or "[" in subkey or "]" in subkey:
+            continue
+        if not _is_registry_subkey_safe(subkey):
+            logging.warning("Refused unsafe registry save subkey during restore: %s", subkey)
             continue
         if not isinstance(raw_lines, list):
             continue

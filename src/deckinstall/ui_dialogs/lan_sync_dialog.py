@@ -33,7 +33,9 @@ from ..lan_sync import (
     LanSyncResult,
     LanSyncServer,
     discover_peers,
+    forget_trusted_peer,
     get_local_ips,
+    list_trusted_peers,
     prepare_lan_replica,
     probe_peer,
     sync_with_peer,
@@ -97,6 +99,9 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     # --- Card 2: Connect to another device (auto-scanned on open) ---
     connect_card, c_lay, c_top = section_card(tr("lan_sync.card_connect"))
+    btn_forget = QPushButton(tr("lan_sync.btn_forget"))
+    btn_forget.setEnabled(False)
+    c_top.addWidget(btn_forget)
     btn_scan = QPushButton(tr("lan_sync.btn_scan"))
     c_top.addWidget(btn_scan)
 
@@ -131,7 +136,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     layout.addLayout(foot)
 
     server_box: list[LanSyncServer | None] = [None]
-    state = {"open": True, "preparing": False}
+    state = {"open": True, "preparing": False, "opened_review": False}
     peers_by_key: dict[str, DiscoveredPeer] = {}
     stats_timer = QTimer(dlg)
     stats_timer.setInterval(1000)
@@ -214,6 +219,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                 return
             btn_scan.setEnabled(True)
             peers = result if isinstance(result, list) else []
+            trusted = list_trusted_peers()
             peers_list.clear()
             peers_by_key.clear()
             for p in peers:
@@ -221,9 +227,11 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                     continue
                 key = f"{p.host}:{p.port}"
                 peers_by_key[key] = p
-                item = QListWidgetItem(f"{p.device}  ({key}  ·  ID {p.short_fp})")
+                badge = f"  ·  {tr('lan_sync.paired_badge')}" if (p.device_id and p.device_id in trusted) else ""
+                item = QListWidgetItem(f"{p.device}  ({key}  ·  ID {p.short_fp}{badge})")
                 item.setData(Qt.ItemDataRole.UserRole, key)
                 peers_list.addItem(item)
+            btn_forget.setEnabled(False)
             lbl_connect_status.setText(
                 tr("lan_sync.peers_found", count=len(peers_by_key)) if peers_by_key else tr("lan_sync.peers_none")
             )
@@ -240,13 +248,41 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     def _on_peer_selected() -> None:
         item = peers_list.currentItem()
-        if item is not None:
-            key = str(item.data(Qt.ItemDataRole.UserRole) or "")
-            if key:
-                inp_addr.setText(key)
-                inp_code.setFocus()
+        if item is None:
+            btn_forget.setEnabled(False)
+            inp_code.setPlaceholderText("123-456")
+            return
+        key = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        if not key:
+            btn_forget.setEnabled(False)
+            return
+        inp_addr.setText(key)
+        peer = peers_by_key.get(key)
+        is_paired = bool(peer and peer.device_id and peer.device_id in list_trusted_peers())
+        btn_forget.setEnabled(is_paired)
+        if is_paired:
+            inp_code.clear()
+            inp_code.setPlaceholderText(tr("lan_sync.code_optional_paired"))
+        else:
+            inp_code.setPlaceholderText("123-456")
+            inp_code.setFocus()
+
+    def _forget_selected() -> None:
+        item = peers_list.currentItem()
+        if item is None:
+            return
+        key = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        peer = peers_by_key.get(key)
+        if peer is None or not peer.device_id:
+            return
+        if forget_trusted_peer(peer.device_id):
+            item.setText(f"{peer.device}  ({key}  ·  ID {peer.short_fp})")
+            btn_forget.setEnabled(False)
+            inp_code.setPlaceholderText("123-456")
+            lbl_connect_status.setText(tr("lan_sync.forgotten", device=peer.device))
 
     peers_list.itemSelectionChanged.connect(_on_peer_selected)
+    btn_forget.clicked.connect(_forget_selected)
     btn_scan.clicked.connect(_scan_peers)
 
     def _connect_and_sync() -> None:
@@ -285,10 +321,10 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             lbl_connect_status.setText(
                 tr("lan_sync.done", device=res.peer_device, pulled=res.pulled, pushed=res.pushed)
             )
-            # Point the standard folder Save Sync at the local LAN replica so conflicts/restores use one UI.
-            win.settings.setValue("save_sync/folder", str(LAN_REPLICA_DIR))
+            # Open the Save Sync review directly on the local LAN replica without clobbering save_sync/folder.
+            state["opened_review"] = True
             dlg.accept()
-            open_save_sync_dialog(win)
+            open_save_sync_dialog(win, folder_override=LAN_REPLICA_DIR)
 
         def _fail(err: str) -> None:
             if not state["open"]:
@@ -305,7 +341,11 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     def _on_finished(_result: int) -> None:
         state["open"] = False
+        srv = server_box[0]
+        recv = srv.stats[1] if srv is not None else 0
         _stop_server()
+        if recv > 0 and not state["opened_review"] and not getattr(win, "_closing_pending", False):
+            QTimer.singleShot(0, lambda: open_save_sync_dialog(win, folder_override=LAN_REPLICA_DIR))
 
     dlg.finished.connect(_on_finished)
     QTimer.singleShot(0, _start_share)

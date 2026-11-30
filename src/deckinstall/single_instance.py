@@ -57,9 +57,20 @@ class SingleInstanceGuard(QObject):
 
     def try_acquire(self, *, ack_timeout_ms: int = 1500) -> bool:
         """Return True if this process is the primary instance, False if an existing one was activated."""
+        import stat as _stat
+
         try:
             self._runtime_dir.mkdir(parents=True, exist_ok=True)
-            os.chmod(self._runtime_dir, 0o700)
+            st = os.lstat(self._runtime_dir)
+            if not _stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
+                # Refuse a pre-created symlink or dir owned by another user (e.g. in /tmp)
+                fallback = Path(tempfile.mkdtemp(prefix=f"deckinstall-{os.geteuid()}-"))
+                os.chmod(fallback, 0o700)
+                self._runtime_dir = fallback
+                self._socket_path = str(self._runtime_dir / f"{self._name}.sock")
+                self._lock_path = str(self._runtime_dir / f"{self._name}.lock")
+            else:
+                os.chmod(self._runtime_dir, 0o700)
         except OSError:
             pass
 

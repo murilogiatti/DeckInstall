@@ -2185,8 +2185,9 @@ def refresh_launcher_if_outdated(game: StandaloneGame) -> bool:
     from .launch_presets import migrate_launch_options
 
     game.launch_options = migrate_launch_options(game.launch_options)
-    try:  # keep the launcher being replaced (a game may be running from it)
-        shutil.copy2(script, script.with_name(script.name + ".prev"))
+    try:  # keep the launcher being replaced (a game may be running from it); never follow a .prev symlink
+        prev_path = script.with_name(script.name + ".prev")
+        atomic_write_bytes(prev_path, script.read_bytes(), mode=script.stat().st_mode & 0o777)
     except OSError as exc:
         logging.warning("Could not keep a copy of %s: %s", script, exc)
     _write_game_launcher(game)

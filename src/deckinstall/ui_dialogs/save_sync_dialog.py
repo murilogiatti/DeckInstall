@@ -1124,7 +1124,7 @@ def _localize_sync_reason(reason: str) -> str:
     return reason
 
 
-def open_save_sync_dialog(win: MainWindow) -> None:
+def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = None) -> None:
     """Open the folder-based Save Sync dialog."""
     dlg_alive = {"open": True}
     syncing = {"active": False}
@@ -1155,14 +1155,17 @@ def open_save_sync_dialog(win: MainWindow) -> None:
 
     folder_row = QHBoxLayout()
     folder_row.addWidget(QLabel(tr("save_sync.folder_label")))
-    legacy_default = Path.home() / "Sync" / "DeckInstallSaves"
-    configured_dir = str(
-        win.settings.value("save_sync/folder", str(DEFAULT_SYNC_DIR)) or DEFAULT_SYNC_DIR
-    )
-    if configured_dir == str(legacy_default) and not legacy_default.exists():
-        configured_dir = str(DEFAULT_SYNC_DIR)
-        win.settings.setValue("save_sync/folder", configured_dir)
-    saved_dir = configured_dir
+    if folder_override is not None:
+        saved_dir = str(folder_override)
+    else:
+        legacy_default = Path.home() / "Sync" / "DeckInstallSaves"
+        configured_dir = str(
+            win.settings.value("save_sync/folder", str(DEFAULT_SYNC_DIR)) or DEFAULT_SYNC_DIR
+        )
+        if configured_dir == str(legacy_default) and not legacy_default.exists():
+            configured_dir = str(DEFAULT_SYNC_DIR)
+            win.settings.setValue("save_sync/folder", configured_dir)
+        saved_dir = configured_dir
     sync_dir_edit = QLineEdit(saved_dir)
     btn_browse = QPushButton(tr("install.browse"))
     folder_row.addWidget(sync_dir_edit, 1)
@@ -1652,7 +1655,10 @@ def open_save_sync_dialog(win: MainWindow) -> None:
 
         def _plan() -> object:
             try:
-                games = sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith("."))
+                games = sorted(
+                    p for p in root.iterdir()
+                    if not p.is_symlink() and p.is_dir() and not p.name.startswith(".")
+                )
             except OSError:
                 games = []
             plans = [repo.plan_cleanup(g) for g in games]

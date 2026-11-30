@@ -35,15 +35,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .fsutil import file_lock
+
 if TYPE_CHECKING:
     from .save_sync import SyncGameTarget
 
 DISCOVERY_PORT = 47842
 PROTO_VERSION = "deckinstall-sync-v1"
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+PEER_ID_RE = re.compile(r"^[a-f0-9]{16,64}$")
+CERT_FP_RE = re.compile(r"^[a-f0-9]{64}$")
 MAX_REV_BYTES = 128 * 1024 * 1024  # 128 MiB per revision ZIP
 MAX_AUTH_FAILURES = 5
+MAX_CONCURRENT_CONNS = 16
 PBKDF2_ITERS = 100_000
+DEFAULT_TRUSTED_PEERS_PATH = Path.home() / ".config" / "DeckInstall" / "lan_trusted_peers.json"
 
 
 class LanSyncError(RuntimeError):
@@ -59,6 +65,7 @@ class DiscoveredPeer:
     device: str
     salt_hex: str
     cert_fp: str
+    device_id: str = ""
 
     @property
     def short_fp(self) -> str:
@@ -74,6 +81,120 @@ class LanSyncResult:
     games_touched: tuple[str, ...]
     peer_device: str
     tls_version: str
+    paired: bool = False
+
+
+def _trusted_path(path: Path | None = None) -> Path:
+    return path if path is not None else DEFAULT_TRUSTED_PEERS_PATH
+
+
+def _load_trusted_state(path: Path | None = None) -> dict[str, Any]:
+    target = _trusted_path(path)
+    if target.is_symlink() or not target.is_file():
+        return {"self_id": "", "peers": {}}
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return {"self_id": "", "peers": {}}
+    if not isinstance(data, dict):
+        return {"self_id": "", "peers": {}}
+    self_id = str(data.get("self_id") or "")
+    peers_raw = data.get("peers")
+    peers = peers_raw if isinstance(peers_raw, dict) else {}
+    return {"self_id": self_id if PEER_ID_RE.match(self_id) else "", "peers": dict(peers)}
+
+
+def _save_trusted_state(state: dict[str, Any], path: Path | None = None) -> None:
+    target = _trusted_path(path)
+    if target.is_symlink():
+        raise LanSyncError("Refusing to write trusted peers through a symlink")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = target.parent / f".{target.name}.{secrets.token_hex(4)}.tmp"
+    payload = json.dumps(state, indent=2, sort_keys=True).encode("utf-8")
+    try:
+        fd = os.open(str(tmp_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            os.write(fd, payload)
+        finally:
+            os.close(fd)
+        os.replace(tmp_path, target)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
+def _trusted_lock(path: Path | None = None) -> Path:
+    target = _trusted_path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target.with_suffix(".lock")
+
+
+def get_self_device_id(path: Path | None = None) -> str:
+    """Return this device's persistent LAN sync ID, creating it on first use."""
+    with file_lock(_trusted_lock(path)):
+        state = _load_trusted_state(path)
+        if state["self_id"]:
+            return str(state["self_id"])
+        state["self_id"] = secrets.token_hex(16)
+        _save_trusted_state(state, path)
+        return str(state["self_id"])
+
+
+def list_trusted_peers(path: Path | None = None) -> dict[str, dict[str, str]]:
+    """Return {peer_device_id: {'device': name, 'token': hex, 'cert_fp': hex}} for paired devices."""
+    state = _load_trusted_state(path)
+    out: dict[str, dict[str, str]] = {}
+    for pid, entry in state["peers"].items():
+        if not isinstance(pid, str) or not PEER_ID_RE.match(pid) or not isinstance(entry, dict):
+            continue
+        tok = str(entry.get("token") or "")
+        fp = str(entry.get("cert_fp") or "")
+        if len(tok) == 64:
+            out[pid] = {
+                "device": str(entry.get("device") or pid[:8])[:64],
+                "token": tok,
+                "cert_fp": fp if CERT_FP_RE.match(fp) else "",
+            }
+    return out
+
+
+def save_trusted_peer(
+    peer_id: str,
+    device_name: str,
+    token_hex: str,
+    path: Path | None = None,
+    *,
+    cert_fp: str = "",
+) -> None:
+    """Persist a 256-bit pairing token (and optional pinned TLS cert_fp) for *peer_id* (0600)."""
+    if not PEER_ID_RE.match(peer_id) or len(token_hex) != 64:
+        raise LanSyncError("Invalid trusted peer credentials")
+    if cert_fp and not CERT_FP_RE.match(cert_fp):
+        raise LanSyncError("Invalid peer certificate fingerprint")
+    with file_lock(_trusted_lock(path)):
+        state = _load_trusted_state(path)
+        if not state["self_id"]:
+            state["self_id"] = secrets.token_hex(16)
+        state["peers"][peer_id] = {
+            "device": device_name[:64],
+            "token": token_hex,
+            "cert_fp": cert_fp,
+        }
+        _save_trusted_state(state, path)
+
+
+def forget_trusted_peer(peer_id: str, path: Path | None = None) -> bool:
+    """Revoke a previously paired device so future syncs require a new 6-digit code."""
+    with file_lock(_trusted_lock(path)):
+        state = _load_trusted_state(path)
+        if peer_id not in state["peers"]:
+            return False
+        del state["peers"][peer_id]
+        _save_trusted_state(state, path)
+        return True
 
 
 def normalize_code(code: str) -> str:
@@ -92,8 +213,15 @@ def derive_session_key(code: str, salt: bytes) -> bytes:
     return hashlib.pbkdf2_hmac("sha256", normalize_code(code).encode("utf-8"), salt, PBKDF2_ITERS)
 
 
-def sign_request(key: bytes, method: str, path: str, nonce: str, body_sha256: str) -> str:
-    msg = f"{method}\n{path}\n{nonce}\n{body_sha256}".encode()
+def sign_request(
+    key: bytes, method: str, path: str, nonce: str, cert_fp: str, body_sha256: str
+) -> str:
+    msg = f"REQ\n{method}\n{path}\n{nonce}\n{cert_fp}\n{body_sha256}".encode()
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()
+
+
+def sign_response(key: bytes, nonce: str, cert_fp: str, status: int, body_sha256: str) -> str:
+    msg = f"RESP\n{nonce}\n{cert_fp}\n{status}\n{body_sha256}".encode()
     return hmac.new(key, msg, hashlib.sha256).hexdigest()
 
 
@@ -140,47 +268,87 @@ def list_repo_revisions(repo_root: Path) -> dict[str, list[str]]:
     return out
 
 
-def _atomic_write_rev(repo_root: Path, game_slug: str, rev_id: str, data: bytes) -> Path:
+def _atomic_write_rev(repo_root: Path, game_slug: str, rev_id: str, data: bytes) -> tuple[Path, bool]:
+    """Write a new immutable revision ZIP without overwriting an existing one.
+
+    Returns (target_path, created). If target already exists, returns (target_path, False).
+    """
     revs_dir = repo_root / game_slug / "revs"
     revs_dir.mkdir(parents=True, exist_ok=True)
     target = revs_dir / f"{rev_id}.zip"
     if target.is_symlink():
         raise LanSyncError("Refusing to overwrite symlink")
+    if target.exists():
+        return target, False
     tmp_path = revs_dir / f".{rev_id}.{secrets.token_hex(4)}.tmp"
     try:
         tmp_path.write_bytes(data)
-        os.replace(tmp_path, target)
+        try:
+            os.link(tmp_path, target)
+            return target, True
+        except FileExistsError:
+            return target, False
+        except OSError:
+            # Filesystems without hardlinks (e.g. exFAT): re-check and replace only if absent
+            if target.exists():
+                return target, False
+            os.replace(tmp_path, target)
+            return target, True
     finally:
         if tmp_path.exists():
             try:
                 tmp_path.unlink()
             except OSError:
                 pass
-    return target
 
 
-def _generate_ephemeral_tls(tmp_dir: Path) -> tuple[Path, Path, str]:
-    """Generate an ephemeral self-signed ECDSA P-256 TLS cert using system openssl."""
-    openssl = shutil.which("openssl")
-    if not openssl:
-        raise LanSyncError("openssl is required for encrypted LAN sync but was not found on PATH")
-    cert = tmp_dir / "cert.pem"
-    key = tmp_dir / "key.pem"
-    res = subprocess.run(
-        [
-            openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-            "-keyout", str(key), "-out", str(cert), "-days", "1", "-nodes",
-            "-subj", "/CN=deckinstall-lan-sync",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
-    if res.returncode != 0 or not cert.is_file() or not key.is_file():
-        raise LanSyncError(f"Failed to generate ephemeral TLS certificate: {res.stderr.strip()}")
-    os.chmod(key, 0o600)
-    der = ssl.PEM_cert_to_DER_cert(cert.read_text(encoding="utf-8"))
-    return cert, key, hashlib.sha256(der).hexdigest()
+def _ensure_device_tls(trusted_path: Path | None = None) -> tuple[Path, Path, str]:
+    """Return a persistent per-device ECDSA P-256 TLS cert/key and SHA-256 fingerprint."""
+    base = _trusted_path(trusted_path)
+    base.parent.mkdir(parents=True, exist_ok=True)
+    stem = "lan_device" if trusted_path is None else f"{base.stem}_tls"
+    cert = base.parent / f"{stem}_cert.pem"
+    key = base.parent / f"{stem}_key.pem"
+    with file_lock(_trusted_lock(trusted_path)):
+        if cert.is_file() and key.is_file() and not cert.is_symlink() and not key.is_symlink():
+            try:
+                der = ssl.PEM_cert_to_DER_cert(cert.read_text(encoding="utf-8"))
+                return cert, key, hashlib.sha256(der).hexdigest()
+            except (OSError, ValueError):
+                pass
+        openssl = shutil.which("openssl")
+        if not openssl:
+            raise LanSyncError("openssl is required for encrypted LAN sync but was not found on PATH")
+        tmp_cert = base.parent / f".{stem}.{secrets.token_hex(4)}.cert.tmp"
+        tmp_key = base.parent / f".{stem}.{secrets.token_hex(4)}.key.tmp"
+        try:
+            # Pre-create key with 0600 so private key is never world-readable
+            fd = os.open(str(tmp_key), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(fd)
+            res = subprocess.run(
+                [
+                    openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                    "-keyout", str(tmp_key), "-out", str(tmp_cert), "-days", "3650", "-nodes",
+                    "-subj", "/CN=deckinstall-lan-sync",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            if res.returncode != 0 or not tmp_cert.is_file() or not tmp_key.is_file():
+                raise LanSyncError(f"Failed to generate TLS certificate: {res.stderr.strip()}")
+            os.chmod(tmp_key, 0o600)
+            der = ssl.PEM_cert_to_DER_cert(tmp_cert.read_text(encoding="utf-8"))
+            os.replace(tmp_key, key)
+            os.replace(tmp_cert, cert)
+            return cert, key, hashlib.sha256(der).hexdigest()
+        finally:
+            for p in (tmp_cert, tmp_key):
+                if p.exists():
+                    try:
+                        p.unlink()
+                    except OSError:
+                        pass
 
 
 def get_local_ips() -> list[str]:
@@ -222,49 +390,123 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         repo_root: Path,
         key: bytes,
         device_name: str,
+        device_id: str,
         salt_hex: str,
         cert_fp: str,
+        ssl_ctx: ssl.SSLContext,
+        trusted_path: Path | None = None,
     ) -> None:
         self.repo_root = repo_root
         self.key = key
         self.device_name = device_name
+        self.device_id = device_id
         self.salt_hex = salt_hex
         self.cert_fp = cert_fp
+        self.ssl_ctx = ssl_ctx
+        self.trusted_path = trusted_path
         self.seen_nonces: set[str] = set()
-        self.auth_failures = 0
+        self.auth_failures: dict[str, int] = {}
         self.pulled_by_peers = 0
         self.pushed_by_peers = 0
         self.lock = threading.Lock()
+        self.conn_sem = threading.BoundedSemaphore(MAX_CONCURRENT_CONNS)
         super().__init__(addr, _SyncRequestHandler)
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        # Perform TLS handshake in the worker thread with a strict timeout so an idle TCP
+        # connection can never freeze the accept() loop, and cap concurrent connections.
+        if not self.conn_sem.acquire(blocking=False):
+            try:
+                request.close()
+            except OSError:
+                pass
+            return
+        tls_sock: Any = request
+        try:
+            request.settimeout(10.0)
+            tls_sock = self.ssl_ctx.wrap_socket(request, server_side=True)
+            tls_sock.settimeout(15.0)
+            super().process_request_thread(tls_sock, client_address)
+        except (OSError, ssl.SSLError):
+            try:
+                tls_sock.close()
+            except OSError:
+                pass
+        finally:
+            self.conn_sem.release()
 
 
 class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
     server: _SyncHTTPServer
+    timeout = 15.0
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return
 
-    def _authenticate(self, body: bytes) -> int:
-        with self.server.lock:
-            if self.server.auth_failures >= MAX_AUTH_FAILURES:
-                return 429
+    def _authenticate_headers(
+        self, declared_sha256: str, *, allow_token: bool = True
+    ) -> tuple[int, bytes, str]:
+        """Verify request HMAC headers before reading large bodies.
+
+        Returns (status_code, auth_key, nonce). Tracks brute-force lockouts per source IP
+        for code-mode auth only, so junk from one host cannot lock out paired devices.
+        """
+        client_ip = str(self.client_address[0]) if self.client_address else ""
         nonce = self.headers.get("X-Nonce", "")
         sig = self.headers.get("X-Sig", "")
-        if not nonce or len(nonce) < 16 or not sig:
+        peer_id = self.headers.get("X-Peer-Id", "").strip()
+        using_token = bool(allow_token and peer_id)
+
+        if not using_token:
             with self.server.lock:
-                self.server.auth_failures += 1
-            return 403
-        digest = hashlib.sha256(body).hexdigest()
-        expected = sign_request(self.server.key, self.command, self.path, nonce, digest)
+                if self.server.auth_failures.get(client_ip, 0) >= MAX_AUTH_FAILURES:
+                    return 429, b"", ""
+
+        if not nonce or len(nonce) < 16 or not sig or len(declared_sha256) != 64:
+            if not using_token:
+                with self.server.lock:
+                    self.server.auth_failures[client_ip] = self.server.auth_failures.get(client_ip, 0) + 1
+            return 403, b"", ""
+
+        auth_key = self.server.key
+        if using_token:
+            trusted = list_trusted_peers(self.server.trusted_path).get(peer_id)
+            if trusted is None:
+                return 403, b"", ""
+            auth_key = bytes.fromhex(trusted["token"])
+
+        expected = sign_request(
+            auth_key, self.command, self.path, nonce, self.server.cert_fp, declared_sha256
+        )
         if not hmac.compare_digest(sig, expected):
-            with self.server.lock:
-                self.server.auth_failures += 1
-            return 403
+            if not using_token:
+                with self.server.lock:
+                    self.server.auth_failures[client_ip] = self.server.auth_failures.get(client_ip, 0) + 1
+            return 403, b"", ""
+
         with self.server.lock:
             if nonce in self.server.seen_nonces:
-                return 403
+                return 403, b"", ""
             self.server.seen_nonces.add(nonce)
-        return 200
+        return 200, auth_key, nonce
+
+    def _send_signed(
+        self, status: int, body: bytes, content_type: str, auth_key: bytes, nonce: str,
+        *, extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        body_sha = hashlib.sha256(body).hexdigest()
+        resp_sig = sign_response(auth_key, nonce, self.server.cert_fp, status, body_sha)
+        self.send_response(status)
+        if content_type:
+            self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Resp-Sig", resp_sig)
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
 
     def _parse_rev_path(self) -> tuple[str, str] | None:
         raw = urllib.parse.unquote(self.path)
@@ -283,6 +525,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
                 {
                     "proto": PROTO_VERSION,
                     "device": self.server.device_name,
+                    "device_id": self.server.device_id,
                     "salt": self.server.salt_hex,
                     "cert_fp": self.server.cert_fp,
                 }
@@ -294,18 +537,15 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(payload)
             return
 
-        status = self._authenticate(b"")
+        empty_sha = hashlib.sha256(b"").hexdigest()
+        status, auth_key, nonce = self._authenticate_headers(empty_sha)
         if status != 200:
             self.send_error(status)
             return
 
         if self.path == "/manifest":
             payload = json.dumps(list_repo_revisions(self.server.repo_root)).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+            self._send_signed(200, payload, "application/json", auth_key, nonce)
             return
 
         parsed = self._parse_rev_path()
@@ -320,12 +560,14 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
         data = zp.read_bytes()
         with self.server.lock:
             self.server.pulled_by_peers += 1
-        self.send_response(200)
-        self.send_header("Content-Type", "application/zip")
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("X-SHA256", hashlib.sha256(data).hexdigest())
-        self.end_headers()
-        self.wfile.write(data)
+        self._send_signed(
+            200,
+            data,
+            "application/zip",
+            auth_key,
+            nonce,
+            extra_headers={"X-SHA256": hashlib.sha256(data).hexdigest()},
+        )
 
     def do_PUT(self) -> None:
         try:
@@ -336,21 +578,67 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
         if length <= 0 or length > MAX_REV_BYTES:
             self.send_error(413)
             return
-        body = self.rfile.read(length)
-        status = self._authenticate(body)
+        declared_sha = self.headers.get("X-Body-SHA256", "").strip().lower()
+        status, auth_key, nonce = self._authenticate_headers(declared_sha)
         if status != 200:
             self.send_error(status)
+            return
+        body = self.rfile.read(length)
+        if len(body) != length or not hmac.compare_digest(hashlib.sha256(body).hexdigest(), declared_sha):
+            self.send_error(400)
             return
         parsed = self._parse_rev_path()
         if parsed is None or not validate_zip_bytes(body):
             self.send_error(400)
             return
         game, rev_id = parsed
-        _atomic_write_rev(self.server.repo_root, game, rev_id, body)
+        _target, created = _atomic_write_rev(self.server.repo_root, game, rev_id, body)
+        if not created:
+            self._send_signed(409, b"", "", auth_key, nonce)
+            return
         with self.server.lock:
             self.server.pushed_by_peers += 1
-        self.send_response(201)
-        self.end_headers()
+        self._send_signed(201, b"", "", auth_key, nonce)
+
+    def do_POST(self) -> None:
+        if self.path != "/pair":
+            self.send_error(404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.send_error(400)
+            return
+        if length <= 0 or length > 4096:
+            self.send_error(400)
+            return
+        declared_sha = self.headers.get("X-Body-SHA256", "").strip().lower()
+        # Pairing MUST be authorized by the 6-digit code session key, never an existing token.
+        status, auth_key, nonce = self._authenticate_headers(declared_sha, allow_token=False)
+        if status != 200:
+            self.send_error(status)
+            return
+        body = self.rfile.read(length)
+        if len(body) != length or not hmac.compare_digest(hashlib.sha256(body).hexdigest(), declared_sha):
+            self.send_error(400)
+            return
+        try:
+            msg = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            self.send_error(400)
+            return
+        peer_id = str(msg.get("device_id") or "")
+        peer_name = str(msg.get("device") or "")[:64] or peer_id[:8]
+        if not PEER_ID_RE.match(peer_id):
+            self.send_error(400)
+            return
+        token_hex = secrets.token_hex(32)
+        with self.server.lock:
+            save_trusted_peer(peer_id, peer_name, token_hex, self.server.trusted_path)
+        payload = json.dumps(
+            {"device_id": self.server.device_id, "device": self.server.device_name, "token": token_hex}
+        ).encode("utf-8")
+        self._send_signed(200, payload, "application/json", auth_key, nonce)
 
 
 class LanSyncServer:
@@ -364,9 +652,12 @@ class LanSyncServer:
         bind_host: str = "0.0.0.0",
         port: int = 0,
         broadcast: bool = True,
+        trusted_path: Path | None = None,
     ) -> None:
         self.repo_root = repo_root
         self.device_name = device_name or socket.gethostname()
+        self.trusted_path = trusted_path
+        self.device_id = get_self_device_id(trusted_path)
         self._bind_host = bind_host
         self._requested_port = port
         self._broadcast_enabled = broadcast
@@ -398,21 +689,22 @@ class LanSyncServer:
 
     def start(self) -> None:
         self.repo_root.mkdir(parents=True, exist_ok=True)
-        self._tmp_dir = tempfile.TemporaryDirectory(prefix="deckinstall-lansync-")
-        cert, key_file, fp = _generate_ephemeral_tls(Path(self._tmp_dir.name))
+        cert, key_file, fp = _ensure_device_tls(self.trusted_path)
         self.cert_fp = fp
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(certfile=str(cert), keyfile=str(key_file))
         httpd = _SyncHTTPServer(
             (self._bind_host, self._requested_port),
             self.repo_root,
             self.key,
             self.device_name,
+            self.device_id,
             self.salt.hex(),
             fp,
+            ssl_ctx=ctx,
+            trusted_path=self.trusted_path,
         )
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        ctx.load_cert_chain(certfile=str(cert), keyfile=str(key_file))
-        httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
         self._httpd = httpd
         self.port = int(httpd.server_address[1])
         self._stop_evt.clear()
@@ -427,6 +719,7 @@ class LanSyncServer:
             {
                 "proto": PROTO_VERSION,
                 "device": self.device_name,
+                "device_id": self.device_id,
                 "port": self.port,
                 "salt": self.salt.hex(),
                 "cert_fp": self.cert_fp,
@@ -497,13 +790,20 @@ def discover_peers(timeout: float = 2.0, *, listen_port: int = DISCOVERY_PORT) -
                 continue
             if not isinstance(msg, dict) or msg.get("proto") != PROTO_VERSION:
                 continue
-            port = int(msg.get("port") or 0)
+            try:
+                port = int(msg.get("port") or 0)
+            except (TypeError, ValueError):
+                continue
             salt_hex = str(msg.get("salt") or "")
             cert_fp = str(msg.get("cert_fp") or "")
             device = str(msg.get("device") or addr[0])[:64]
-            if not (1 <= port <= 65535) or len(salt_hex) != 32 or len(cert_fp) != 64:
+            device_id = str(msg.get("device_id") or "")
+            if not (1 <= port <= 65535) or len(salt_hex) != 32 or not CERT_FP_RE.match(cert_fp):
                 continue
-            found[(addr[0], port)] = DiscoveredPeer(addr[0], port, device, salt_hex, cert_fp)
+            found[(addr[0], port)] = DiscoveredPeer(
+                addr[0], port, device, salt_hex, cert_fp,
+                device_id=device_id if PEER_ID_RE.match(device_id) else "",
+            )
     finally:
         sock.close()
     return sorted(found.values(), key=lambda p: (p.device.lower(), p.host))
@@ -524,6 +824,7 @@ def _https_request(
     path: str,
     *,
     key: bytes | None = None,
+    peer_id: str = "",
     expected_fp: str | None = None,
     body: bytes = b"",
     timeout: float = 15.0,
@@ -543,13 +844,30 @@ def _https_request(
             raise LanSyncError("TLS certificate fingerprint mismatch")
         tls_ver = sock.version() or ""
         headers: dict[str, str] = {}
+        nonce = ""
         if key is not None:
             nonce = secrets.token_hex(16)
+            body_sha = hashlib.sha256(body).hexdigest()
             headers["X-Nonce"] = nonce
-            headers["X-Sig"] = sign_request(key, method, path, nonce, hashlib.sha256(body).hexdigest())
-        conn.request(method, path, body=body if method == "PUT" else None, headers=headers)
+            headers["X-Body-SHA256"] = body_sha
+            headers["X-Sig"] = sign_request(key, method, path, nonce, peer_fp, body_sha)
+            if peer_id:
+                headers["X-Peer-Id"] = peer_id
+        send_body = body if method in ("PUT", "POST") else None
+        if send_body is not None:
+            headers["Content-Length"] = str(len(send_body))
+        conn.request(method, path, body=send_body, headers=headers)
         resp = conn.getresponse()
-        resp_body = resp.read()
+        resp_body = resp.read(MAX_REV_BYTES + 1)
+        if len(resp_body) > MAX_REV_BYTES:
+            raise LanSyncError("Peer response exceeds maximum allowed size")
+        if key is not None and resp.status in (200, 201, 409):
+            resp_sig = resp.getheader("X-Resp-Sig") or ""
+            expected_resp_sig = sign_response(
+                key, nonce, peer_fp, resp.status, hashlib.sha256(resp_body).hexdigest()
+            )
+            if not resp_sig or not hmac.compare_digest(resp_sig, expected_resp_sig):
+                raise LanSyncError("Peer failed mutual authentication")
         return resp.status, resp_body, tls_ver, peer_fp
     except OSError as exc:
         raise LanSyncError(f"Could not connect to {host}:{port}: {exc}") from exc
@@ -571,12 +889,14 @@ def probe_peer(host: str, port: int, *, timeout: float = 5.0) -> DiscoveredPeer:
     claimed_fp = str(msg.get("cert_fp") or "")
     if not hmac.compare_digest(claimed_fp, peer_fp):
         raise LanSyncError("Peer certificate fingerprint mismatch")
+    device_id = str(msg.get("device_id") or "")
     return DiscoveredPeer(
         host=host,
         port=port,
         device=str(msg.get("device") or host)[:64],
         salt_hex=str(msg.get("salt") or ""),
         cert_fp=peer_fp,
+        device_id=device_id if PEER_ID_RE.match(device_id) else "",
     )
 
 
@@ -586,28 +906,82 @@ def sync_with_peer(
     local_repo_root: Path,
     *,
     timeout: float = 20.0,
+    trusted_path: Path | None = None,
+    remember_peer: bool = True,
 ) -> LanSyncResult:
-    """Exchange all missing revision ZIPs bidirectionally with *peer* into *local_repo_root*."""
-    clean = normalize_code(code)
-    if len(clean) != 6 or not clean.isdigit():
-        raise LanSyncError("Pairing code must be 6 digits")
-    try:
-        salt = bytes.fromhex(peer.salt_hex)
-    except ValueError as exc:
-        raise LanSyncError("Invalid peer salt") from exc
-    key = derive_session_key(clean, salt)
+    """Exchange all missing revision ZIPs bidirectionally with *peer* into *local_repo_root*.
 
-    status, body, tls_ver, _fp = _https_request(
-        peer.host, peer.port, "GET", "/manifest", key=key, expected_fp=peer.cert_fp, timeout=timeout,
+    If *code* is empty and *peer* is already paired in trusted_peers, authenticates directly
+    with the saved 256-bit token. If *code* is supplied and *remember_peer* is True, pairs
+    both devices over TLS 1.3 so future syncs need no code.
+    """
+    clean = normalize_code(code)
+    self_id = get_self_device_id(trusted_path)
+    trusted_entry = list_trusted_peers(trusted_path).get(peer.device_id) if peer.device_id else None
+    using_token = False
+    peer_header = ""
+    pinned_fp = peer.cert_fp
+
+    if not clean and trusted_entry is not None:
+        saved_fp = trusted_entry.get("cert_fp", "")
+        if not saved_fp:
+            raise LanSyncError("Saved pairing has no pinned certificate; re-pair with the 6-digit code")
+        key = bytes.fromhex(trusted_entry["token"])
+        peer_header = self_id
+        pinned_fp = saved_fp
+        using_token = True
+    else:
+        if len(clean) != 6 or not clean.isdigit():
+            raise LanSyncError("Pairing code must be 6 digits")
+        try:
+            salt = bytes.fromhex(peer.salt_hex)
+        except ValueError as exc:
+            raise LanSyncError("Invalid peer salt") from exc
+        key = derive_session_key(clean, salt)
+
+    status, body, tls_ver, verified_fp = _https_request(
+        peer.host, peer.port, "GET", "/manifest",
+        key=key, peer_id=peer_header, expected_fp=pinned_fp, timeout=timeout,
     )
     if status == 403:
+        if using_token:
+            raise LanSyncError("Saved pairing was revoked on the other device; enter its 6-digit code")
         raise LanSyncError("Invalid pairing code")
     if status == 429:
         raise LanSyncError("Too many wrong pairing attempts; generate a new code on the host")
     if status != 200:
         raise LanSyncError(f"Manifest request failed (HTTP {status})")
 
-    remote_revs: dict[str, list[str]] = json.loads(body.decode("utf-8"))
+    paired_now = using_token
+    if not using_token and remember_peer and peer.device_id:
+        pair_body = json.dumps({"device_id": self_id, "device": socket.gethostname()[:64]}).encode("utf-8")
+        pst, pbody, _pv, _pf = _https_request(
+            peer.host, peer.port, "POST", "/pair",
+            key=key, expected_fp=verified_fp, body=pair_body, timeout=timeout,
+        )
+        if pst == 200:
+            try:
+                pmsg = json.loads(pbody.decode("utf-8"))
+                tok = str(pmsg.get("token") or "")
+                pid = str(pmsg.get("device_id") or peer.device_id)
+                pname = str(pmsg.get("device") or peer.device)
+                if len(tok) == 64 and PEER_ID_RE.match(pid):
+                    save_trusted_peer(pid, pname, tok, trusted_path, cert_fp=verified_fp)
+                    paired_now = True
+            except (UnicodeDecodeError, ValueError, LanSyncError):
+                pass
+
+    try:
+        raw_revs = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise LanSyncError("Invalid manifest payload from peer") from exc
+    if not isinstance(raw_revs, dict):
+        raise LanSyncError("Invalid manifest structure from peer")
+    remote_revs: dict[str, list[str]] = {
+        str(g): [str(r) for r in rlist if isinstance(r, str)]
+        for g, rlist in raw_revs.items()
+        if isinstance(g, str) and isinstance(rlist, list)
+    }
     local_repo_root.mkdir(parents=True, exist_ok=True)
     local_revs = list_repo_revisions(local_repo_root)
 
@@ -624,7 +998,7 @@ def sync_with_peer(
                 continue
             st, data, _v, _f = _https_request(
                 peer.host, peer.port, "GET", f"/rev/{game}/{rev_id}",
-                key=key, expected_fp=peer.cert_fp, timeout=timeout,
+                key=key, peer_id=peer_header, expected_fp=verified_fp, timeout=timeout,
             )
             if st != 200 or not validate_zip_bytes(data):
                 raise LanSyncError(f"Received invalid revision archive for {game}/{rev_id}")
@@ -647,8 +1021,10 @@ def sync_with_peer(
                 continue
             st, _b, _v, _f = _https_request(
                 peer.host, peer.port, "PUT", f"/rev/{game}/{rev_id}",
-                key=key, expected_fp=peer.cert_fp, body=data, timeout=timeout,
+                key=key, peer_id=peer_header, expected_fp=verified_fp, body=data, timeout=timeout,
             )
+            if st == 409:
+                continue  # peer already has this immutable revision
             if st != 201:
                 raise LanSyncError(f"Failed to upload {game}/{rev_id} (HTTP {st})")
             pushed += 1
@@ -660,6 +1036,7 @@ def sync_with_peer(
         games_touched=tuple(sorted(touched)),
         peer_device=peer.device,
         tls_version=tls_ver,
+        paired=paired_now,
     )
 
 
