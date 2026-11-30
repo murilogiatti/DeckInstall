@@ -251,7 +251,7 @@ def open_scan_folders_dialog(win: MainWindow) -> None:
 
     dlg.exec()
     dlg.deleteLater()
-    if dirty[0] and not win._closing_pending:
+    if dirty[0] and not getattr(win, "_closing_pending", False):
         win._refresh_games()
 
 
@@ -439,6 +439,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     if sa_obj is not None:
         # One click switches the game to another executable found in its folder.
         exe_combo = QComboBox()
+        exe_combo.setObjectName("gameExe")
         exe_combo.setToolTip(tr("configure.exe_switch_tooltip"))
         detected = scan_game_folder(sa_obj.game_dir)
         candidates = [sa_obj.exe_path, *(e for e in (detected.executables if detected else []) if e != sa_obj.exe_path)]

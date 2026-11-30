@@ -179,4 +179,4 @@ def test_scan_folder_defaults_can_be_removed_and_restored(tmp_path: Path) -> Non
     assert defaults_now == [(home, True), (disk, True)]  # restore clears removed and disabled
     assert win.settings.value("scan_folders/removed_defaults") == "[]"
     assert win.settings.value("scan_folders/disabled_defaults") == "[]"
-    assert win.refreshed >= 2
+    assert win.refreshed == 1  # debounced: rescans once when the dialog closes

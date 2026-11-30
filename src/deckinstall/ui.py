@@ -753,12 +753,12 @@ class MainWindow(QMainWindow):
         jump_row = QHBoxLayout()
         jump_row.setSpacing(6)
         self._settings_scroll = _wrap_scroll(settings_body)
-        for label_key, target_section in (
-            ("settings.jump_components", runtimes_section),
-            ("settings.jump_prefs", general_section),
-            ("settings.jump_cleanup", maint_section),
+        for label_text, target_section in (
+            (tr("settings.jump_components"), runtimes_section),
+            (tr("settings.jump_prefs"), general_section),
+            (tr("settings.jump_cleanup"), maint_section),
         ):
-            jbtn = QPushButton(tr(label_key))
+            jbtn = QPushButton(label_text)
             jbtn.setObjectName("FilterPill")
             jbtn.clicked.connect(lambda _=False, w=target_section: self._settings_scroll.ensureWidgetVisible(w, 0, 12))
             jump_row.addWidget(jbtn)
