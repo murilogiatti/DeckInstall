@@ -11,7 +11,7 @@ Every game runs in one of two modes:
 
 You can switch a game to the other mode at any time in **Configure**.
 
-**Current version:** `0.44.0`
+**Current version:** `0.44.1`
 
 ## Screenshots
 
@@ -29,14 +29,14 @@ You can switch a game to the other mode at any time in **Configure**.
 
 ## Quick start (AppImage)
 
-1. Download `DeckInstall-0.44.0-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/DeckInstall/releases).
+1. Download `DeckInstall-0.44.1-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/DeckInstall/releases).
 2. Open a terminal in the download folder and run:
 
 ```bash
-chmod +x DeckInstall-0.44.0-x86_64.AppImage
-./DeckInstall-0.44.0-x86_64.AppImage --version
-QT_QPA_PLATFORM=offscreen ./DeckInstall-0.44.0-x86_64.AppImage --smoke-test
-./DeckInstall-0.44.0-x86_64.AppImage
+chmod +x DeckInstall-0.44.1-x86_64.AppImage
+./DeckInstall-0.44.1-x86_64.AppImage --version
+QT_QPA_PLATFORM=offscreen ./DeckInstall-0.44.1-x86_64.AppImage --smoke-test
+./DeckInstall-0.44.1-x86_64.AppImage
 ```
 
 The first command makes the file executable. The next two are optional checks: `--version` prints the version and `--smoke-test` starts the app without a window to confirm it loads. The last command opens DeckInstall.
@@ -49,7 +49,7 @@ Each release comes with a `SHA256SUMS` file and a Sigstore build provenance. No 
 
 ```bash
 sha256sum -c SHA256SUMS
-gh attestation verify DeckInstall-0.44.0-x86_64.AppImage --repo murilogiatti/DeckInstall
+gh attestation verify DeckInstall-0.44.1-x86_64.AppImage --repo murilogiatti/DeckInstall
 ```
 
 The built-in updater only downloads from this repository's GitHub Releases over HTTPS. It checks the SHA-256 against the GitHub Release digest, or against `SHA256SUMS` if the digest is missing.
@@ -115,7 +115,7 @@ Either way, sync never overwrites saves you made offline. Conflicts are shown cl
 
 Steam mode games are regular Steam shortcuts, so Steam Remote Play and Steam Link can stream them like any other game in your Steam library.
 
-For Standalone games, or if you prefer Sunshine and Moonlight, DeckInstall includes a streaming helper. It detects Sunshine (or its fork Apollo) and Moonlight, whether they're installed natively or as Flatpaks, and can add your games to Sunshine's `apps.json`. It only changes entries it created itself, keeps all your other Sunshine apps exactly as they are, and saves a backup to `apps.json.bak` before writing. In v0.44.0 the helper is part of the core and doesn't have its own button yet.
+For Standalone games, or if you prefer Sunshine and Moonlight, DeckInstall includes a streaming helper. It detects Sunshine (or its fork Apollo) and Moonlight, whether they're installed natively or as Flatpaks, and can add your games to Sunshine's `apps.json`. It only changes entries it created itself, keeps all your other Sunshine apps exactly as they are, and saves a backup to `apps.json.bak` before writing. In v0.44.1 the helper is part of the core and doesn't have its own button yet.
 
 ### Settings and maintenance
 
@@ -154,7 +154,7 @@ mypy src
 
 ## Building the AppImage (GitHub Actions)
 
-Every push to `main` runs the full test suite on Python 3.10 to 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.44.0`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
+Every push to `main` runs the full test suite on Python 3.10 to 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.44.1`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
 
 ## License
 
