@@ -52,6 +52,7 @@ from ..save_sync import (
     newest_save_mtime,
     plan_sync_all,
     preview_sync_operation,
+    prune_all_snapshots,
     pull_game_saves,
     push_game_saves,
     remove_restored_snapshot,
@@ -372,7 +373,15 @@ def build_saves_page(win: MainWindow) -> QWidget:
     spin_keep = QSpinBox()
     spin_keep.setRange(1, 50)
     spin_keep.setValue(snapshot_keep(win.settings))
-    spin_keep.valueChanged.connect(lambda v: win.settings.setValue(KEEP_KEY, int(v)))
+
+    def _on_keep_changed(value: int) -> None:
+        prev = snapshot_keep(win.settings)
+        new_val = int(value)
+        win.settings.setValue(KEEP_KEY, new_val)
+        if new_val < prev and prune_all_snapshots(new_val) > 0:
+            refresh_saves_page(win, after_play=False, scan_sources=False)
+
+    spin_keep.valueChanged.connect(_on_keep_changed)
     keep_row.addWidget(spin_keep)
     keep_row.addStretch()
     auto_layout.addLayout(keep_row)

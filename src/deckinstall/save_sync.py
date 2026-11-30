@@ -1093,25 +1093,88 @@ _PROTECTED_SNAPSHOT_RE = re.compile(
 )
 
 
-def _rotate_snapshots(snap_dir: Path, max_keep: int) -> None:
-    """Keep at most max_keep newest normal .zip snapshots in snap_dir (safety/imports preserved)."""
-    if max_keep <= 0 or not snap_dir.is_dir():
-        return
+def _legacy_snapshot_dir_for(snap_dir: Path, legacy_backups_dir: Path | None = None) -> Path | None:
+    """Return the legacy ~/Backups/DeckInstall/snapshots/<slug> folder matching snap_dir, if present."""
+    name = snap_dir.name
+    if not name or name == "state" or name.startswith(".") or "/" in name or "\\" in name or ".." in name:
+        return None
+    legacy_root = (legacy_backups_dir or (Path.home() / "Backups" / "DeckInstall")) / "snapshots"
+    if legacy_root.is_symlink() or not legacy_root.is_dir():
+        return None
+    candidate = legacy_root / name
+    if candidate.is_symlink() or not candidate.is_dir():
+        return None
+    try:
+        if candidate.resolve() == snap_dir.resolve():
+            return None
+    except OSError:
+        return None
+    return candidate
+
+
+def _rotate_snapshots(snap_dir: Path, max_keep: int, *, extra_dirs: tuple[Path, ...] = ()) -> int:
+    """Keep at most max_keep newest normal .zip snapshots across snap_dir + extra_dirs (safety/imports preserved)."""
+    if max_keep <= 0:
+        return 0
+    dirs = [d for d in (snap_dir, *extra_dirs) if not d.is_symlink() and d.is_dir()]
+    if not dirs:
+        return 0
     zips: list[tuple[float, str, Path]] = []
-    for p in snap_dir.glob("*.zip"):
-        if p.is_symlink() or not p.is_file() or _PROTECTED_SNAPSHOT_RE.search(p.name):
-            continue
-        try:
-            st = p.stat()
-        except OSError:
-            continue
-        zips.append((st.st_mtime, p.name, p))
+    seen: set[Path] = set()
+    for folder in dirs:
+        for p in folder.glob("*.zip"):
+            if p.is_symlink() or not p.is_file() or _PROTECTED_SNAPSHOT_RE.search(p.name):
+                continue
+            try:
+                resolved = p.resolve()
+                if resolved in seen:
+                    continue
+                seen.add(resolved)
+                st = p.stat()
+            except OSError:
+                continue
+            zips.append((st.st_mtime, p.name, p))
     zips.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    removed = 0
     for _, _, old_zip in zips[max_keep:]:
         try:
             old_zip.unlink()
+            removed += 1
         except OSError:
             pass
+    return removed
+
+
+def prune_all_snapshots(
+    max_keep: int,
+    *,
+    saves_dir: Path | None = None,
+    legacy_backups_dir: Path | None = None,
+) -> int:
+    """Enforce max_keep newest normal snapshots per game across current and legacy snapshot folders."""
+    if max_keep <= 0:
+        return 0
+    current_root = (saves_dir or DEFAULT_SAVES_DIR) / "snapshots"
+    legacy_root = (legacy_backups_dir or (Path.home() / "Backups" / "DeckInstall")) / "snapshots"
+    slugs: set[str] = set()
+    for root in (current_root, legacy_root):
+        if not root.is_symlink() and root.is_dir():
+            for child in root.iterdir():
+                if child.is_dir() and not child.is_symlink() and not child.name.startswith("."):
+                    slugs.add(child.name)
+    removed = 0
+    for slug in sorted(slugs):
+        cur = current_root / slug
+        leg = legacy_root / slug
+        has_cur = not cur.is_symlink() and cur.is_dir()
+        has_leg = not leg.is_symlink() and leg.is_dir()
+        if not has_cur and not has_leg:
+            continue
+        primary = cur if has_cur else leg
+        extras = (leg,) if (has_cur and has_leg) else ()
+        with _snapshot_dir_lock(primary):
+            removed += _rotate_snapshots(primary, max_keep, extra_dirs=extras)
+    return removed
 
 
 def _write_saves_zip_atomic(
@@ -1477,7 +1540,8 @@ def snapshot_prefix_saves(
             index.update(digest=digest, zip=target_zip.name)
         index["name"] = game_name
         _write_snapshot_index(snap_dir, index)
-        _rotate_snapshots(snap_dir, max_keep)
+        legacy_dir = _legacy_snapshot_dir_for(snap_dir) if dest_root is None else None
+        _rotate_snapshots(snap_dir, max_keep, extra_dirs=(legacy_dir,) if legacy_dir is not None else ())
         return target_zip
 
 

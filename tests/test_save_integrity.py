@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -150,6 +151,48 @@ class SaveIntegrityTests(unittest.TestCase):
             self.assertEqual(save.read_bytes(), b"good")
             self.assertTrue((source / "pfx" / "drive_c" / "link").is_symlink())
             self.assertFalse(target.exists())
+
+    def test_prune_all_snapshots_spans_current_and_legacy_and_skips_protected_and_symlinks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            saves_dir = root / "saves"
+            legacy_dir = root / "legacy"
+            cur_game = saves_dir / "snapshots" / "kiborg"
+            leg_game = legacy_dir / "snapshots" / "kiborg"
+            cur_game.mkdir(parents=True)
+            leg_game.mkdir(parents=True)
+
+            # 2 newer snapshots in current root + 3 older snapshots in legacy root = 5 normal snapshots
+            files = [
+                (leg_game / "20261116-100001-optiscaler-install.zip", 100),
+                (leg_game / "20261116-100002-optiscaler-install.zip", 200),
+                (leg_game / "20261116-100003-optiscaler-install.zip", 300),
+                (cur_game / "20261117-100004-migration.zip", 400),
+                (cur_game / "20261122-100005-remove-game.zip", 500),
+            ]
+            for path, ts in files:
+                path.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+                os.utime(path, (ts, ts))
+
+            # Protected snapshot and symlinked target must never be deleted
+            protected = leg_game / "20261115-090000-pre-restore.zip"
+            protected.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+            os.utime(protected, (50, 50))
+            outside = root / "outside.zip"
+            outside.write_bytes(b"keep-me")
+            symlink_zip = leg_game / "20261114-080000-symlink.zip"
+            symlink_zip.symlink_to(outside)
+
+            removed = save_sync.prune_all_snapshots(3, saves_dir=saves_dir, legacy_backups_dir=legacy_dir)
+            self.assertEqual(removed, 2)
+            self.assertFalse(files[0][0].exists())
+            self.assertFalse(files[1][0].exists())
+            self.assertTrue(files[2][0].exists())
+            self.assertTrue(files[3][0].exists())
+            self.assertTrue(files[4][0].exists())
+            self.assertTrue(protected.exists())
+            self.assertTrue(symlink_zip.is_symlink())
+            self.assertTrue(outside.exists())
 
 
 if __name__ == "__main__":
