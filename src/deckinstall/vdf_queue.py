@@ -388,19 +388,27 @@ class VdfEditQueue:
             target_paths = VdfEditQueue._resolve_edit_paths(paths, payload)
             launch_options = str(payload.get("launch_options", ""))
             raw_expected = payload.get("expected_launch_options")
-            expected = str(raw_expected) if isinstance(raw_expected, str) else None
-            if not update_shortcut_launch_options(
-                target_paths, edit.appid_u32, launch_options, expected_launch_options=expected
-            ):
+            ok = (
+                update_shortcut_launch_options(
+                    target_paths, edit.appid_u32, launch_options, expected_launch_options=raw_expected
+                )
+                if isinstance(raw_expected, str)
+                else update_shortcut_launch_options(target_paths, edit.appid_u32, launch_options)
+            )
+            if not ok:
                 raise RuntimeError(f"Atalho {edit.appid_u32} não encontrado em shortcuts.vdf")
         elif edit.op == "set_app_launch_options":
             target_paths = VdfEditQueue._resolve_edit_paths(paths, payload)
             launch_options = str(payload.get("launch_options", ""))
             raw_expected = payload.get("expected_launch_options")
-            expected = str(raw_expected) if isinstance(raw_expected, str) else None
-            if not set_steam_app_launch_options(
-                target_paths, edit.appid_u32, launch_options, expected_launch_options=expected
-            ):
+            ok = (
+                set_steam_app_launch_options(
+                    target_paths, edit.appid_u32, launch_options, expected_launch_options=raw_expected
+                )
+                if isinstance(raw_expected, str)
+                else set_steam_app_launch_options(target_paths, edit.appid_u32, launch_options)
+            )
+            if not ok:
                 raise RuntimeError(f"localconfig.vdf ausente para o jogo {edit.appid_u32}")
         elif edit.op == "bulk_migrate_compat":
             target_paths = VdfEditQueue._resolve_edit_paths(paths, payload)
