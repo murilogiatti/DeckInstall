@@ -30,9 +30,13 @@ import threading
 import time
 import urllib.parse
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .save_sync import SyncGameTarget
 
 DISCOVERY_PORT = 47842
 PROTO_VERSION = "deckinstall-sync-v1"
@@ -657,3 +661,40 @@ def sync_with_peer(
         peer_device=peer.device,
         tls_version=tls_ver,
     )
+
+
+def prepare_lan_replica(targets: Sequence[SyncGameTarget], replica_root: Path) -> int:
+    """Publish any locally newer (PUSH) saves into *replica_root* before LAN exchange.
+
+    Never pulls, never overwrites local saves, and never auto-resolves conflicts.
+    Returns the number of game revisions published.
+    """
+    from . import save_sync, save_sync_repo
+
+    replica_root.mkdir(parents=True, exist_ok=True)
+    save_sync_repo.open_sync_root(replica_root, initialize=True)
+    if not targets:
+        return 0
+    by_name = {t.game_name: t for t in targets}
+    plan = save_sync.plan_sync_all(targets, replica_root)
+    published = 0
+    for item in plan:
+        if item.action != "PUSH":
+            continue
+        target = by_name.get(item.game_name)
+        if target is None:
+            continue
+        try:
+            res = save_sync.push_game_saves(
+                target.game_name,
+                target.prefix_dir,
+                replica_root,
+                game_dir=target.game_dir,
+                steam_appid=target.steam_appid,
+                extra_dirs=target.extra_dirs,
+            )
+            if res is not None:
+                published += 1
+        except Exception as exc:
+            logging.warning("LAN replica pre-push skipped for %s: %s", target.game_name, exc)
+    return published

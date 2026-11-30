@@ -18,15 +18,14 @@ Use direct sync when two devices can reach each other on a local network or thro
 
 ### Option A. Direct LAN or Tailscale sync
 
-**Sync on LAN…** exchanges save revision ZIPs already published to each device's local LAN replica. The standard Save Sync dialog is where you publish current game saves to that replica and apply incoming versions.
+**Sync on LAN…** automatically publishes each device's newer local saves into its local LAN replica (`~/Games/saves/lan_sync_replica`) before exchanging revision ZIPs in both directions. It never overwrites local saves automatically; the standard Save Sync review window opens so you can apply incoming versions or resolve conflicts safely.
 
 ![DeckInstall LAN Save Sync dialog](screenshots/lan_sync.png)
 
-1. On each device with saves you want to share, open **Saves > Sync with a folder...**. Set **Sync folder** to `~/Games/saves/lan_sync_replica`, review the plan and click **Sync Now** to publish its current saves. Repeat this before sharing progress from a later play session.
-2. On one device, open **Saves > Sync on LAN…**, choose **Share this device**, and click **Start sharing**. Keep the window open. It shows the host address and port, a six-digit code and a short certificate fingerprint labeled **Device ID**. DeckInstall uses the system's `openssl` to create a temporary certificate. The connection supports TLS 1.3 and allows TLS 1.2 as a fallback.
-3. On the other device, open **Saves > Sync on LAN… > Connect to a device**. Select the host from the UDP discovery list or enter the host's `IP:port` directly. For Tailscale, enter the host's Tailscale IPv4 address with the port shown in the sharing window. Enter the six-digit code and click **Connect and sync**.
-4. DeckInstall exchanges missing revisions in both directions. In the Save Sync window that opens on the connecting device, check that **Sync folder** points to `~/Games/saves/lan_sync_replica`. Enter that path if a different folder is shown, then click **Reload**, review the plan and click **Sync Now**. If the sharing device also received revisions, stop sharing and review the same replica there through **Sync with a folder...**.
-5. For a third device or more, repeat the exchange one pair at a time. A revision can travel through a device that already has it. If you publish a new revision or resolve a conflict after an exchange, connect again to pass that update on.
+1. On one device, open **Saves > Sync on LAN…**, choose **Share this device**, and click **Start sharing**. Keep the window open. DeckInstall publishes newer local saves to its replica, starts a temporary encrypted server (TLS 1.3 with TLS 1.2 fallback via your system's `openssl`), and shows the host address and port, a six-digit code and a short certificate fingerprint labeled **Device ID**.
+2. On the other device, open **Saves > Sync on LAN… > Connect to a device**. Select the host from the UDP discovery list or enter the host's `IP:port` directly (including a Tailscale IPv4 address). Enter the six-digit code and click **Connect and sync**.
+3. DeckInstall publishes that device's newer local saves to its replica, exchanges missing revisions in both directions, and opens the Save Sync review window pointing at `~/Games/saves/lan_sync_replica`. Review the plan and click **Sync Now** to apply incoming saves (games installed only on the other device stay safely stored in the replica as backups). If the sharing device also received revisions, stop sharing and review the replica there through **Sync with a folder...**.
+4. For a third device or more, repeat the exchange one pair at a time. A revision can travel through a device that already has it. If you publish a new revision or resolve a conflict after an exchange, connect again to pass that update on.
 
 Five failed pairing attempts lock the sharing session. Click **Stop sharing** and then **Start sharing** to generate a new code. Closing the sharing window also stops the server. For connection problems, see [LAN or Tailscale Save Sync cannot connect](TROUBLESHOOTING.md#lan-or-tailscale-save-sync-cannot-connect).
 

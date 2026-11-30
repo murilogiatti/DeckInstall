@@ -92,3 +92,25 @@ def test_security_wrong_code_lockout_replay_traversal_and_zipslip(tmp_path: Path
                 lan_sync.sync_with_peer(peer, wrong, repo_client)
         with pytest.raises(lan_sync.LanSyncError, match="Too many wrong"):
             lan_sync.sync_with_peer(peer, srv.code, repo_client)
+
+
+def test_prepare_lan_replica_publishes_new_local_saves_automatically(tmp_path: Path) -> None:
+    from deckinstall.save_sync import SyncGameTarget
+
+    pfx = tmp_path / "pfx"
+    save_file = pfx / "drive_c" / "users" / "steamuser" / "Documents" / "MyGame" / "slot1.sav"
+    save_file.parent.mkdir(parents=True)
+    save_file.write_bytes(b"hero-progress-v1")
+
+    replica = tmp_path / "lan_replica"
+    targets = [SyncGameTarget("Stellar Blade", pfx)]
+
+    first = lan_sync.prepare_lan_replica(targets, replica)
+    assert first == 1
+    revs = lan_sync.list_repo_revisions(replica)
+    assert "stellar-blade" in revs and len(revs["stellar-blade"]) == 1
+
+    # Second call with unchanged saves publishes nothing new and preserves local save
+    second = lan_sync.prepare_lan_replica(targets, replica)
+    assert second == 0
+    assert save_file.read_bytes() == b"hero-progress-v1"

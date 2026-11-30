@@ -36,9 +36,11 @@ from ..lan_sync import (
     LanSyncServer,
     discover_peers,
     get_local_ips,
+    prepare_lan_replica,
     probe_peer,
     sync_with_peer,
 )
+from ..save_sync import SyncGameTarget
 from ..steam_vdf import DEFAULT_SAVES_DIR
 from ..ui_cards import _dialog_parent, clamp_dialog_size, note_label
 from ..ui_workers import SteamOpWorker
@@ -51,7 +53,13 @@ LAN_REPLICA_DIR = DEFAULT_SAVES_DIR / "lan_sync_replica"
 
 def open_lan_sync_dialog(win: MainWindow) -> None:
     """Open the on-demand LAN / Tailscale P2P Save Sync dialog."""
-    from .save_sync_dialog import open_save_sync_dialog
+    from .save_sync_dialog import collect_save_targets, open_save_sync_dialog
+
+    def _sync_targets() -> list[SyncGameTarget]:
+        return [
+            SyncGameTarget(t.name, t.prefix_dir, t.game_dir, t.steam_appid, t.extra_dirs)
+            for t in collect_save_targets(win)
+        ]
 
     dlg = QDialog(_dialog_parent(win))
     dlg.setWindowTitle(tr("lan_sync.title"))
@@ -166,20 +174,39 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             _stop_server()
             lbl_share_stats.setText("")
             return
-        try:
-            srv = LanSyncServer(LAN_REPLICA_DIR)
-            srv.start()
-        except Exception as exc:
-            QMessageBox.warning(dlg, tr("lan_sync.title"), str(exc))
-            return
-        server_box[0] = srv
-        lbl_code.setText(srv.formatted_code)
-        ips = get_local_ips() or ["127.0.0.1"]
-        lbl_addrs.setText("  ·  ".join(f"{ip}:{srv.port}" for ip in ips))
-        lbl_fp.setText(srv.short_fp)
-        lbl_share_stats.setText(tr("lan_sync.share_waiting"))
-        btn_share.setText(tr("lan_sync.btn_stop_share"))
-        stats_timer.start()
+        btn_share.setEnabled(False)
+        lbl_share_stats.setText(tr("lan_sync.syncing"))
+        targets = _sync_targets()
+        prep_worker = SteamOpWorker(lambda: prepare_lan_replica(targets, Path(LAN_REPLICA_DIR)))
+        win._track_worker(prep_worker)
+
+        def _start_after_prep(_published: object) -> None:
+            btn_share.setEnabled(True)
+            if not dlg.isVisible():
+                return
+            try:
+                srv = LanSyncServer(LAN_REPLICA_DIR)
+                srv.start()
+            except Exception as exc:
+                QMessageBox.warning(dlg, tr("lan_sync.title"), str(exc))
+                lbl_share_stats.setText("")
+                return
+            server_box[0] = srv
+            lbl_code.setText(srv.formatted_code)
+            ips = get_local_ips() or ["127.0.0.1"]
+            lbl_addrs.setText("  ·  ".join(f"{ip}:{srv.port}" for ip in ips))
+            lbl_fp.setText(srv.short_fp)
+            lbl_share_stats.setText(tr("lan_sync.share_waiting"))
+            btn_share.setText(tr("lan_sync.btn_stop_share"))
+            stats_timer.start()
+
+        def _prep_failed(err: str) -> None:
+            btn_share.setEnabled(True)
+            lbl_share_stats.setText(str(err))
+
+        prep_worker.finished_ok.connect(_start_after_prep)
+        prep_worker.failed.connect(_prep_failed)
+        prep_worker.start()
 
     btn_share.clicked.connect(_toggle_share)
 
@@ -239,8 +266,10 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         btn_connect.setEnabled(False)
         lbl_connect_status.setText(tr("lan_sync.syncing"))
         known_peer = peers_by_key.get(addr)
+        targets = _sync_targets()
 
         def _job() -> LanSyncResult:
+            prepare_lan_replica(targets, Path(LAN_REPLICA_DIR))
             peer = known_peer if known_peer is not None else probe_peer(host.strip(), port)
             return sync_with_peer(peer, code, Path(LAN_REPLICA_DIR))
 
