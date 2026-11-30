@@ -53,6 +53,7 @@ jobs:
           validate=true
           build=false
           reuse_run=""
+          validated_run=""
 
           # Newest other run of this workflow on this commit that succeeded (or is still going).
           # Cancelled and failed runs are skipped: a push run cancelled by a manual build of the same
@@ -79,25 +80,30 @@ jobs:
               if [ -z "$run" ]; then
                 # The run of the branch push may not be registered yet when both are pushed together.
                 misses=$((misses + 1))
-                [ "$misses" -ge 4 ] && break
-                sleep 15
+                [ "$misses" -ge 6 ] && break
+                sleep 5
                 continue
               fi
               status=$(jq -r .status <<<"$run")
               if [ "$status" = "completed" ]; then
                 id=$(jq -r .databaseId <<<"$run")
-                if [ "$(jq -r .conclusion <<<"$run")" = "success" ] && \
-                   [ -n "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" \
-                        --jq ".artifacts[] | select(.name == \"$APPIMAGE_ARTIFACT\" and .expired == false) | .id")" ]; then
-                  reuse_run=$id
+                if [ "$(jq -r .conclusion <<<"$run")" = "success" ]; then
+                  validated_run=$id
+                  if [ -n "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" \
+                       --jq ".artifacts[] | select(.name == \"$APPIMAGE_ARTIFACT\" and .expired == false) | .id")" ]; then
+                    reuse_run=$id
+                  fi
                 fi
                 break
               fi
               [ "$SECONDS" -ge "$deadline" ] && break
-              sleep 20
+              sleep 5
             done
             if [ -n "$reuse_run" ]; then
               validate=false
+            elif [ -n "$validated_run" ]; then
+              validate=false
+              build=true
             else
               build=true
             fi
@@ -128,6 +134,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.13.5"
+          enable-cache: false
       - name: Cache uv downloads
         uses: actions/cache@v6
         with:
@@ -139,8 +149,7 @@ jobs:
         run: |
           # apt only for packages the runner image does not already have.
           missing=$(for p in libegl1 libgl1; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
-          if [ -n "$missing" ]; then sudo apt-get update && sudo apt-get install -y $missing; fi
-          python -m pip install --quiet uv
+          if [ -n "$missing" ]; then sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends $missing; fi
           uv pip install --system -e '.[dev]'
       - name: Lint and check types
         if: matrix.python-version == '3.11'
@@ -170,9 +179,15 @@ jobs:
 
       - name: Install system graphics and build dependencies
         run: |
-          missing=$(for p in libegl1 libgl1-mesa-dev patchelf librsvg2-bin desktop-file-utils ccache; do
-            dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
-          if [ -n "$missing" ]; then sudo apt-get update && sudo apt-get install -y $missing; fi
+          pkgs="libegl1 libgl1 patchelf desktop-file-utils ccache"
+          if [ ! -f assets/icon.png ]; then pkgs="$pkgs librsvg2-bin"; fi
+          missing=$(for p in $pkgs; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
+          if [ -n "$missing" ]; then sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends $missing; fi
+
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          version: "0.13.5"
+          enable-cache: false
 
       # Caches written from the default branch are readable by tag and manual runs.
       - name: Cache ccache and Nuitka module cache
@@ -195,7 +210,6 @@ jobs:
 
       - name: Install Python dependencies and Nuitka
         run: |
-          python -m pip install --quiet "uv==0.13.5"
           # Exact versions with hashes (PySide6, requests, vdf, Nuitka...): the same inputs every build.
           grep -qx "nuitka==${NUITKA_VERSION}" requirements-build.in
           uv pip install --system --require-hashes -r requirements-build.txt

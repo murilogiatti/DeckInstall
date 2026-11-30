@@ -14,6 +14,7 @@ if str(SRC) not in sys.path:
 
 from deckinstall import (  # noqa: E402
     external_actions,
+    hardware,
     i18n,
     library,
     modes,
@@ -27,7 +28,17 @@ from deckinstall import (  # noqa: E402
     steam_vdf,
     system_changes,
     ui_cards,
+    ui_hardware,
     vdf_queue,
+)
+
+_TEST_HARDWARE_PROFILE = hardware.HardwareProfile(
+    cpu_vendor=hardware.AMD,
+    cpu_model="Test CPU",
+    device="",
+    gpus=(),
+    session="x11",
+    nvidia_driver="",
 )
 
 
@@ -100,6 +111,11 @@ def _isolated_libraries(tmp_path_factory: pytest.TempPathFactory, monkeypatch: p
         "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE", "DESKTOP_SESSION",
     ):
         monkeypatch.delenv(variable, raising=False)
+    # Never run vulkaninfo/lspci in tests and never let host GPU/Mesa leak into UI tests.
+    monkeypatch.setattr(hardware, "hardware", lambda: _TEST_HARDWARE_PROFILE)
+    monkeypatch.setattr(hardware, "mesa_version", lambda: None)
+    monkeypatch.setattr(ui_hardware, "hardware", lambda: _TEST_HARDWARE_PROFILE)
+    monkeypatch.setattr(ui_hardware, "mesa_version", lambda: None)
     # The host's /etc/os-release (SteamOS or not) must not change which modes the app offers.
     monkeypatch.setattr(modes, "_OS_RELEASE", base / "os-release")
     proc_root = base / "proc"
@@ -116,6 +132,17 @@ def _isolated_libraries(tmp_path_factory: pytest.TempPathFactory, monkeypatch: p
     # Cached Steam/Gaming Mode checks must not leak from one test to the next.
     steam_paths.invalidate_process_cache()
     yield
+    if "PySide6.QtWidgets" in sys.modules:
+        from PySide6.QtCore import QEvent
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            for widget in list(app.topLevelWidgets()):
+                widget.close()
+                widget.deleteLater()
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            app.processEvents()
     steam_paths.invalidate_process_cache()
     i18n.set_language(previous_lang)
 
