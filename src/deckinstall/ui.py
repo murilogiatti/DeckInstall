@@ -750,23 +750,10 @@ class MainWindow(QMainWindow):
         settings_lay = QVBoxLayout(settings_body)
         settings_lay.setContentsMargins(0, 0, 0, 0)
         settings_lay.setSpacing(12)
-        jump_row = QHBoxLayout()
-        jump_row.setSpacing(6)
-        self._settings_scroll = _wrap_scroll(settings_body)
-        for label_text, target_section in (
-            (tr("settings.jump_components"), runtimes_section),
-            (tr("settings.jump_prefs"), general_section),
-            (tr("settings.jump_cleanup"), maint_section),
-        ):
-            jbtn = QPushButton(label_text)
-            jbtn.setObjectName("FilterPill")
-            jbtn.clicked.connect(lambda _=False, w=target_section: self._settings_scroll.ensureWidgetVisible(w, 0, 12))
-            jump_row.addWidget(jbtn)
-        jump_row.addStretch(1)
-        settings_lay.addLayout(jump_row)
         for section in (runtimes_section, general_section, maint_section):
             settings_lay.addWidget(section)
         settings_lay.addStretch(1)
+        self._settings_scroll = _wrap_scroll(settings_body)
         self._settings_anchors = {PAGE_RUNTIMES: runtimes_section, PAGE_MAINT: maint_section}
         self.stack.addWidget(self._settings_scroll)  # PAGE_SETTINGS
         self.stack.setCurrentIndex(PAGE_LIBRARY)  # always open on the Library (no jump after the scan)
@@ -2338,12 +2325,20 @@ class MainWindow(QMainWindow):
             self.shortcuts_list.insertRow(row)
             item = QTableWidgetItem(("★ " + name) if key in favs else name)
             item.setData(Qt.ItemDataRole.UserRole, data)
-            item.setToolTip(self._playtime_tooltip(*data))
+            api_txt = labels.get(("api", key), "-")
+            engine_txt = labels.get(("engine", key), "-")
+            tip_parts = [p for p in (self._playtime_tooltip(*data),) if p]
+            meta = " · ".join(p for p in (api_txt, engine_txt) if p and p != "-")
+            if meta:
+                tip_parts.append(meta)
+            if executable:
+                tip_parts.append(executable)
+            item.setToolTip("\n".join(tip_parts))
             self.shortcuts_list.setItem(row, 0, item)
             self.shortcuts_list.setItem(row, 1, QTableWidgetItem(source))
             self.shortcuts_list.setItem(row, 2, QTableWidgetItem(runner))
-            self.shortcuts_list.setItem(row, 3, QTableWidgetItem(labels.get(("api", key), "-")))
-            self.shortcuts_list.setItem(row, 4, QTableWidgetItem(labels.get(("engine", key), "-")))
+            self.shortcuts_list.setItem(row, 3, QTableWidgetItem(api_txt))
+            self.shortcuts_list.setItem(row, 4, QTableWidgetItem(engine_txt))
             item.setData(Qt.ItemDataRole.UserRole + 1, key)
             loading = _SortableTableItem(tr("library.size_loading"), -1)
             loading.setToolTip(tr("library.size_hint"))

@@ -426,13 +426,16 @@ def _build_library_no_results_state(win: MainWindow) -> QWidget:
     return box
 
 
-_LIBRARY_MIN_WIDTHS = (180, 110, 140, 100, 120, 95, 220)
+_LIBRARY_MIN_WIDTHS = (220, 130, 150, 100, 120, 95, 220)
+_LIBRARY_HIDDEN_COLS = (3, 4, 6)  # Graphics, Engine, Executable: kept searchable + in row tooltips
 
 
 def fit_library_columns(table: QTableWidget, *, columns: tuple[int, ...] | None = None) -> None:
-    """Size library list columns to fit headers and cell text without ellipsis truncation."""
+    """Size visible library list columns to fit headers and cell text without ellipsis truncation."""
     cols = columns if columns is not None else tuple(range(table.columnCount()))
     for col in cols:
+        if table.isColumnHidden(col) or col == 0:
+            continue
         table.resizeColumnToContents(col)
         min_w = _LIBRARY_MIN_WIDTHS[col] if col < len(_LIBRARY_MIN_WIDTHS) else 80
         # Extra buffer accounts for QSS cell/header padding and the sort indicator arrow.
@@ -562,9 +565,12 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.shortcuts_list.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     header = win.shortcuts_list.horizontalHeader()
     header.setMinimumSectionSize(70)
-    for col in range(win.shortcuts_list.columnCount()):
+    header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+    for col in range(1, win.shortcuts_list.columnCount()):
         header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-    header.setStretchLastSection(True)
+    for col in _LIBRARY_HIDDEN_COLS:
+        win.shortcuts_list.setColumnHidden(col, True)
+    header.setStretchLastSection(False)
     header.setSectionsClickable(True)
     fit_library_columns(win.shortcuts_list)
     win.shortcuts_list.setSortingEnabled(True)

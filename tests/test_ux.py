@@ -511,8 +511,12 @@ def test_library_list_columns_fit_contents_without_truncation() -> None:
                 table.setItem(0, col, QTableWidgetItem(text))
             fit_library_columns(table)
             header = table.horizontalHeader()
-            for col in range(table.columnCount()):
+            assert header.sectionResizeMode(0) == QHeaderView.ResizeMode.Stretch
+            for col in (1, 2, 5):
+                assert not table.isColumnHidden(col)
                 assert header.sectionResizeMode(col) == QHeaderView.ResizeMode.Interactive
                 assert table.columnWidth(col) >= table.sizeHintForColumn(col)
+            for col in (3, 4, 6):
+                assert table.isColumnHidden(col)
         finally:
             _close(app, win)

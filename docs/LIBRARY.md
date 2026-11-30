@@ -14,17 +14,14 @@ The **List** and **Covers** buttons at the top right switch between the two view
 
 ![DeckInstall Library list view](screenshots/library_list.png)
 
-List view is a sortable table. Its columns are:
+List view is a clean 4-column sortable table (Name, Source, Proton / Runner and Size) so it fits without sideways scrolling on a Steam Deck. Hover over a game's name to see its playtime, graphics API, engine and executable path (all of which are still searchable with `Ctrl+F`):
 
 | Column | Shows |
 |---|---|
 | Name | The game name. Favorites have a `★`. |
 | Source | `Steam`, `Standalone` or the name of the external launcher. |
 | Proton / Runner | The Proton build or runner the game uses. |
-| Graphics | DirectX 8 to 12, Vulkan, OpenGL, DirectDraw or Glide. DeckInstall reads this from the game files without starting the game. |
-| Engine | Unity, Unreal 1 to 5, Godot, RE Engine, Frostbite, Creation, Source 2, RPG Maker and others, with the version when it can find one. |
 | Size | Space used on disk. |
-| Executable | The file that starts the game. |
 
 Click a column header to sort by it. Hover over a game's name to see how long you've played it, for games started through DeckInstall.
 

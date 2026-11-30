@@ -63,7 +63,7 @@ The built-in updater only downloads from this repository's GitHub Releases over 
 | [Installing and adopting games](docs/INSTALL_AND_ADOPT.md) | The 3-step Install game flow, Scan Folders, supported Windows installers (GOG, repacks, Inno/NSIS/MSI), which options a new install inherits, and the Adopt games wizard. |
 | [Configure Game and prefix tools](docs/CONFIGURE_GAME.md) | The Mode and Executable header, Proton and rollback, GPU/PRIME, FPS cap, launch options, OptiScaler, switching modes, Winetricks, Wine tools and before/after commands. |
 | [Save sync and backups](docs/SAVE_SYNC.md) | Automatic save snapshots, direct LAN or Tailscale sync with a 6-digit code, folder sync (Syncthing, rclone, rsync, SFTP), conflicts, shared microSD cards and Ludusavi. |
-| [Settings, components and cleanup](docs/SETTINGS_AND_CLEANUP.md) | The Settings jump bar, updates, components (Proton, `umu-run`, MangoHud, OptiScaler, system tools), preferences, cleanup and how to remove DeckInstall. |
+| [Settings, components and cleanup](docs/SETTINGS_AND_CLEANUP.md) | Updates, components (Proton, `umu-run`, MangoHud, OptiScaler, system tools), preferences, cleanup and how to remove DeckInstall. |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | `--doctor --share`, FUSE, Flatpak Steam access, `bwrap` user namespaces, run logs, interrupted moves or adoptions, and turning off update checks. |
 
 ## Features
@@ -119,7 +119,7 @@ For Standalone games, or if you prefer Sunshine and Moonlight, DeckInstall inclu
 
 ### Settings and maintenance
 
-The top of the **Settings** tab has a jump bar with three buttons: **Updates and Components**, **Preferences and System**, and **Cleanup**. Click one to scroll straight to that section.
+The **Settings** tab is one scrolling page with Updates, Components, Preferences, System, Cleanup and Remove DeckInstall.
 
 In **Cleanup**, select an item and use the visible **Open folder** button to look at it, or **Backup saves (.zip)** to keep its saves before you remove anything.
 

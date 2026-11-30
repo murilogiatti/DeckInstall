@@ -88,7 +88,7 @@ The connection is encrypted with TLS 1.3 and needs no extra software. If you'd r
 
 ### Settings
 
-The jump bar at the top takes you straight to **Updates and Components**, **Preferences and System**, or **Cleanup**. In Cleanup, the **Open folder** and **Backup saves (.zip)** buttons let you inspect an item and keep its saves before you remove anything. More in [Settings, components and cleanup](SETTINGS_AND_CLEANUP.md).
+In Cleanup, the **Open folder** and **Backup saves (.zip)** buttons let you inspect an item and keep its saves before you remove anything. More in [Settings, components and cleanup](SETTINGS_AND_CLEANUP.md).
 
 ## 6. If something goes wrong
 

@@ -1,6 +1,6 @@
 # Settings, components and cleanup
 
-**Settings** is a single scrolling page. Use the three jump buttons at the top to reach **Updates and Components**, **Preferences and System**, or **Cleanup**.
+**Settings** is a single scrolling page with Updates, Components, Preferences, System, Cleanup and Remove DeckInstall.
 
 ![DeckInstall Settings tab](screenshots/settings.png)
 
