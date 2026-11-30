@@ -9,7 +9,7 @@ Each game runs in one of two modes:
 - In Steam mode, DeckInstall installs the game, links its prefix and adds a Steam shortcut. Steam then runs it with its own Proton and overlay.
 - In Standalone mode, DeckInstall runs the game itself with `umu-run` and UMU-Proton. You can start it from the Library, the application menu or the desktop. Steam is not needed.
 
-**Current version:** `0.43.1`
+**Current version:** `0.43.2`
 
 ## Screenshots
 
@@ -35,13 +35,13 @@ Each game runs in one of two modes:
 
 ## Quick start (AppImage)
 
-Download `DeckInstall-0.43.1-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/DeckInstall/releases), then run:
+Download `DeckInstall-0.43.2-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/DeckInstall/releases), then run:
 
 ```bash
-chmod +x DeckInstall-0.43.1-x86_64.AppImage
-./DeckInstall-0.43.1-x86_64.AppImage --version
-QT_QPA_PLATFORM=offscreen ./DeckInstall-0.43.1-x86_64.AppImage --smoke-test
-./DeckInstall-0.43.1-x86_64.AppImage
+chmod +x DeckInstall-0.43.2-x86_64.AppImage
+./DeckInstall-0.43.2-x86_64.AppImage --version
+QT_QPA_PLATFORM=offscreen ./DeckInstall-0.43.2-x86_64.AppImage --smoke-test
+./DeckInstall-0.43.2-x86_64.AppImage
 ```
 
 ### Verify the download
@@ -50,7 +50,7 @@ Each release comes with a `SHA256SUMS` file and a Sigstore build provenance. No 
 
 ```bash
 sha256sum -c SHA256SUMS
-gh attestation verify DeckInstall-0.43.1-x86_64.AppImage --repo murilogiatti/DeckInstall
+gh attestation verify DeckInstall-0.43.2-x86_64.AppImage --repo murilogiatti/DeckInstall
 ```
 
 The built-in updater only downloads from this repository's GitHub Releases over HTTPS. It checks the SHA-256 against the GitHub Release digest, or against `SHA256SUMS` if the digest is missing.
@@ -113,7 +113,7 @@ mypy src
 
 ## Building the AppImage (GitHub Actions)
 
-Every push to `main` runs the full test suite on Python 3.10 to 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.43.1`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
+Every push to `main` runs the full test suite on Python 3.10 to 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.43.2`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
 
 ## License
 
