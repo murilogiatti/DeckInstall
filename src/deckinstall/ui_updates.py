@@ -80,7 +80,7 @@ def build_updates_card(win: MainWindow) -> QWidget:
 
 
 def _label(comp: str) -> str:
-    return tr("runtimes.umu_title") if comp == "umu" else LABELS.get(comp, comp)
+    return LABELS.get(comp, comp)
 
 
 def _sync_check_button(win: MainWindow) -> None:

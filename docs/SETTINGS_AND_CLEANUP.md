@@ -14,7 +14,7 @@ The **Updates** card checks and updates DeckInstall and the managed components a
 Shows one row per component with its status and actions (hover over a component name to see what it is for):
 
 - **Proton (UMU-Proton):** Default runtime for Standalone games (downloaded with SHA-512 verification). **Download** installs it when missing; **Remove…** lets you remove any Proton in your user `compatibilitytools.d` folder (never system Protons) and shows which games currently run on it or keep it as their rollback version.
-- **Game starter (`umu-run` + Steam Runtime):** Runs Standalone games inside Valve's runtime container outside Steam. If a system `umu-run` is on your `PATH`, DeckInstall uses it before the managed copy.
+- **umu-run (+ Steam Runtime):** Runs Standalone games inside Valve's runtime container outside Steam. If a system `umu-run` is on your `PATH`, DeckInstall uses it before the managed copy.
 - **MangoHud:** Performance overlay for Standalone mode (**Download** / **Remove…**).
 - **OptiScaler:** Shows package status (downloaded automatically on demand the first time you install OptiScaler on a game; can be removed here).
 - **System tools:** Read-only status of optional host tools DeckInstall calls when present:

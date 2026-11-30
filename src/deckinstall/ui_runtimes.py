@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from .i18n import tr
 from .runtime_uninstall import MANGOHUD, OPTISCALER, PROTON, STEAMRT4, UMU
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
 def _status_label() -> QLabel:
     lbl = QLabel(tr("runtimes.loading"))  # filled by the health check; never an empty gap meanwhile
     lbl.setWordWrap(True)
+    lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
     return lbl
 
 
@@ -28,6 +30,7 @@ def _note_label() -> QLabel:
     lbl = QLabel()
     lbl.setObjectName("MutedText")
     lbl.setWordWrap(True)
+    lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
     lbl.setVisible(False)
     return lbl
 
@@ -36,29 +39,32 @@ def _component_row(
     grid: QGridLayout, row: int, title: str, about: str, labels: list[QLabel],
     buttons: list[QPushButton], note: QLabel,
 ) -> None:
-    """One line per component: its name (what it is for in the tooltip), its status, its actions."""
+    """One row per component: name on the left, stacked status/note lines in the middle, actions on the right."""
     name = QLabel(f"<b>{title}</b>")
     name.setToolTip(about)
-    grid.addWidget(name, row, 0)
+    name.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+    grid.addWidget(name, row, 0, Qt.AlignmentFlag.AlignTop)
+
     status = QWidget()
+    status.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
     status_lay = QVBoxLayout(status)
     status_lay.setContentsMargins(0, 0, 0, 0)
-    status_lay.setSpacing(2)
-    line = QHBoxLayout()
-    line.setSpacing(6)
-    for i, lbl in enumerate(labels):
-        if i:
-            dot = QLabel("·")
-            dot.setObjectName("MutedText")
-            line.addWidget(dot)
-        line.addWidget(lbl)
-    line.addStretch()
-    status_lay.addLayout(line)
+    status_lay.setSpacing(3)
+    for lbl in labels:
+        status_lay.addWidget(lbl)
     status_lay.addWidget(note)
-    grid.addWidget(status, row, 1)
-    for col, btn in enumerate(buttons, start=4 - len(buttons)):  # "Remove…" always in the last column
-        btn.setToolTip(about)
-        grid.addWidget(btn, row, col)
+    grid.addWidget(status, row, 1, Qt.AlignmentFlag.AlignTop)
+
+    if buttons:
+        actions = QWidget()
+        actions_lay = QHBoxLayout(actions)
+        actions_lay.setContentsMargins(0, 0, 0, 0)
+        actions_lay.setSpacing(8)
+        actions_lay.addStretch(1)
+        for btn in buttons:
+            btn.setToolTip(about)
+            actions_lay.addWidget(btn)
+        grid.addWidget(actions, row, 2, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
 
 
 def build_runtimes_page(win: MainWindow) -> QWidget:
@@ -84,8 +90,8 @@ def build_runtimes_page(win: MainWindow) -> QWidget:
 
     card, card_lay, _top = section_card(tr("runtimes.components_title"), tr("runtimes.components_hint"))
     grid = QGridLayout()
-    grid.setHorizontalSpacing(12)
-    grid.setVerticalSpacing(10)
+    grid.setHorizontalSpacing(16)
+    grid.setVerticalSpacing(12)
     grid.setColumnStretch(1, 1)
     card_lay.addLayout(grid)
 
@@ -169,6 +175,6 @@ def show_runtime_health(win: MainWindow, data: dict) -> None:
         "innoextract": tr("runtimes.tool_innoextract"),
         "gamemoderun": tr("runtimes.tool_gamemode"),
     }
-    win.lbl_rt_tools.setText("   ".join(
+    win.lbl_rt_tools.setText("  ·  ".join(
         f"{'✓' if ok else '✗'} {name} ({uses.get(name, '')})" for name, ok in tools.items()
     ))

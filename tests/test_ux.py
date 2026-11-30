@@ -459,3 +459,60 @@ def test_install_remembers_the_last_choices() -> None:
                 assert win.btn_shortcut_desktop.isChecked() and not win.btn_shortcut_menu.isChecked()
         finally:
             _close(app, win)
+
+
+def test_updates_and_components_use_technical_names_and_stacked_status() -> None:
+    from PySide6.QtWidgets import QVBoxLayout
+
+    from deckinstall import ui_updates
+    from deckinstall.i18n import tr
+
+    assert ui_updates._label("umu") == "umu-run"
+    assert ui_updates._label("umu_proton") == "UMU-Proton"
+    assert tr("runtimes.umu_title") == "umu-run"
+    assert tr("maint.health_umu", status="ok").startswith("umu-run:")
+    assert tr("maint.health_proton", status="ok").startswith("UMU-Proton:")
+
+    app = _app()
+    with tempfile.TemporaryDirectory() as tmp:
+        win = _window(app, tmp)
+        try:
+            # Each component's status labels live directly in a QVBoxLayout (never squeezed inside an QHBoxLayout).
+            for lbl in (win.lbl_maint_proton, win.lbl_rt_steam_proton, win.lbl_maint_umu, win.lbl_rt_tools):
+                parent = lbl.parentWidget()
+                assert parent is not None
+                assert isinstance(parent.layout(), QVBoxLayout)
+        finally:
+            _close(app, win)
+
+
+def test_library_list_columns_fit_contents_without_truncation() -> None:
+    from PySide6.QtWidgets import QHeaderView, QTableWidgetItem
+
+    from deckinstall.ui_pages import fit_library_columns
+
+    app = _app()
+    with tempfile.TemporaryDirectory() as tmp:
+        win = _window(app, tmp)
+        try:
+            table = win.shortcuts_list
+            table.setSortingEnabled(False)
+            table.insertRow(0)
+            values = (
+                "★ Very Long Game Title Definitive Edition",
+                "Steam (DeckInstall)",
+                "UMU-Proton-10.0-4",
+                "DirectX 12",
+                "Unreal Engine 5",
+                "123.4 GB",
+                "/home/deck/Games/VeryLongGame/Binaries/Win64/Game-Win64-Shipping.exe",
+            )
+            for col, text in enumerate(values):
+                table.setItem(0, col, QTableWidgetItem(text))
+            fit_library_columns(table)
+            header = table.horizontalHeader()
+            for col in range(table.columnCount()):
+                assert header.sectionResizeMode(col) == QHeaderView.ResizeMode.Interactive
+                assert table.columnWidth(col) >= table.sizeHintForColumn(col)
+        finally:
+            _close(app, win)

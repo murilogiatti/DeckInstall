@@ -426,6 +426,19 @@ def _build_library_no_results_state(win: MainWindow) -> QWidget:
     return box
 
 
+_LIBRARY_MIN_WIDTHS = (180, 110, 140, 100, 120, 95, 220)
+
+
+def fit_library_columns(table: QTableWidget, *, columns: tuple[int, ...] | None = None) -> None:
+    """Size library list columns to fit headers and cell text without ellipsis truncation."""
+    cols = columns if columns is not None else tuple(range(table.columnCount()))
+    for col in cols:
+        table.resizeColumnToContents(col)
+        min_w = _LIBRARY_MIN_WIDTHS[col] if col < len(_LIBRARY_MIN_WIDTHS) else 80
+        # Extra buffer accounts for QSS cell/header padding and the sort indicator arrow.
+        table.setColumnWidth(col, max(table.columnWidth(col) + 20, min_w))
+
+
 def build_library_page(win: MainWindow) -> QWidget:
     page = QWidget()
     layout = QVBoxLayout(page)
@@ -548,12 +561,12 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.shortcuts_list.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     win.shortcuts_list.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     header = win.shortcuts_list.horizontalHeader()
-    for col, width in ((0, 210), (1, 105), (2, 130), (3, 90), (4, 110), (5, 80)):
+    header.setMinimumSectionSize(70)
+    for col in range(win.shortcuts_list.columnCount()):
         header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-        win.shortcuts_list.setColumnWidth(col, width)
-    header.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
     header.setStretchLastSection(True)
     header.setSectionsClickable(True)
+    fit_library_columns(win.shortcuts_list)
     win.shortcuts_list.setSortingEnabled(True)
     win.shortcuts_list.horizontalHeader().sortIndicatorChanged.connect(
         lambda *_args: QTimer.singleShot(0, win, win._filter_library_list)

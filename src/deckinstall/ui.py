@@ -2320,8 +2320,13 @@ class MainWindow(QMainWindow):
             loading = _SortableTableItem(tr("library.size_loading"), -1)
             loading.setToolTip(tr("library.size_hint"))
             self.shortcuts_list.setItem(row, 5, loading)
-            self.shortcuts_list.setItem(row, 6, QTableWidgetItem(executable))
+            exe_item = QTableWidgetItem(executable)
+            exe_item.setToolTip(executable)
+            self.shortcuts_list.setItem(row, 6, exe_item)
         self.shortcuts_list.setSortingEnabled(True)
+        from .ui_pages import fit_library_columns
+
+        fit_library_columns(self.shortcuts_list)
 
         self._filter_library_list()
         self._update_library_action_states()
@@ -2356,6 +2361,9 @@ class MainWindow(QMainWindow):
                 cell.setToolTip(tr("library.size_hint"))
                 table.setItem(row, 5, cell)
             table.setSortingEnabled(True)
+            from .ui_pages import fit_library_columns
+
+            fit_library_columns(table, columns=(5,))
             self._filter_library_list(skip_grid=True)
 
         worker.finished_ok.connect(_finish)
