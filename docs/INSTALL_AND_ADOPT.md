@@ -1,6 +1,11 @@
 # Installing and adopting games
 
-The **Install game** tab does two jobs. It installs new games from folders or Windows installers, and it adopts games you already installed with other launchers.
+The **Install game** tab does two jobs:
+
+- It installs new games from extracted folders or Windows installers.
+- It adopts games you already installed with other launchers, so DeckInstall can manage them.
+
+If you just want the short version, see step 3 of [Getting started](GETTING_STARTED.md). This guide explains every option.
 
 ## 1. The 3-step install
 
@@ -11,7 +16,7 @@ The **Install game** tab does two jobs. It installs new games from folders or Wi
 DeckInstall scans for games on its own. It looks through your home folder and through mounted filesystems listed in `/proc/self/mountinfo`, such as microSD cards and USB disks. It skips hidden folders, prefixes, caches and `node_modules`.
 
 - Only Windows games show up. DeckInstall spots them by their graphics API imports or a known engine. Tick **Also show other programs found** to see other Windows programs and installers too.
-- Click **Scan Folders…** to add your own folders, turn off the default ones or bring the defaults back.
+- Click **Scan Folders…** to add your own folders (**Add Folder…**), remove one (**Remove**) or bring the defaults back (**Restore Defaults**). Changes are saved as you make them, and DeckInstall rescans the list once when you close the dialog, so adding several folders stays quick.
 
 You can also click **Browse…** or drag a game folder or Windows installer (`.exe` or `.msi`) onto the page.
 
@@ -28,24 +33,36 @@ You can also click **Browse…** or drag a game folder or Windows installer (`.e
 | FitGirl or DODI repack | Runs it with `WINE_LARGE_ADDRESS_AWARE=0` in a throwaway installer prefix. That prefix only sees three Wine drives: `C:`, the installer folder (`I:`) and the library (`D:`). If `unarc.dll` fails, you get a clear message. |
 | Inno Setup, NSIS, MSI, InstallShield | Runs it through Proton. Inno Setup gets `/DIR=` pointing at the library, and MSI files run through `msiexec`. |
 
+You can install `innoextract` from **Settings > Updates and Components** if it's missing. It's listed there as the tool for GOG installers.
+
 ### Step 2: game and warnings
 
-- Check the **Game name** and **Executable**. If DeckInstall picked the wrong `.exe`, use **Pick an executable…**.
+- Check the **Game name** and **Executable**. If DeckInstall picked the wrong `.exe`, use **Pick an executable…**. You can change it later too, from the header at the top of **Configure**.
 - If the title or a `steam_appid.txt` file matches a Steam Store game, you see a preview of its artwork.
 - If your library already has a game with the same folder, Steam AppID or name, DeckInstall warns you and shows where the existing copy is. *Cancel* is the default, but you can still install a second copy.
-- If the game ships files from a known kernel or Windows anti-cheat, DeckInstall warns you before installing.
+- If the game ships files from a known kernel or Windows anti-cheat, DeckInstall warns you before installing. These games often won't run on Linux.
 - If DeckInstall already has a save snapshot or an imported Ludusavi backup for the game, it offers to restore it after the install. *No* is the default.
 
 ### Step 3: where and how it runs
-
-A new install starts with the options you used last time. You can fine-tune Proton, GPU/PRIME, FPS cap and shader cache later in **Configure**.
 
 - **Mode.** Steam mode uses Steam's own Proton by default. Standalone mode uses UMU-Proton by default. SteamOS only offers Steam mode, and systems without Steam only offer Standalone mode.
 - **Destination library.** Pick internal storage (`~/DeckInstall`) or a mounted microSD card or USB disk (`<disk>/DeckInstall`). On `exFAT` or `NTFS`, game files go on the external disk and the Wine prefix stays on internal storage.
 - **Install (keep files where they are).** Leaves an extracted folder where it is instead of moving or copying it into `Games/`.
 - **Shortcuts.** Steam mode adds a Steam shortcut and offers **Reopen Steam after adding (Steam only)**. Standalone mode can add an application menu shortcut, a desktop shortcut or both.
 
-DeckInstall also detects OnlineFix, Goldberg and CODEX and sets the DLL overrides they need.
+DeckInstall also detects OnlineFix, Goldberg and CODEX and sets the DLL overrides that game needs.
+
+### What a new install inherits
+
+To save you clicks, a new install starts with the general preferences you used last time:
+
+- FPS cap
+- GameMode (system performance mode)
+- MangoHud (FPS and hardware overlay)
+- GPU/PRIME offload
+- shader cache
+
+Per-game compatibility workarounds, such as NVAPI, fsync or OpenGL switches, and DLL overrides are never carried over. They fix one specific game and could break the next one. The step 3 summary shows which options will be applied, and you can change any of them later in **Configure**.
 
 ## 2. Adopting games you already have
 
@@ -57,7 +74,7 @@ Click **Adopt games…** on the **Install game** tab to bring in games installed
 - Bottles
 - UMU prefixes
 - Old Steam shortcuts
-- Loose folders
+- Loose folders (add one with **Add loose folder…**)
 
 For each game you decide:
 
@@ -65,6 +82,8 @@ For each game you decide:
 - whether to move its prefix or only copy the saves. Shared or protected prefixes always stay put and only their saves are copied.
 - which Proton version to use
 - whether to keep or remove an existing Steam shortcut
+
+Then click **Next** to review your choices and **Adopt *N* game(s)** to start.
 
 Before it starts, DeckInstall takes a save snapshot if the game has a valid prefix. It writes a crash journal to `~/.local/state/DeckInstall/adoptions/` and tries to undo everything if something goes wrong. If the power goes out halfway or the undo doesn't finish, DeckInstall warns you the next time it starts. It never deletes copies when it can't tell which one is right.
 

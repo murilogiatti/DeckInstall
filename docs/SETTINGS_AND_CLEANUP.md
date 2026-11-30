@@ -1,72 +1,67 @@
 # Settings, components and cleanup
 
-The **Settings** tab is one scrolling page with six sections, from top to bottom. Use the jump buttons at the top (**Updates and Components**, **Preferences and System**, **Cleanup**) to skip straight to a section on the Steam Deck.
+**Settings** is a single scrolling page. Use the three jump buttons at the top to reach **Updates and Components**, **Preferences and System**, or **Cleanup**.
 
 ![DeckInstall Settings tab](screenshots/settings.png)
 
-## 1. Updates
+## Updates and components
 
-This section checks for updates to DeckInstall and to the components you use. The checks run in parallel.
+1. Click **Check now** to compare your installed versions with GitHub Releases. DeckInstall checks components in parallel, caches results and waits at least 60 seconds between checks. If GitHub is unavailable or rate-limited, it can show cached versions. Use **Release notes** to see what changed.
+2. Select the updates you want, then click **Update selected**. DeckInstall updates the runtimes first and the AppImage last. It verifies the AppImage's SHA-256 checksum against the release digest or `SHA256SUMS` and shows a summary.
+3. On the desktop, you can restart from the summary. In Gaming Mode, close and reopen DeckInstall yourself.
 
-- **Check now** looks at your installed components and asks GitHub Releases for new versions. It uses ETag caching and waits at least 60 seconds between checks. If you're offline or rate-limited, it shows the last versions it knew about. When an update is available, there's a **Release notes** link.
-- **Update selected** updates the runtimes first and the AppImage last. The AppImage is checked with SHA-256 against the GitHub Release digest or `SHA256SUMS`. At the end you get one summary. On the desktop you can restart into the new AppImage or skip that. In Gaming Mode you restart it yourself.
-- **Check once a day when DeckInstall opens** runs a quiet check in the background, at most once every 24 hours after a successful check. If something's new, you see a badge and a **See updates** banner. It never downloads anything by itself. To turn it off, untick the box or set `DECKINSTALL_NO_UPDATE_CHECK=1`.
+Enable **Check once a day when DeckInstall opens** to look for updates in the background. A successful check starts a 24-hour interval. When updates are available, the app shows a badge and a **See updates** banner. Downloads start when you choose to update. Untick the option or set `DECKINSTALL_NO_UPDATE_CHECK=1` to disable automatic checks.
 
-## 2. Components
+The **Components** card shows what is installed. Hover over a component name for details.
 
-Each component has its own row with its status and buttons. Hover over a name to see what it's for.
+| Component | What it does |
+|---|---|
+| Proton (UMU-Proton) | Runs Windows games in Standalone mode. DeckInstall verifies the download with SHA-512. This row also lists Steam's Proton builds. **Remove…** lists Proton builds in your user `compatibilitytools.d` folder and shows which games use them now or keep them for rollback. |
+| umu-run and Steam Runtime | Starts Standalone games in Valve's runtime container. DeckInstall uses a system `umu-run` if it finds one on your `PATH`. |
+| MangoHud | Shows FPS and hardware usage for Standalone games. |
+| OptiScaler | Shows whether the shared package is installed. DeckInstall downloads it when you first install OptiScaler on a game. Use [Configure a game and its Wine prefix](CONFIGURE_GAME.md#optiscaler-dlss-fsr-xess) for per-game options. |
+| System tools | Shows whether optional helpers are available. `7z` or `7zz` unpacks OptiScaler, `innoextract` unpacks GOG offline installers, and `gamemoderun` enables system performance mode. |
 
-- **Proton (UMU-Proton)** is the default runtime for Standalone games, downloaded with SHA-512 verification. **Download** installs it if it's missing. **Remove…** can remove any Proton in your user `compatibilitytools.d` folder, but never system Protons. It shows which games use that Proton now or keep it as their rollback version.
-- **umu-run (+ Steam Runtime)** runs Standalone games inside Valve's runtime container without Steam. If you have a system `umu-run` on your `PATH`, DeckInstall uses that one instead of its own copy.
-- **MangoHud** is the performance overlay for Standalone mode. It has **Download** and **Remove…** buttons.
-- **OptiScaler** shows the package status. DeckInstall downloads it the first time you add OptiScaler to a game, and you can remove it here.
-- **System tools** shows optional tools on your system that DeckInstall uses when it finds them. You can't change them here.
-  - `7z` / `7zz` unpacks OptiScaler `.7z` packages.
-  - `innoextract` unpacks GOG offline installers directly.
-  - `gamemoderun` turns on system performance mode.
+Use **Download** to install missing Standalone components and **Updates** to update installed ones. Use **Remove…** on a component row to review the packages available for removal. On SteamOS, DeckInstall uses Steam mode and disables the download controls for UMU-Proton, `umu-run` and MangoHud.
 
-> SteamOS only uses Steam mode, so the Standalone components (`UMU-Proton`, `umu-run`, `MangoHud`) are greyed out there with a short explanation.
+## Preferences and system
 
-## 3. Preferences
+In **Preferences**, choose a **Theme** of Auto, Dark or Light. Auto follows the desktop or Qt color scheme. The **Language** list includes English, Brazilian Portuguese and any additional translations in `locales/`. Restart to apply a language change.
 
-- **Theme** can be `Auto` (follows your desktop or Qt6 color scheme), `Dark` or `Light`.
-- **Language** lists every translation `*.json` file in `locales/`. English and Brazilian Portuguese come built in. The change applies after a restart.
-- **Interface size** can be `Automatic`, `100%` or `125%`. Automatic uses 125% in SteamOS Gaming Mode so text and buttons are easy to tap on the Deck. Games you launch don't inherit this scaling.
-- **Default FPS cap for new games** sets the starting FPS cap for new installs.
-- **SteamGridDB API key** is optional. **Artwork** and **Fetch missing artwork** in the Library need it. It's saved at `~/.config/DeckInstall/steamgriddb.key` with `0600` permissions, and games you launch never see it.
+Set **Interface size** to Automatic, 100% or 125%. Automatic uses 125% in SteamOS Gaming Mode. Restart DeckInstall to apply the change. The scale applies to DeckInstall's interface.
 
-## 4. System
+**Default FPS cap for new games** sets the starting cap for a new install. Add a **SteamGridDB API key** to use **Artwork** or **Fetch missing artwork** in the Library. DeckInstall saves the key in `~/.config/DeckInstall/steamgriddb.key` with `0600` permissions and keeps it out of the game environment.
 
-- **Steam installation and account.** Shows which Steam DeckInstall is using (native or Flatpak). **Re-detect Steam** looks again. If you have more than one Steam, set `DECKINSTALL_STEAM_ROOT` to pick one. If there's more than one Steam account, a **Steam account** menu lets you choose which one gets shortcuts and artwork.
-- **Hardware.** A one-line CPU, GPU and driver summary. Hover over it for the full details, including Mesa or NVIDIA driver versions.
-- **About and Copy diagnostics.** Opens the About dialog, or copies a masked `--doctor --share` report to your clipboard for bug reports.
+In **System**, check the selected Steam installation (native or Flatpak) and use **Re-detect Steam** if it changes. Set `DECKINSTALL_STEAM_ROOT` to choose a specific installation. If several Steam accounts are available, use **Steam account** to choose where shortcuts and artwork go.
 
-## 5. Cleanup candidates
+Hover over the hardware summary for CPU, GPU and driver details. Use **About** for version information or **Copy diagnostics** to copy a masked `--doctor --share` report for a bug report.
 
-This section shows how much space Wine prefixes and runtimes use. It also scans your libraries and known gaming folders for leftover files.
+## Cleanup
 
-### Filter groups
+1. Click **Scan Now** to find candidates across the groups below. If Steam is configured and no Wine game is running, DeckInstall first tries to copy saves from matching external launcher prefixes to their Steam counterparts.
+2. Use **All** or a group filter to narrow the list. The largest items are shown first. Click a column header to change the sort.
+3. Select a row to use **Open folder** or **Backup saves (.zip)** below the table. **Open folder** opens the containing folder for file entries. The backup button is available when the selected prefix is flagged as containing saves. It creates a ZIP and shows where it was saved.
+4. Use **1-Click Safe Clean** to review the size and remove the items in the current filter eligible for automatic cleanup. Use **Delete Selected** to review and remove the items you checked. **Select All in Filter** and **Deselect All in Filter** change only the checks for selectable items in the current view.
 
-Results are split into 4 groups, each with its own filter button. The biggest items come first, and you can click any column header to sort.
+| Filter | What it finds |
+|---|---|
+| Games | Empty game folders, orphaned Steam `compatdata` and `shadercache`, leftover desktop entries, caches and logs of removed games, verified imported save backups and duplicate save snapshots. Unregistered game folders or prefixes can also appear for inspection. |
+| Runtimes | Old Proton or runtime builds, plus leftover download and extraction folders. Builds in use or kept for rollback are protected. |
+| Other launchers' leftovers | Unused prefixes from other launchers. If a launcher scan fails, DeckInstall leaves this group empty. |
+| Game caches and logs | Temporary files, game and GPU caches, Steam logs, app caches and trash. |
 
-| Group | Selected by default | What it finds |
-|---|---|---|
-| Games | Yes | Empty game folders, orphaned Steam `compatdata`, orphaned `shadercache`, orphaned `.desktop` files, caches and logs of removed games, verified imported save backups, duplicate save snapshots, and game folders or prefixes that aren't registered (shown for inspection only). |
-| Other launchers' leftovers | Yes | Prefixes from other launchers that nothing uses. If scanning any launcher fails, this group is left empty so a prefix in use is never marked as unused. |
-| Runtimes | No | Older Proton or runtime builds that no game uses and that aren't kept for rollback, plus leftover download and unpack folders. |
-| Game caches and logs | No | Data that gets recreated anyway: prefix temp files and caches, Steam logs, GPU shader cache, app cache and trash. |
+Inspection-only rows cannot be selected for deletion. **1-Click Safe Clean** skips prefixes with unverified saves. If you explicitly select one of those prefixes and click **Delete Selected**, you can back up its saves first with **Backup saves (.zip) & Delete**, choose **Delete anyway**, or cancel. DeckInstall rechecks candidates under the cleanup and Steam transaction locks before deleting them.
 
-### Buttons and safety
+## Game streaming
 
-- **Scan Now** scans every group. If you use Steam and no Wine game is running, it first tries to copy saves from other launchers' prefixes into the matching Steam shortcuts. That way more prefixes can be removed safely.
-- **Select All in Filter** and **Deselect All in Filter** tick or untick everything in the current group. Right-click an item for **Open folder** or **Backup saves (.zip)**.
-- **1-Click Safe Clean** removes only items in the current group that are verified as safe. It skips inspection-only items and prefixes whose saves haven't been checked.
-- **Delete Selected** removes the items you ticked. If one of them is a prefix with unchecked saves, it asks you to pick **Backup saves (.zip) & Delete** or **Delete anyway**.
+For Steam-to-Steam streaming, enable **Remote Play** in Steam on the host. Open Steam on the other device, select the game in the library and start streaming from the host. Steam Link is another way to connect to that host.
 
-Right before deleting, DeckInstall checks each item again while holding file locks (`cleanup.lock` and the Steam transaction lock).
+For Standalone games or a mix of Steam and Standalone games, run Sunshine on the gaming PC and Moonlight on the device you play from. Add the game or use the Desktop entry in Sunshine, then pair Moonlight with the host and choose the entry to stream.
 
-## 6. Remove DeckInstall from this PC
+DeckInstall v0.44.0 has an internal helper for Sunshine or Apollo and Moonlight. It can detect native and Flatpak installations and write DeckInstall-managed entries to Sunshine's `apps.json` while preserving other entries. It backs up the existing file as `apps.json.bak`. Set up games in Sunshine's web interface for this release. See [Moonlight connects but the Wayland stream is blank](TROUBLESHOOTING.md#moonlight-connects-but-the-wayland-stream-is-blank) if the host has capture trouble.
 
-This opens a dialog where you choose what to remove: managed runtimes, caches, logs, settings and Flatpak Steam overrides. For changes that needed root, such as installed system packages or the `/etc/apparmor.d/bwrap` profile, it shows the exact commands to undo them. Those commands were recorded in `system-changes.json`. The AppImage file stays, so delete it yourself when you're done.
+## Remove DeckInstall from this PC
 
-Your games and saves are never deleted.
+At the bottom of **Settings**, open **Remove DeckInstall from this PC** and choose what to remove. The options include managed runtimes, caches, logs, settings and Flatpak Steam overrides. For recorded system changes that need root to undo, such as installed packages or the `/etc/apparmor.d/bwrap` profile, the dialog shows the undo commands from `system-changes.json`.
+
+This leaves your games, prefixes and saves on disk. When the dialog finishes, you can delete the AppImage yourself.

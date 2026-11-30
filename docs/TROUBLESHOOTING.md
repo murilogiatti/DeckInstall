@@ -1,40 +1,36 @@
 # Troubleshooting
 
-Fixes for the most common problems on desktop Linux and SteamOS.
+## Run `--doctor` first
 
-## 1. Run `--doctor` first
-
-DeckInstall has a built-in check that looks at your OS, FUSE, GPU, `bwrap` user namespaces, Steam installs, runtimes, libraries and helper tools:
+Run this command to check your OS, FUSE, GPU, `bwrap` user namespaces, Steam installs, runtimes, libraries and helper tools.
 
 ```bash
 ./DeckInstall-*-x86_64.AppImage --doctor
 ```
 
-To post the report in a GitHub issue, add `--share`. It hides your home folder, username, hostname, drive labels and Steam account names.
+Add `--share` before posting the report in a GitHub issue. It masks your home folder, username, hostname, drive labels and Steam account names. In the app, use **Settings > System > Copy diagnostics**.
 
 ```bash
 ./DeckInstall-*-x86_64.AppImage --doctor --share
 ```
 
-You can also click **Settings → System → Copy diagnostics** in the app.
+The command returns `0` when the checks pass, `1` for warnings and `2` for failures.
 
-Exit codes: `0` means all fine, `1` means warnings, `2` means failures.
+## The AppImage fails with a FUSE error
 
-## 2. The AppImage does not open (FUSE error)
+If the error mentions `fuse` or `fusermount`, install FUSE 3 with the command for your distribution.
 
-If you see an error about `fuse` or `fusermount`, install FUSE 3:
+- Ubuntu or Debian uses `sudo apt install fuse3`.
+- Fedora uses `sudo dnf install fuse3`.
+- Arch or Manjaro uses `sudo pacman -S fuse3`.
 
-- Ubuntu / Debian: `sudo apt install fuse3`
-- Fedora: `sudo dnf install fuse3`
-- Arch / Manjaro: `sudo pacman -S fuse3`
-
-Or run the AppImage without FUSE:
+You can also run the AppImage without FUSE.
 
 ```bash
 ./DeckInstall-*-x86_64.AppImage --appimage-extract-and-run
 ```
 
-## 3. Flatpak Steam can't see your games
+## Flatpak Steam cannot see your games
 
 Flatpak Steam runs in a sandbox, so it may not be allowed to read `~/DeckInstall` or an external disk.
 
@@ -42,43 +38,50 @@ DeckInstall notices this and offers to give Steam access with `flatpak override 
 
 Snap Steam is not supported. `--doctor` flags it.
 
-## 4. More than one Steam installed
+## DeckInstall is using the wrong Steam installation
 
-If you have both native and Flatpak Steam, DeckInstall uses the one that's running. If neither is running, it uses the first one with a logged-in user. To pick one yourself:
+If you have both native and Flatpak Steam, DeckInstall uses the one that's running. If neither is running, it uses the first one with a logged-in user. To select the Flatpak installation explicitly, launch DeckInstall with its Steam root.
 
 ```bash
 DECKINSTALL_STEAM_ROOT=~/.var/app/com.valvesoftware.Steam/.local/share/Steam ./DeckInstall-*-x86_64.AppImage
 ```
 
-## 5. `umu-run` fails with a user namespace or `bwrap` error
+## `umu-run` fails with a user namespace or `bwrap` error
 
 On Ubuntu 24.04 and newer, and on some hardened distros, AppArmor blocks the unprivileged user namespaces that `bwrap` needs. Both `umu-run` and the Steam Linux Runtime use `bwrap`.
 
-Run `--doctor` and look at the `sandbox / userns` check. When DeckInstall detects this block, it opens a dialog that walks you through the fix. The fix adds a dedicated `/etc/apparmor.d/bwrap` profile and saves the exact undo command in `system-changes.json`. If you'd rather do it by hand, `sysctl kernel.apparmor_restrict_unprivileged_userns=0` also lifts the block.
+Run `--doctor` and look at the `sandbox / userns` check. If DeckInstall detects this block during a launch, follow the fix in the dialog. It adds a dedicated `/etc/apparmor.d/bwrap` profile and records the undo command in `system-changes.json`.
 
-## 6. A game won't start or closes right away
+## A game fails to start or closes right away
 
-1. Open **Library → Configure Game → View Last Execution Log…**.
-   - Standalone games keep their last 5 runs in `~/.local/share/DeckInstall/logs/<game id>/run.log`, with the start time and exit code.
-   - Steam mode games write their latest log to `~/.local/share/DeckInstall/logs/<game name>.log`.
+1. Select the game in **Library**, click **Configure**, then click **View Last Execution Log...**. Managed games keep up to five runs under `~/.local/share/DeckInstall/logs/<game id>/`. `run.log` is the most recent and includes the start time and exit code. A Steam shortcut can also show the older `<game name>.log` file when available.
 2. If the problem started after a Proton update, try **Use previous version** in **Configure Game**.
 3. On a laptop with two GPUs, check the GPU/PRIME setting in **Configure Game**.
 
-## 7. Warning about an interrupted move or adoption
+## LAN or Tailscale Save Sync cannot connect
 
-If the power went out or DeckInstall was killed while it was moving or adopting a game, it doesn't guess. It never deletes a copy when it can't tell which one is right.
+1. Keep **Share this device** open on the host after clicking **Start sharing**. If the other device cannot find it, click **Scan again**. Discovery uses UDP broadcasts on port `47842`, which a firewall or guest Wi-Fi can block.
+2. If the list stays empty, enter the host's `IP:port` from the sharing window. Use the host's Tailscale IPv4 address and the displayed port if both devices are connected through Tailscale. If the manual connection times out, check whether the host firewall allows the connecting device to reach that TCP port.
+3. After five wrong codes, click **Stop sharing** and then **Start sharing** on the host. Use the new code and the newly displayed address and port.
 
-The next time it starts, a warning bar shows the destination folder, the source folder (for moves) and the journal file in `~/.local/state/DeckInstall/relocations/` or `adoptions/`.
+If you connect successfully but see no saves, check that the device with the saves published them to its LAN replica and that the review window points to the replica. See [Direct LAN or Tailscale sync](SAVE_SYNC.md#option-a-direct-lan-or-tailscale-sync).
+
+## Moonlight connects but the Wayland stream is blank
+
+1. On the Linux host, open Sunshine's **Troubleshooting** tab and check the log for a display capture or KMS permission error.
+2. For KMS capture on Wayland, install the native Sunshine package for your distribution. The Sunshine AppImage lacks KMS support. See [Sunshine's Linux package instructions](https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2getting__started.html#appimage).
+3. If your native Sunshine build reports that KMS needs `cap_sys_admin`, follow the KMS setup for that build. For releases that require manual setup, Sunshine documents `sudo setcap cap_sys_admin+p "$(readlink -f "$(command -v sunshine)")"` on the installed native binary. Restart Sunshine in your Wayland session and try the Desktop stream in Moonlight again. See [Sunshine's KMS setup instructions for builds that require `setcap`](https://docs.lizardbyte.dev/projects/sunshine/v2025.922.195653/md_docs_2getting__started.html#kms-capture).
+
+## A move or adoption was interrupted
+
+After an interrupted move or adoption, a warning bar shows the destination folder, the source folder for a move, and the journal under `~/.local/state/DeckInstall/relocations/` or `adoptions/`. DeckInstall keeps both copies when it cannot tell which one is complete.
 
 Check both folders. If the target disk was unplugged, mount it and restart DeckInstall first. Once your files look right, delete the journal file named in the warning.
 
-## 8. Turning off update checks
+## Turn off automatic update checks
 
-DeckInstall checks for updates at most once a day and never downloads anything on its own. To stop the checks, do one of these:
+Untick **Check once a day when DeckInstall opens** in **Settings > Updates**, or set `DECKINSTALL_NO_UPDATE_CHECK=1`. You can still use **Check now** to check manually.
 
-- Untick **Check once a day when DeckInstall opens** in the Updates section of **Settings**.
-- Set `DECKINSTALL_NO_UPDATE_CHECK=1`.
+## Remove DeckInstall
 
-## 9. Removing DeckInstall
-
-Open **Settings → Remove DeckInstall from this PC**. It removes managed runtimes, caches, settings and Flatpak overrides. For changes that needed root (installed system packages or the AppArmor profile), it shows the exact undo commands saved in `system-changes.json`. Your games and saves are not touched.
+Open **Settings > Remove DeckInstall from this PC** and choose what to remove. For recorded changes that need root to undo, the dialog shows the commands saved in `system-changes.json`. Your games and saves stay on disk. See [Remove DeckInstall from this PC](SETTINGS_AND_CLEANUP.md#remove-deckinstall-from-this-pc).
