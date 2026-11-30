@@ -11,6 +11,7 @@ One screen, two cards:
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -95,6 +96,10 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     s_lay.addLayout(s_form)
     lbl_share_stats = note_label(tr("lan_sync.preparing"))
     s_lay.addWidget(lbl_share_stats)
+    btn_apply_received = QPushButton(tr("lan_sync.btn_apply_received"))
+    btn_apply_received.setObjectName("primaryBtn")
+    btn_apply_received.setVisible(False)
+    s_lay.addWidget(btn_apply_received, 0, Qt.AlignmentFlag.AlignRight)
     layout.addWidget(share_card)
 
     # --- Card 2: Connect to another device (auto-scanned on open) ---
@@ -136,10 +141,10 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     layout.addLayout(foot)
 
     server_box: list[LanSyncServer | None] = [None]
-    state = {"open": True, "preparing": False, "opened_review": False}
+    state = {"open": True, "preparing": False, "opened_review": False, "auto_review_scheduled": False}
     peers_by_key: dict[str, DiscoveredPeer] = {}
     stats_timer = QTimer(dlg)
-    stats_timer.setInterval(1000)
+    stats_timer.setInterval(300)
 
     def _stop_server() -> None:
         stats_timer.stop()
@@ -148,12 +153,47 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             server_box[0] = None
             srv.stop()
 
+    def _open_received_review() -> None:
+        if not state["open"] or state["opened_review"] or getattr(win, "_closing_pending", False):
+            return
+        state["opened_review"] = True
+        dlg.accept()
+        open_save_sync_dialog(win, folder_override=LAN_REPLICA_DIR)
+
+    btn_apply_received.clicked.connect(_open_received_review)
+
     def _update_stats() -> None:
         srv = server_box[0]
-        if srv is not None:
-            sent, recv = srv.stats
-            if sent or recv:
-                lbl_share_stats.setText(tr("lan_sync.share_stats", sent=sent, recv=recv))
+        if srv is None or not state["open"]:
+            return
+        act = srv.activity
+        peer = act.peer_device or tr("lan_sync.unknown_peer")
+        if act.recv > 0:
+            btn_apply_received.setVisible(True)
+        idle_done = (
+            act.state == "syncing"
+            and (act.sent > 0 or act.recv > 0)
+            and act.updated_at > 0
+            and (time.monotonic() - act.updated_at) >= 2.5
+        )
+        if act.state == "completed" or idle_done:
+            if act.recv > 0:
+                lbl_share_stats.setText(
+                    tr("lan_sync.share_completed_recv", device=peer, recv=act.recv, sent=act.sent)
+                )
+                if not state["auto_review_scheduled"] and not state["preparing"]:
+                    state["auto_review_scheduled"] = True
+                    QTimer.singleShot(450, _open_received_review)
+            else:
+                lbl_share_stats.setText(
+                    tr("lan_sync.share_completed_sent", device=peer, sent=act.sent)
+                )
+        elif act.state == "syncing":
+            lbl_share_stats.setText(
+                tr("lan_sync.share_syncing", device=peer, sent=act.sent, recv=act.recv)
+            )
+        elif act.sent or act.recv:
+            lbl_share_stats.setText(tr("lan_sync.share_stats", sent=act.sent, recv=act.recv))
 
     stats_timer.timeout.connect(_update_stats)
 

@@ -84,6 +84,19 @@ class LanSyncResult:
     paired: bool = False
 
 
+@dataclass(frozen=True)
+class LanSyncActivity:
+    """Live server-side session status for real-time feedback on the receiving device."""
+
+    state: str = "waiting"  # "waiting" | "syncing" | "completed"
+    peer_device: str = ""
+    sent: int = 0
+    recv: int = 0
+    games_received: tuple[str, ...] = ()
+    games_sent: tuple[str, ...] = ()
+    updated_at: float = 0.0
+
+
 def _trusted_path(path: Path | None = None) -> Path:
     return path if path is not None else DEFAULT_TRUSTED_PEERS_PATH
 
@@ -408,9 +421,45 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         self.auth_failures: dict[str, int] = {}
         self.pulled_by_peers = 0
         self.pushed_by_peers = 0
+        self.activity_state = "waiting"
+        self.activity_peer = ""
+        self.games_received: set[str] = set()
+        self.games_sent: set[str] = set()
+        self.activity_updated_at = 0.0
         self.lock = threading.Lock()
         self.conn_sem = threading.BoundedSemaphore(MAX_CONCURRENT_CONNS)
         super().__init__(addr, _SyncRequestHandler)
+
+    def record_activity(
+        self,
+        *,
+        state: str | None = None,
+        peer_device: str = "",
+        sent_game: str = "",
+        recv_game: str = "",
+    ) -> None:
+        with self.lock:
+            if state is not None:
+                self.activity_state = state
+            if peer_device:
+                self.activity_peer = peer_device[:64]
+            if sent_game:
+                self.games_sent.add(sent_game)
+            if recv_game:
+                self.games_received.add(recv_game)
+            self.activity_updated_at = time.monotonic()
+
+    def snapshot_activity(self) -> LanSyncActivity:
+        with self.lock:
+            return LanSyncActivity(
+                state=self.activity_state,
+                peer_device=self.activity_peer,
+                sent=self.pulled_by_peers,
+                recv=self.pushed_by_peers,
+                games_received=tuple(sorted(self.games_received)),
+                games_sent=tuple(sorted(self.games_sent)),
+                updated_at=self.activity_updated_at,
+            )
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         # Perform TLS handshake in the worker thread with a strict timeout so an idle TCP
@@ -469,11 +518,17 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             return 403, b"", ""
 
         auth_key = self.server.key
+        peer_label = ""
+        raw_peer_name = self.headers.get("X-Peer-Name", "").strip()
+        if raw_peer_name:
+            peer_label = "".join(c for c in urllib.parse.unquote(raw_peer_name) if c.isprintable())[:64]
         if using_token:
             trusted = list_trusted_peers(self.server.trusted_path).get(peer_id)
             if trusted is None:
                 return 403, b"", ""
             auth_key = bytes.fromhex(trusted["token"])
+            if not peer_label:
+                peer_label = trusted.get("device", "")
 
         expected = sign_request(
             auth_key, self.command, self.path, nonce, self.server.cert_fp, declared_sha256
@@ -488,6 +543,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             if nonce in self.server.seen_nonces:
                 return 403, b"", ""
             self.server.seen_nonces.add(nonce)
+        self._peer_name = peer_label or client_ip
         return 200, auth_key, nonce
 
     def _send_signed(
@@ -544,6 +600,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if self.path == "/manifest":
+            self.server.record_activity(state="syncing", peer_device=getattr(self, "_peer_name", ""))
             payload = json.dumps(list_repo_revisions(self.server.repo_root)).encode("utf-8")
             self._send_signed(200, payload, "application/json", auth_key, nonce)
             return
@@ -560,6 +617,9 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
         data = zp.read_bytes()
         with self.server.lock:
             self.server.pulled_by_peers += 1
+        self.server.record_activity(
+            state="syncing", peer_device=getattr(self, "_peer_name", ""), sent_game=game
+        )
         self._send_signed(
             200,
             data,
@@ -598,9 +658,43 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             return
         with self.server.lock:
             self.server.pushed_by_peers += 1
+        self.server.record_activity(
+            state="syncing", peer_device=getattr(self, "_peer_name", ""), recv_game=game
+        )
         self._send_signed(201, b"", "", auth_key, nonce)
 
     def do_POST(self) -> None:
+        if self.path == "/sync-complete":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self.send_error(400)
+                return
+            if length < 0 or length > 4096:
+                self.send_error(400)
+                return
+            declared_sha = self.headers.get("X-Body-SHA256", "").strip().lower()
+            status, auth_key, nonce = self._authenticate_headers(declared_sha, allow_token=True)
+            if status != 200:
+                self.send_error(status)
+                return
+            body = self.rfile.read(length) if length > 0 else b""
+            if len(body) != length or not hmac.compare_digest(hashlib.sha256(body).hexdigest(), declared_sha):
+                self.send_error(400)
+                return
+            peer_name = getattr(self, "_peer_name", "")
+            if body:
+                try:
+                    msg = json.loads(body.decode("utf-8"))
+                    if isinstance(msg, dict) and msg.get("device"):
+                        raw = str(msg["device"])
+                        peer_name = "".join(c for c in raw if c.isprintable())[:64] or peer_name
+                except (UnicodeDecodeError, ValueError):
+                    pass
+            self.server.record_activity(state="completed", peer_device=peer_name)
+            self._send_signed(200, b"{}", "application/json", auth_key, nonce)
+            return
+
         if self.path != "/pair":
             self.send_error(404)
             return
@@ -635,6 +729,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
         token_hex = secrets.token_hex(32)
         with self.server.lock:
             save_trusted_peer(peer_id, peer_name, token_hex, self.server.trusted_path)
+        self.server.record_activity(state="syncing", peer_device=peer_name)
         payload = json.dumps(
             {"device_id": self.server.device_id, "device": self.server.device_name, "token": token_hex}
         ).encode("utf-8")
@@ -686,6 +781,12 @@ class LanSyncServer:
             return (0, 0)
         with self._httpd.lock:
             return (self._httpd.pulled_by_peers, self._httpd.pushed_by_peers)
+
+    @property
+    def activity(self) -> LanSyncActivity:
+        if self._httpd is None:
+            return LanSyncActivity()
+        return self._httpd.snapshot_activity()
 
     def start(self) -> None:
         self.repo_root.mkdir(parents=True, exist_ok=True)
@@ -869,6 +970,7 @@ def _https_request(
             headers["X-Nonce"] = nonce
             headers["X-Body-SHA256"] = body_sha
             headers["X-Sig"] = sign_request(key, method, path, nonce, peer_fp, body_sha)
+            headers["X-Peer-Name"] = urllib.parse.quote(socket.gethostname()[:64], safe="")
             if peer_id:
                 headers["X-Peer-Id"] = peer_id
         send_body = body if method in ("PUT", "POST") else None
@@ -1047,6 +1149,17 @@ def sync_with_peer(
                 raise LanSyncError(f"Failed to upload {game}/{rev_id} (HTTP {st})")
             pushed += 1
             touched.add(game)
+
+    try:
+        done_body = json.dumps(
+            {"device": socket.gethostname()[:64], "pulled": pulled, "pushed": pushed}
+        ).encode("utf-8")
+        _https_request(
+            peer.host, peer.port, "POST", "/sync-complete",
+            key=key, peer_id=peer_header, expected_fp=verified_fp, body=done_body, timeout=5.0,
+        )
+    except LanSyncError:
+        pass  # backwards compatibility with older servers that lack /sync-complete
 
     return LanSyncResult(
         pulled=pulled,

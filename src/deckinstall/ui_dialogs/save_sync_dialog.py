@@ -175,6 +175,7 @@ class SaveRow(NamedTuple):
     snapshots: int
     last_mtime: float
     size_bytes: int
+    origin_hint: str = ""
 
 
 def snapshot_keep(settings: QSettings) -> int:
@@ -242,6 +243,8 @@ def collect_save_targets(win: MainWindow) -> list[SaveTarget]:
 def build_save_rows(targets: list[SaveTarget], archives: list[SaveArchiveEntry]) -> list[SaveRow]:
     """Group snapshot archives per game; games without snapshots and orphan snapshots included."""
     stats: dict[str, list[float]] = {}  # slug -> [count, last mtime, size]
+    latest_snap_name: dict[str, tuple[float, str]] = {}
+    has_ludusavi: set[str] = set()
     for a in archives:
         if a.kind not in ("save_snapshot", "state_snapshot") or not a.game_slug:
             continue
@@ -250,14 +253,91 @@ def build_save_rows(targets: list[SaveTarget], archives: list[SaveArchiveEntry])
         if a.kind == "save_snapshot":
             st[0] += 1
             st[1] = max(st[1], a.mtime)
+            name = a.path.name
+            if "ludusavi-import" in name:
+                has_ludusavi.add(a.game_slug)
+            prev = latest_snap_name.get(a.game_slug)
+            if prev is None or a.mtime >= prev[0]:
+                latest_snap_name[a.game_slug] = (a.mtime, name)
+
+    def _hint(slug: str, *, orphan: bool) -> str:
+        latest = latest_snap_name.get(slug, (0.0, ""))[1]
+        if "ludusavi-import" in latest or (orphan and slug in has_ludusavi):
+            return "ludusavi"
+        return ""
+
     rows: list[SaveRow] = []
     for t in targets:
         slug = _slugify(t.name)
         c, m, z = stats.pop(slug, [0, 0.0, 0])
-        rows.append(SaveRow(slug, t.name, t, int(c), m, int(z)))
+        rows.append(SaveRow(slug, t.name, t, int(c), m, int(z), _hint(slug, orphan=False)))
     for slug, (c, m, z) in sorted(stats.items()):
-        rows.append(SaveRow(slug, snapshot_display_name(slug), None, int(c), m, int(z)))
+        rows.append(SaveRow(slug, snapshot_display_name(slug), None, int(c), m, int(z), _hint(slug, orphan=True)))
     return rows
+
+
+def _scan_sync_origins(sync_roots: list[Path], local_device: str) -> dict[str, str]:
+    """Read the latest synced device_label per game slug from LAN replica / sync folders."""
+    from .. import save_sync_repo as repo
+
+    origins: dict[str, tuple[bool, float, str]] = {}  # slug -> (is_remote, created_at, device_label)
+    for root in sync_roots:
+        if root.is_symlink() or not root.is_dir():
+            continue
+        try:
+            entries = sorted(root.iterdir())
+        except OSError:
+            continue
+        for game_dir in entries:
+            if game_dir.is_symlink() or not game_dir.is_dir() or game_dir.name.startswith("."):
+                continue
+            revs_dir = game_dir / repo.REVS_DIR
+            if revs_dir.is_symlink() or not revs_dir.is_dir():
+                continue
+            try:
+                state = repo.scan_game_folder(game_dir)
+            except Exception:
+                continue
+            heads = state.distinct_heads() or state.heads()
+            for head in heads:
+                label = (head.device_label or "").strip()
+                if not label:
+                    continue
+                is_remote = bool(local_device and label != local_device)
+                cand = (is_remote, head.created_at, label)
+                for key in {game_dir.name, _slugify(head.game_name) if head.game_name else game_dir.name}:
+                    prev = origins.get(key)
+                    if prev is None or cand[:2] > prev[:2]:
+                        origins[key] = cand
+    return {slug: label for slug, (_, _, label) in origins.items()}
+
+
+def _format_save_origin(row: SaveRow, sync_origins: dict[str, str], local_device: str) -> tuple[str, str]:
+    """Return (display_label, tooltip) for the Saves table Origin column."""
+    sync_dev = sync_origins.get(row.slug, "")
+    launcher = source_label(row.target.source) if row.target is not None else ""
+    parts: list[str] = []
+    if launcher:
+        parts.append(launcher)
+    if sync_dev:
+        parts.append(f"Sync: {sync_dev}")
+    if row.origin_hint == "ludusavi":
+        parts.append(tr("saves.origin_ludusavi"))
+    tip = " · ".join(parts)
+
+    if sync_dev and (not local_device or sync_dev != local_device):
+        return sync_dev, tip
+    if row.origin_hint == "ludusavi":
+        return tr("saves.origin_ludusavi"), tip
+    if row.target is not None:
+        if row.target.source != "deckinstall":
+            return launcher, tip
+        if sync_dev:
+            return sync_dev, tip
+        return local_device or launcher, tip
+    if row.snapshots > 0:
+        return tr("saves.origin_local_backup"), tip
+    return "-", tip
 
 
 def _snapshots_of(slug: str) -> list[SaveArchiveEntry]:
@@ -465,8 +545,12 @@ def refresh_saves_page(win: MainWindow, after_play: bool = True, scan_sources: b
         _start_sources_scan(win)
     selected = _selected_row(win)
     rows = build_save_rows(targets, list_save_archives())
+    from .. import save_sync_repo as repo
+
     table = win.saves_list
     sizes: dict[str, int] = win._save_sizes
+    sync_origins: dict[str, str] = getattr(win, "_save_sync_origins", {})
+    local_device = repo.device_label()
     table.setSortingEnabled(False)
     table.setRowCount(0)
     for r, row in enumerate(rows):
@@ -475,8 +559,11 @@ def refresh_saves_page(win: MainWindow, after_play: bool = True, scan_sources: b
         name_item.setData(Qt.ItemDataRole.UserRole, row)
         last = time.strftime("%Y-%m-%d %H:%M", time.localtime(row.last_mtime)) if row.snapshots else "-"
         table.setItem(r, 0, name_item)
-        source = source_label(row.target.source) if row.target is not None else "-"
-        table.setItem(r, 1, QTableWidgetItem(source))
+        source_text, source_tip = _format_save_origin(row, sync_origins, local_device)
+        source_item = QTableWidgetItem(source_text)
+        if source_tip:
+            source_item.setToolTip(source_tip)
+        table.setItem(r, 1, source_item)
         now = (
             sizes.get(_target_size_key(row.target), sizes.get(row.slug))
             if row.target is not None
@@ -513,8 +600,12 @@ def _start_sources_scan(win: MainWindow) -> None:
         return
     paths = win.paths
     base = collect_save_targets(win)
+    configured_sync = str(win.settings.value("save_sync/folder", str(DEFAULT_SYNC_DIR)) or DEFAULT_SYNC_DIR)
+    sync_roots = [DEFAULT_SAVES_DIR / "lan_sync_replica", Path(configured_sync).expanduser()]
 
     def _job() -> object:
+        from .. import save_sync_repo as repo
+
         extra = scan_external_save_targets(paths)
         sizes: dict[str, int] = {}
         for t in [*base, *extra]:
@@ -531,7 +622,8 @@ def _start_sources_scan(win: MainWindow) -> None:
                 )[0]
                 sizes[skey] = sz
                 sizes.setdefault(_slugify(t.name), sz)
-        return extra, sizes
+        origins = _scan_sync_origins(sync_roots, repo.device_label())
+        return extra, sizes, origins
 
     worker = SteamOpWorker(_job)
     win._track_worker(worker)
@@ -545,7 +637,7 @@ def _start_sources_scan(win: MainWindow) -> None:
     def _done(res: object) -> None:
         win._save_sources_running = False
         if isinstance(res, tuple) and not win._closing_pending:
-            win._external_save_targets, win._save_sizes = res
+            win._external_save_targets, win._save_sizes, win._save_sync_origins = res  # type: ignore[attr-defined]
             refresh_saves_page(win, after_play=False, scan_sources=False)
         _maybe_rerun_pending()
 
@@ -1124,6 +1216,75 @@ def _localize_sync_reason(reason: str) -> str:
     return reason
 
 
+def _ask_conflict_choice(parent: QWidget, item: SyncPlanItem) -> str:
+    """Show a vertical conflict-resolution dialog so long device labels never clip inside buttons.
+
+    Returns ``"PUSH_RESOLVE"``, ``"PULL:<rev_id>"``, or ``""`` when skipped/cancelled.
+    """
+    from ..ui_cards import clamp_dialog_size
+
+    box = QDialog(parent)
+    box.setWindowTitle(tr("save_sync.conflict_title"))
+    clamp_dialog_size(box, 580, 440, parent)
+    box.setMinimumWidth(460)
+
+    lay = QVBoxLayout(box)
+    lay.setContentsMargins(16, 14, 16, 14)
+    lay.setSpacing(10)
+
+    prompt = QLabel(tr("save_sync.conflict_prompt", name=item.game_name, reason=_localize_sync_reason(item.reason)))
+    prompt.setWordWrap(True)
+    lay.addWidget(prompt)
+
+    choose_lbl = QLabel(tr("save_sync.conflict_choose"))
+    choose_lbl.setObjectName("MutedText")
+    lay.addWidget(choose_lbl)
+
+    choice = [""]
+
+    def _pick(val: str) -> None:
+        choice[0] = val
+        box.accept()
+
+    heads: list[Any] = list(item.heads)
+    for head in heads:
+        label = (
+            tr(
+                "save_sync.conflict_use_version",
+                device=head.device_label or "?",
+                date=_format_version_date(head.created_at),
+            )
+            if (len(heads) > 1 or head.device_label)
+            else tr("save_sync.conflict_use_remote")
+        )
+        btn = QPushButton(label)
+        btn.clicked.connect(lambda _checked=False, rid=head.rev_id: _pick(f"PULL:{rid}"))
+        lay.addWidget(btn)
+        detail = QLabel(describe_shared_versions((head,)))
+        detail.setObjectName("MutedText")
+        detail.setWordWrap(True)
+        detail.setContentsMargins(12, 0, 0, 4)
+        lay.addWidget(detail)
+
+    btn_push = QPushButton(tr("save_sync.conflict_keep_local"))
+    btn_push.clicked.connect(lambda _checked=False: _pick("PUSH_RESOLVE"))
+    lay.addWidget(btn_push)
+
+    lay.addStretch(1)
+    foot = QHBoxLayout()
+    foot.addStretch(1)
+    btn_skip = QPushButton(tr("save_sync.conflict_skip"))
+    btn_skip.setDefault(True)
+    btn_skip.clicked.connect(box.reject)
+    foot.addWidget(btn_skip)
+    lay.addLayout(foot)
+
+    box.adjustSize()
+    box.exec()
+    box.deleteLater()
+    return choice[0]
+
+
 def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = None) -> None:
     """Open the folder-based Save Sync dialog."""
     dlg_alive = {"open": True}
@@ -1143,9 +1304,11 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
 
     dlg = _BusySyncDialog(_dialog_parent(win))
     dlg.setWindowTitle(tr("save_sync.title"))
+    from .. import save_sync_repo as repo
     from ..ui_cards import clamp_dialog_size
 
-    clamp_dialog_size(dlg, 640, 520, dlg.parentWidget())
+    clamp_dialog_size(dlg, 780, 540, dlg.parentWidget())
+    local_device = repo.device_label()
     lay = QVBoxLayout(dlg)
 
     def _on_finished(_r: int) -> None:
@@ -1182,9 +1345,14 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
     plan_top.addWidget(btn_refresh)
     lay.addLayout(plan_top)
 
-    plan_list = QTableWidget(0, 3)
+    plan_list = QTableWidget(0, 4)
     plan_list.setHorizontalHeaderLabels(
-        [tr("add.detected_name_column"), tr("save_sync.table_action"), tr("save_sync.table_reason")]
+        [
+            tr("add.detected_name_column"),
+            tr("save_sync.table_origin"),
+            tr("save_sync.table_action"),
+            tr("save_sync.table_reason"),
+        ]
     )
     plan_list.verticalHeader().setVisible(False)
     plan_list.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -1192,7 +1360,8 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
     plan_list.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     plan_list.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
     plan_list.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-    plan_list.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+    plan_list.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+    plan_list.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
     plan_list.horizontalHeader().setStretchLastSection(True)
     plan_list.horizontalHeader().setSectionsClickable(True)
     plan_list.setSortingEnabled(True)
@@ -1241,7 +1410,8 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
 
     def _current_sync_root() -> Path:
         raw = sync_dir_edit.text().strip() or str(DEFAULT_SYNC_DIR)
-        win.settings.setValue("save_sync/folder", raw)
+        if folder_override is None:
+            win.settings.setValue("save_sync/folder", raw)
         return Path(raw).expanduser()
 
     plan_req = {"id": 0}
@@ -1269,6 +1439,16 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
             except Exception as exc:
                 self.failed.emit(self._req_id, _format_worker_error(exc))
 
+    def _plan_item_origin(item: SyncPlanItem) -> str:
+        devices = list(
+            dict.fromkeys((h.device_label or "").strip() for h in item.heads if (h.device_label or "").strip())
+        )
+        if devices:
+            return " / ".join(devices)
+        if item.source != "deckinstall":
+            return source_label(item.source)
+        return local_device or source_label(item.source)
+
     def _apply_plan_items(items: list[SyncPlanItem]) -> None:
         nonlocal plan_summary
         plan_list.setSortingEnabled(False)
@@ -1284,7 +1464,7 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
         lbl_status.setText(plan_summary)
         if not items:
             plan_list.setRowCount(1)
-            plan_list.setSpan(0, 0, 1, 3)
+            plan_list.setSpan(0, 0, 1, 4)
             empty = QTableWidgetItem(tr("save_sync.no_games"))
             empty.setFlags(Qt.ItemFlag.NoItemFlags)
             plan_list.setItem(0, 0, empty)
@@ -1296,13 +1476,17 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
             it = QTableWidgetItem(item.game_name)
             it.setData(Qt.ItemDataRole.UserRole, item)
             plan_list.setItem(row, 0, it)
+            origin_text = _plan_item_origin(item)
+            origin_cell = QTableWidgetItem(origin_text)
+            origin_cell.setToolTip(origin_text)
+            plan_list.setItem(row, 1, origin_cell)
             order = action_order.get(item.action, len(action_order))
-            plan_list.setItem(row, 1, _SortableTableItem(action_labels.get(item.action, ""), sort_key=order))
+            plan_list.setItem(row, 2, _SortableTableItem(action_labels.get(item.action, ""), sort_key=order))
             localized_reason = _localize_sync_reason(item.reason)
             reason = QTableWidgetItem(localized_reason)
             reason.setToolTip(localized_reason)
-            plan_list.setItem(row, 2, reason)
-        plan_list.horizontalHeader().setSortIndicator(1, Qt.SortOrder.AscendingOrder)
+            plan_list.setItem(row, 3, reason)
+        plan_list.horizontalHeader().setSortIndicator(2, Qt.SortOrder.AscendingOrder)
         plan_list.setSortingEnabled(True)
         btn_sync.setEnabled(any(counts[action] for action in action_order))
         btn_preview.setEnabled(True)
@@ -1450,38 +1634,9 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
             if item.action in ("PUSH", "PULL"):
                 ops.append((item, item.action))
             elif item.action == "CONFLICT":
-                box = QMessageBox(dlg)
-                box.setIcon(QMessageBox.Icon.Question)
-                box.setWindowTitle(__app_name__)
-                box.setText(tr("save_sync.conflict_prompt", name=item.game_name, reason=item.reason))
-                if item.heads:
-                    box.setInformativeText(describe_shared_versions(item.heads))
-                btn_push = box.addButton(
-                    tr("save_sync.conflict_keep_local"), QMessageBox.ButtonRole.AcceptRole
-                )
-                pull_buttons = []
-                # Every shared version gets a button (the choice replaces all of them), and none when
-                # the shared copy cannot be verified (it is never restored).
-                heads: list[Any] = list(item.heads)
-                for head in heads:
-                    label = (
-                        tr("save_sync.conflict_use_version", device=head.device_label or "?",
-                           date=_format_version_date(head.created_at))
-                        if len(heads) > 1 else tr("save_sync.conflict_use_remote")
-                    )
-                    pull_buttons.append((box.addButton(label, QMessageBox.ButtonRole.AcceptRole), head))
-                btn_skip = box.addButton(
-                    tr("save_sync.conflict_skip"), QMessageBox.ButtonRole.RejectRole
-                )
-                box.setDefaultButton(btn_skip)
-                box.exec()
-                clicked = box.clickedButton()
-                box.deleteLater()
-                if clicked == btn_push:
-                    ops.append((item, "PUSH_RESOLVE"))
-                for btn, head in pull_buttons:
-                    if clicked == btn:
-                        ops.append((item, f"PULL:{head.rev_id}"))
+                choice = _ask_conflict_choice(dlg, item)
+                if choice:
+                    ops.append((item, choice))
 
         if not dlg_alive["open"] or win._closing_pending or req_id != plan_req["id"]:
             return
@@ -1619,7 +1774,7 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
 
             pv_dlg = QDialog(dlg)
             pv_dlg.setWindowTitle(tr("save_sync.preview_title"))
-            pv_dlg.resize(620, 440)
+            clamp_dialog_size(pv_dlg, 640, 460, dlg)
             pv_lay = QVBoxLayout(pv_dlg)
             txt = QPlainTextEdit()
             txt.setReadOnly(True)

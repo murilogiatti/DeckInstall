@@ -1171,5 +1171,15 @@
   "save_sync.reason_unverified": "Arquivo compartilhado antigo não pôde ser verificado",
   "save_sync.reason_arriving": "Versões mais antigas ainda estão chegando; aguarde a cópia terminar ou escolha uma",
   "save_sync.reason_diverged": "Os saves compartilhados não continuam a última versão sincronizada aqui",
-  "save_sync.reason_multi_heads": "{count} versões diferentes criadas offline em aparelhos diferentes"
+  "save_sync.reason_multi_heads": "{count} versões diferentes criadas offline em aparelhos diferentes",
+  "lan_sync.btn_apply_received": "Revisar e aplicar saves recebidos…",
+  "lan_sync.unknown_peer": "outro aparelho",
+  "lan_sync.share_syncing": "Sincronizando com {device}… ({sent} enviada(s) · {recv} recebida(s))",
+  "lan_sync.share_completed_recv": "✓ Sincronização com {device} concluída ({recv} recebida(s), {sent} enviada(s)). Abrindo revisão para aplicar os saves…",
+  "lan_sync.share_completed_sent": "✓ Sincronização com {device} concluída ({sent} revisão(ões) enviada(s)). Nenhum save novo para aplicar aqui.",
+  "save_sync.conflict_title": "Resolver conflito de saves",
+  "save_sync.conflict_choose": "Escolha qual versão manter:",
+  "save_sync.table_origin": "Origem",
+  "saves.origin_ludusavi": "Ludusavi",
+  "saves.origin_local_backup": "Cópia local"
 }

@@ -1171,5 +1171,15 @@
   "save_sync.reason_unverified": "Old shared archive could not be verified",
   "save_sync.reason_arriving": "Older shared versions are still arriving; wait for the copy to finish or choose one",
   "save_sync.reason_diverged": "Shared saves do not continue the version this device last synced",
-  "save_sync.reason_multi_heads": "{count} different versions created offline on different devices"
+  "save_sync.reason_multi_heads": "{count} different versions created offline on different devices",
+  "lan_sync.btn_apply_received": "Review and apply received saves…",
+  "lan_sync.unknown_peer": "another device",
+  "lan_sync.share_syncing": "Syncing with {device}… ({sent} sent · {recv} received)",
+  "lan_sync.share_completed_recv": "✓ Sync with {device} finished ({recv} received, {sent} sent). Opening review to apply saves…",
+  "lan_sync.share_completed_sent": "✓ Sync with {device} finished ({sent} revision(s) sent). No new saves to apply here.",
+  "save_sync.conflict_title": "Resolve save conflict",
+  "save_sync.conflict_choose": "Choose which version to keep:",
+  "save_sync.table_origin": "Origin",
+  "saves.origin_ludusavi": "Ludusavi",
+  "saves.origin_local_backup": "Local backup"
 }

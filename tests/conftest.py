@@ -140,6 +140,10 @@ def _isolated_libraries(tmp_path_factory: pytest.TempPathFactory, monkeypatch: p
         if isinstance(app, QApplication):
             for widget in list(app.topLevelWidgets()):
                 widget.close()
+                for worker in list(getattr(widget, "_active_workers", ())):
+                    if worker.isRunning():
+                        worker.requestInterruption()
+                        worker.wait(2000)
                 widget.deleteLater()
             app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             app.processEvents()

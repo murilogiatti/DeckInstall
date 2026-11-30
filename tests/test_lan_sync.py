@@ -294,3 +294,68 @@ def test_discover_peers_excludes_self(tmp_path: Path) -> None:
     assert len(peers) == 1
     assert peers[0].device == "DesktopPC"
     assert peers[0].device_id == other_id
+
+
+def test_server_tracks_live_activity_and_sync_complete(tmp_path: Path) -> None:
+    repo_host = tmp_path / "host"
+    repo_cli = tmp_path / "cli"
+    t_host = tmp_path / "t_host.json"
+    t_cli = tmp_path / "t_cli.json"
+    _make_rev(repo_host, "kiborg", "rev-host-1", b"host-save")
+    _make_rev(repo_cli, "stellar-blade", "rev-deck-1", b"deck-save")
+
+    with lan_sync.LanSyncServer(repo_host, "Dell", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv:
+        assert srv.activity.state == "waiting"
+        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
+        res = lan_sync.sync_with_peer(peer, srv.formatted_code, repo_cli, trusted_path=t_cli)
+        assert res.pulled == 1 and res.pushed == 1
+
+        act = srv.activity
+        assert act.state == "completed"
+        assert act.peer_device  # populated from X-Peer-Name / /sync-complete
+        assert act.sent == 1
+        assert act.recv == 1
+        assert "stellar-blade" in act.games_received
+        assert "kiborg" in act.games_sent
+
+
+def test_save_origin_shows_remote_device_and_ludusavi(tmp_path: Path) -> None:
+    from deckinstall.save_sync import SaveArchiveEntry
+    from deckinstall.ui_dialogs.save_sync_dialog import (
+        SaveTarget,
+        _format_save_origin,
+        build_save_rows,
+    )
+
+    t_deck = SaveTarget("Stellar Blade", tmp_path / "pfx1", None, None, None, "deckinstall")
+    t_ludu = SaveTarget("Hollow Knight", tmp_path / "pfx2", None, None, None, "deckinstall")
+    t_local = SaveTarget("Kiborg", tmp_path / "pfx3", None, None, None, "deckinstall")
+    t_steam = SaveTarget("Returnal", tmp_path / "pfx4", None, 1649240, None, "steam")
+
+    archives = [
+        SaveArchiveEntry(
+            path=tmp_path / "20261130-190000_ludusavi-import.zip",
+            kind="save_snapshot",
+            label="ludu",
+            game_slug="hollow-knight",
+            mtime=200.0,
+            size_bytes=1024,
+        ),
+        SaveArchiveEntry(
+            path=tmp_path / "20261130-190000_ludusavi-import.zip",
+            kind="save_snapshot",
+            label="orphan",
+            game_slug="old-game",
+            mtime=150.0,
+            size_bytes=512,
+        ),
+    ]
+    rows = {r.slug: r for r in build_save_rows([t_deck, t_ludu, t_local, t_steam], archives)}
+    sync_origins = {"stellar-blade": "Valve Galileo"}
+    local_dev = "Dell G15 5515"
+
+    assert _format_save_origin(rows["stellar-blade"], sync_origins, local_dev)[0] == "Valve Galileo"
+    assert _format_save_origin(rows["hollow-knight"], sync_origins, local_dev)[0] == "Ludusavi"
+    assert _format_save_origin(rows["old-game"], sync_origins, local_dev)[0] == "Ludusavi"
+    assert _format_save_origin(rows["kiborg"], sync_origins, local_dev)[0] == "Dell G15 5515"
+    assert _format_save_origin(rows["returnal"], sync_origins, local_dev)[0] == "Steam"
