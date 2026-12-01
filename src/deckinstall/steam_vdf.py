@@ -2505,9 +2505,13 @@ def backup_prefix_candidates_to_zip(
 # Save restores write data, never programs: these are refused in every restored archive section.
 _RESTORE_BLOCKED_SUFFIXES = (
     ".exe", ".dll", ".bat", ".cmd", ".com", ".scr", ".pif", ".cpl", ".msi", ".lnk", ".vbs", ".vbe",
-    ".ps1", ".js", ".jse", ".wsf", ".wsh", ".hta", ".asi", ".reg", ".inf", ".url",
-    ".jar", ".so", ".sh", ".desktop", ".appimage",
+    ".ps1", ".ps1xml", ".psm1", ".psd1", ".js", ".jse", ".wsf", ".wsh", ".hta", ".asi", ".reg", ".inf",
+    ".url", ".jar", ".so", ".dylib", ".sh", ".bash", ".zsh", ".fish", ".command", ".desktop", ".appimage",
+    ".py", ".pyc", ".pyd", ".rpy", ".rpyc", ".asar", ".node", ".ocx", ".ax", ".drv", ".sys", ".acm",
+    ".tlb", ".lua", ".luac", ".pl", ".rb", ".apk", ".vb", ".msc", ".gadget", ".application", ".xbap",
+    ".mui",
 )
+_VERSIONED_SO_RE = re.compile(r"\.so\.[0-9.]+$")
 
 
 def restore_entry_blocked(rel_parts: tuple[str, ...], external_attr: int) -> bool:
@@ -2515,7 +2519,8 @@ def restore_entry_blocked(rel_parts: tuple[str, ...], external_attr: int) -> boo
     if not rel_parts:
         return False
     low_parts = [p.lower() for p in rel_parts]
-    if low_parts[-1].endswith(_RESTORE_BLOCKED_SUFFIXES):
+    leaf = low_parts[-1]
+    if leaf.endswith(_RESTORE_BLOCKED_SUFFIXES) or _VERSIONED_SO_RE.search(leaf):
         return True
     # Block Windows Startup folders (e.g. Start Menu/Programs/Startup) to prevent autostart persistence.
     if "startup" in low_parts and ("start menu" in low_parts or "programs" in low_parts):

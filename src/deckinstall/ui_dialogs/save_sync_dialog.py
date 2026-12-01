@@ -849,6 +849,7 @@ def _restore_and_verify_job(t: SaveTarget, entry: SaveArchiveEntry) -> object:
     restored, _, skipped = result
     verified = entry.kind == "save_snapshot" and restored > 0 and not skipped and restored_snapshot_matches(
         entry.path, t.prefix_dir, t.game_dir, steam_appid=t.steam_appid, extra_dirs=t.extra_dirs,
+        game_name=t.name,
     )
     return (*result, verified)
 
@@ -860,6 +861,7 @@ def _offer_snapshot_cleanup(win: MainWindow, t: SaveTarget, entry: SaveArchiveEn
         entry.path,
         remove=lambda: remove_restored_snapshot(
             entry.path, t.prefix_dir, t.game_dir, steam_appid=t.steam_appid, extra_dirs=t.extra_dirs,
+            game_name=t.name,
         ),
     )
 

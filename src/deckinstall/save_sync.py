@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import fnmatch
 import hashlib
 import json
 import logging
@@ -1726,6 +1727,9 @@ def restore_snapshot_safely(
             home_overwrite=covered,
             skipped=skipped,
             allow_home=True,
+            game_name=game_name,
+            steam_appid=steam_appid,
+            enforce_game_roots=False,
         )
     except Exception as exc:
         raise _wrap_restore_error(exc, safety) from exc
@@ -2586,6 +2590,7 @@ def pull_game_saves(
                     f"or damaged ({exc}); it was not restored"
                 ) from exc
         try:
+            _validate_restore_archive(copy, game_name=game_name, steam_appid=steam_appid)
             snap_path = snapshot_prefix_saves(
                 prefix_dir,
                 game_name,
@@ -2604,6 +2609,8 @@ def pull_game_saves(
                     source.created_at or None,
                     extra_dirs=extra_dirs,
                     allow_home=allow_home,
+                    game_name=game_name,
+                    steam_appid=steam_appid,
                 )
             except Exception as exc:
                 raise _wrap_restore_error(exc, snap_path) from exc
@@ -2682,6 +2689,7 @@ def restored_snapshot_matches(
     *,
     steam_appid: int | None = None,
     extra_dirs: ExtraDirs | None = None,
+    game_name: str = "",
 ) -> bool:
     """Verify that every file in this save snapshot exists at its restore destination."""
     try:
@@ -2697,7 +2705,8 @@ def restored_snapshot_matches(
                 return False
         return _restore_saves_archive(
             archive_path, prefix_dir, game_dir, extra_dirs=extra_dirs,
-            allow_home=True, verify_only=True,
+            allow_home=True, verify_only=True, game_name=game_name, steam_appid=steam_appid,
+            enforce_game_roots=False,
         ) > 0
     except (OSError, ValueError, RuntimeError, NotImplementedError, zipfile.BadZipFile):
         return False
@@ -2710,6 +2719,7 @@ def remove_restored_snapshot(
     *,
     steam_appid: int | None = None,
     extra_dirs: ExtraDirs | None = None,
+    game_name: str = "",
 ) -> bool:
     """Remove the source snapshot only if its contents still match the installed saves."""
     try:
@@ -2717,12 +2727,166 @@ def remove_restored_snapshot(
         with _snapshot_dir_lock(archive_path.parent):
             if not restored_snapshot_matches(
                 archive_path, prefix_dir, game_dir, steam_appid=steam_appid, extra_dirs=extra_dirs,
+                game_name=game_name,
             ) or file_identity(archive_path.lstat()) != before:
                 return False
             archive_path.unlink()
             return True
     except OSError:
         return False
+
+
+_BRACKET_EXPR_RE = re.compile(r"\[[^\]]*\]")
+
+
+def _has_wildcard(seg: str) -> bool:
+    return any(ch in seg for ch in ("*", "?", "["))
+
+
+def _is_wildcard_only_segment(seg: str) -> bool:
+    """True when a path segment has no literal characters (e.g. '*', '**', '?', '*.*', '[a-z]*')."""
+    stripped = _BRACKET_EXPR_RE.sub("", seg)
+    return all(ch in "*?." for ch in stripped)
+
+
+def _allowed_game_save_patterns(
+    game_name: str = "",
+    steam_appid: int | None = None,
+) -> tuple[tuple[tuple[str, ...], bool], ...]:
+    """Return (lowercased_parts, allow_descend) patterns under game_dir from the local Ludusavi manifest."""
+    if not game_name and steam_appid is None:
+        return ()
+    entry = find_manifest_game_entry(game_name, steam_appid=steam_appid)
+    if entry is None:
+        return ()
+    files_spec = entry.get("files")
+    if not isinstance(files_spec, dict):
+        return ()
+    dummy_drive_c = Path("/__dummy_drive_c__")
+    dummy_game_dir = Path("/__dummy_game__")
+    patterns: list[tuple[tuple[str, ...], bool]] = []
+    seen: set[tuple[tuple[str, ...], bool]] = set()
+    for raw_tpl, spec in files_spec.items():
+        if not _manifest_entry_applies(spec):
+            continue
+        raw_str = str(raw_tpl).replace("\\", "/").strip()
+        is_dir_tpl = raw_str.endswith("/")
+        for section, _section_root, target_pat in _expand_manifest_template(
+            raw_str, [], dummy_drive_c, dummy_game_dir
+        ):
+            if section != "game":
+                continue
+            try:
+                parts = target_pat.relative_to(dummy_game_dir).parts
+            except ValueError:
+                continue
+            if not parts or any(p in ("", ".", "..") or "<" in p or "\\" in p for p in parts):
+                continue
+            if _is_wildcard_only_segment(parts[0]):
+                continue
+            low_parts = tuple(p.lower() for p in parts)
+            allow_descend = is_dir_tpl or not _has_wildcard(low_parts[-1])
+            item = (low_parts, allow_descend)
+            if item not in seen:
+                seen.add(item)
+                patterns.append(item)
+    return tuple(patterns)
+
+
+def _match_game_pattern(
+    low_rel: tuple[str, ...],
+    pat: tuple[str, ...],
+    allow_descend: bool,
+) -> bool:
+    """Anchored segment-by-segment match from index 0; '**' consumes zero or more segments."""
+    n_rel = len(low_rel)
+    n_pat = len(pat)
+
+    def _step(ri: int, pi: int) -> bool:
+        while pi < n_pat:
+            p = pat[pi]
+            if p == "**":
+                while pi + 1 < n_pat and pat[pi + 1] == "**":
+                    pi += 1
+                if pi + 1 == n_pat:
+                    return True
+                for k in range(ri, n_rel + 1):
+                    if _step(k, pi + 1):
+                        return True
+                return False
+            if ri >= n_rel or not fnmatch.fnmatchcase(low_rel[ri], p):
+                return False
+            ri += 1
+            pi += 1
+        return ri == n_rel or allow_descend
+
+    return _step(0, 0)
+
+
+def _game_entry_allowed(
+    rel_parts: tuple[str, ...],
+    patterns: tuple[tuple[tuple[str, ...], bool], ...],
+) -> bool:
+    """True when a game/ archive entry falls within a known local save root for the game."""
+    if not rel_parts or not patterns:
+        return False
+    low_rel = tuple(p.lower() for p in rel_parts)
+    return any(_match_game_pattern(low_rel, pat, allow_descend) for pat, allow_descend in patterns)
+
+
+def _validate_open_zip(
+    zf: zipfile.ZipFile,
+    *,
+    game_name: str = "",
+    steam_appid: int | None = None,
+    enforce_game_roots: bool = True,
+) -> list[zipfile.ZipInfo]:
+    """Validate archive limits and fail-closed game/ save-root restrictions on an open ZipFile."""
+    patterns = _allowed_game_save_patterns(game_name, steam_appid) if enforce_game_roots else ()
+    infolist = zf.infolist()
+    payload_infos = [i for i in infolist if i.filename != repo.REV_MANIFEST]
+    if len(payload_infos) > _RESTORE_MAX_ENTRIES:
+        raise RuntimeError(
+            f"Sync archive exceeds maximum entry count ({_RESTORE_MAX_ENTRIES})"
+        )
+    if sum(max(0, info.file_size) for info in payload_infos) > _RESTORE_MAX_TOTAL_BYTES:
+        raise RuntimeError(
+            f"Sync archive exceeds maximum uncompressed size ({_RESTORE_MAX_TOTAL_BYTES})"
+        )
+    for info in infolist:
+        if info.is_dir():
+            continue
+        if stat.S_ISLNK((info.external_attr >> 16) & 0o170000):
+            continue
+        parsed = _parse_sync_zip_entry(info.filename)
+        if parsed is None:
+            continue
+        section, rel_parts = parsed
+        if info.file_size > _RESTORE_MAX_FILE_BYTES:
+            raise RuntimeError(f"Sync file too large: {info.filename}")
+        if enforce_game_roots and section == "game" and not _game_entry_allowed(rel_parts, patterns):
+            raise RuntimeError(
+                f"Refused game/ save entry outside known save roots for "
+                f"{game_name or 'game'}: {info.filename}"
+            )
+    return infolist
+
+
+def _validate_restore_archive(
+    archive_path: Path,
+    *,
+    game_name: str = "",
+    steam_appid: int | None = None,
+    enforce_game_roots: bool = True,
+) -> None:
+    """Validate archive limits and fail-closed game/ save-root restrictions before any write."""
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        _validate_open_zip(
+            zf,
+            game_name=game_name,
+            steam_appid=steam_appid,
+            enforce_game_roots=enforce_game_roots,
+        )
 
 
 def _restore_saves_archive(
@@ -2736,6 +2900,9 @@ def _restore_saves_archive(
     *,
     allow_home: bool = False,
     verify_only: bool = False,
+    game_name: str = "",
+    steam_appid: int | None = None,
+    enforce_game_roots: bool = True,
 ) -> int:
     """Extract bounded save entries into explicitly selected prefix, game and extra roots.
 
@@ -2744,37 +2911,6 @@ def _restore_saves_archive(
     """
     root_prefix = _unwrap_prefix_root(prefix_dir)
     extras = {name: root for name, root in (extra_dirs or ()) if name in EXTRA_SECTIONS}
-    has_prefix = root_prefix.is_dir() or not extras  # an extras-only game (no prefix) never gets one created
-    if has_prefix and not root_prefix.is_dir():  # nor a native game whose archive holds only home files
-        with zipfile.ZipFile(archive_path, "r") as zf_scan:
-            sections = {p[0] for n in zf_scan.namelist()[:_RESTORE_MAX_ENTRIES] if (p := _parse_sync_zip_entry(n))}
-        has_prefix = not sections or bool(sections - {"home"})
-
-    if has_prefix:
-        if root_prefix.is_symlink():
-            raise OSError(f"Unsafe target drive_c path: {prefix_dir}")
-        drive_c = _resolve_drive_c_target(root_prefix)
-        try:
-            root_resolved = root_prefix.resolve()
-            drive_c_rel = drive_c.relative_to(root_prefix).parts
-        except (OSError, ValueError) as exc:
-            raise OSError(f"Unsafe target drive_c path: {drive_c}") from exc
-        if not _safe_parents_within(root_prefix, root_resolved, drive_c_rel):
-            raise OSError(f"Unsafe target drive_c path: {drive_c}")
-        if not verify_only:
-            drive_c.mkdir(parents=True, exist_ok=True)
-        drive_c_resolved = drive_c.resolve()
-        target_user = _detect_prefix_user(drive_c)
-    else:
-        drive_c = _resolve_drive_c_target(root_prefix)
-        drive_c_resolved = drive_c.resolve() if drive_c.exists() else drive_c
-        target_user = "steamuser"
-
-    if game_dir is not None and not game_dir.is_symlink() and game_dir.is_dir():
-        game_dir_resolved = game_dir.resolve()
-    else:
-        game_dir_resolved = None
-
     staged_by_target: dict[Path, Path] = {}
     reg_payloads: list[bytes] = []
     reg_restored = 0
@@ -2784,16 +2920,46 @@ def _restore_saves_archive(
 
     try:
         with zipfile.ZipFile(archive_path, "r") as zf:
-            infolist = zf.infolist()
-            payload_infos = [i for i in infolist if i.filename != repo.REV_MANIFEST]
-            if len(payload_infos) > _RESTORE_MAX_ENTRIES:
-                raise RuntimeError(
-                    f"Sync archive exceeds maximum entry count ({_RESTORE_MAX_ENTRIES})"
-                )
-            if sum(max(0, info.file_size) for info in payload_infos) > _RESTORE_MAX_TOTAL_BYTES:
-                raise RuntimeError(
-                    f"Sync archive exceeds maximum uncompressed size ({_RESTORE_MAX_TOTAL_BYTES})"
-                )
+            infolist = _validate_open_zip(
+                zf,
+                game_name=game_name,
+                steam_appid=steam_appid,
+                enforce_game_roots=enforce_game_roots,
+            )
+            has_prefix = root_prefix.is_dir() or not extras  # an extras-only game (no prefix) never gets one created
+            if has_prefix and not root_prefix.is_dir():  # nor a native game whose archive holds only home files
+                sections = {
+                    p[0]
+                    for info in infolist[:_RESTORE_MAX_ENTRIES]
+                    if (p := _parse_sync_zip_entry(info.filename))
+                }
+                has_prefix = not sections or bool(sections - {"home"})
+
+            if has_prefix:
+                if root_prefix.is_symlink():
+                    raise OSError(f"Unsafe target drive_c path: {prefix_dir}")
+                drive_c = _resolve_drive_c_target(root_prefix)
+                try:
+                    root_resolved = root_prefix.resolve()
+                    drive_c_rel = drive_c.relative_to(root_prefix).parts
+                except (OSError, ValueError) as exc:
+                    raise OSError(f"Unsafe target drive_c path: {drive_c}") from exc
+                if not _safe_parents_within(root_prefix, root_resolved, drive_c_rel):
+                    raise OSError(f"Unsafe target drive_c path: {drive_c}")
+                if not verify_only:
+                    drive_c.mkdir(parents=True, exist_ok=True)
+                drive_c_resolved = drive_c.resolve()
+                target_user = _detect_prefix_user(drive_c)
+            else:
+                drive_c = _resolve_drive_c_target(root_prefix)
+                drive_c_resolved = drive_c.resolve() if drive_c.exists() else drive_c
+                target_user = "steamuser"
+
+            if game_dir is not None and not game_dir.is_symlink() and game_dir.is_dir():
+                game_dir_resolved = game_dir.resolve()
+            else:
+                game_dir_resolved = None
+
             for info in infolist:
                 if info.is_dir():
                     continue

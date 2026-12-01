@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -60,10 +62,27 @@ def _make_game(tmp_path: Path) -> tuple[Path, Path]:
 
 def test_restore_never_writes_executables(tmp_path: Path) -> None:
     game, pfx = _make_game(tmp_path)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({"G": {"files": {"<base>/saves": {}}}}),
+        encoding="utf-8",
+    )
+    z_bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(z_bad, "w") as f:
+        f.writestr("game/Game.exe", b"PWNED")
+        f.writestr("game/saves/slot1.sav", b"SAVE")
+    with (
+        mock.patch.object(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest),
+        pytest.raises(RuntimeError, match="outside known save roots"),
+    ):
+        save_sync._restore_saves_archive(z_bad, pfx, game, game_name="G")
+    assert (game / "Game.exe").read_bytes() == b"orig"
+    assert not (game / "saves" / "slot1.sav").exists()
+
     z = tmp_path / "a.zip"
     startup = "users/steamuser/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/x.exe"
     with zipfile.ZipFile(z, "w") as f:
-        f.writestr("game/Game.exe", b"PWNED")
+        f.writestr("game/saves/evil.exe", b"X")
         f.writestr("game/saves/helper.dll", b"X")
         f.writestr(startup, b"X")
         f.writestr("game/saves/slot1.sav", b"SAVE")
@@ -71,8 +90,10 @@ def test_restore_never_writes_executables(tmp_path: Path) -> None:
         info = zipfile.ZipInfo("game/saves/tool")
         info.external_attr = 0o755 << 16
         f.writestr(info, b"#!/bin/sh")
-    save_sync._restore_saves_archive(z, pfx, game)
+    with mock.patch.object(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest):
+        save_sync._restore_saves_archive(z, pfx, game, game_name="G")
     assert (game / "Game.exe").read_bytes() == b"orig"
+    assert not (game / "saves" / "evil.exe").exists()
     assert not (game / "saves" / "helper.dll").exists()
     assert not (game / "saves" / "tool").exists()
     assert not list((pfx / "drive_c").rglob("x.exe"))
