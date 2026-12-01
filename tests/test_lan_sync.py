@@ -370,3 +370,146 @@ def test_save_origin_shows_remote_device_and_ludusavi(tmp_path: Path) -> None:
     assert _format_save_origin(rows["old-game"], sync_origins, local_dev)[0] == "Ludusavi"
     assert _format_save_origin(rows["kiborg"], sync_origins, local_dev)[0] == "Dell G15 5515"
     assert _format_save_origin(rows["returnal"], sync_origins, local_dev)[0] == "Steam"
+
+
+def test_validate_zip_bytes_rejects_zip_bombs_and_accepts_normal_zip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    normal_buf = io.BytesIO()
+    with zipfile.ZipFile(normal_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("save/slot1.sav", b"normal-save-payload-12345")
+    assert lan_sync.validate_zip_bytes(normal_buf.getvalue()) is True
+
+    # Zero-padded saves compress far beyond 200x and must still be accepted (no ratio cap).
+    padded_buf = io.BytesIO()
+    with zipfile.ZipFile(padded_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("save/zeros.bin", b"\x00" * (2 * 1024 * 1024))
+    assert lan_sync.validate_zip_bytes(padded_buf.getvalue()) is True
+
+    # Entry count limit (> MAX_ZIP_ENTRIES)
+    monkeypatch.setattr(lan_sync, "MAX_ZIP_ENTRIES", 3)
+    many_buf = io.BytesIO()
+    with zipfile.ZipFile(many_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for i in range(4):
+            zf.writestr(f"save/f{i}.txt", b"x")
+    assert lan_sync.validate_zip_bytes(many_buf.getvalue()) is False
+
+    # Total uncompressed limit (> MAX_ZIP_UNCOMPRESSED_BYTES)
+    monkeypatch.setattr(lan_sync, "MAX_ZIP_ENTRIES", 20_000)
+    monkeypatch.setattr(lan_sync, "MAX_ZIP_UNCOMPRESSED_BYTES", 100)
+    big_buf = io.BytesIO()
+    with zipfile.ZipFile(big_buf, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("save/a.bin", b"a" * 60)
+        zf.writestr("save/b.bin", b"b" * 60)
+    assert lan_sync.validate_zip_bytes(big_buf.getvalue()) is False
+
+
+def test_slowloris_header_deadline_closes_slow_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import socket
+    import time
+
+    monkeypatch.setattr(lan_sync, "HEADER_DEADLINE_SECS", 0.3)
+    repo_host = tmp_path / "host"
+    repo_host.mkdir()
+    t_host = tmp_path / "t_host.json"
+
+    with lan_sync.LanSyncServer(
+        repo_host, "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host
+    ) as srv:
+        ctx = lan_sync._client_ssl_context()
+        raw = socket.create_connection(("127.0.0.1", srv.port), timeout=2.0)
+        tls = ctx.wrap_socket(raw)
+        try:
+            tls.sendall(b"GET /info HTTP/1.1\r\n")
+            closed = False
+            deadline = time.monotonic() + 3.0
+            while time.monotonic() < deadline:
+                try:
+                    tls.sendall(b"X-Slow: 1\r\n")
+                    data = tls.recv(1024)
+                    if data == b"":
+                        closed = True
+                        break
+                except (OSError, TimeoutError):
+                    closed = True
+                    break
+                time.sleep(0.1)
+            assert closed is True
+        finally:
+            tls.close()
+
+
+def test_per_ip_connection_limit_rejects_fifth_connection(tmp_path: Path) -> None:
+    import socket
+
+    repo_host = tmp_path / "host"
+    repo_host.mkdir()
+    t_host = tmp_path / "t_host.json"
+
+    with lan_sync.LanSyncServer(
+        repo_host, "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host
+    ) as srv:
+        ctx = lan_sync._client_ssl_context()
+        held: list[socket.socket] = []
+        try:
+            for _ in range(lan_sync.MAX_CONNS_PER_IP):
+                s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", srv.port), timeout=2.0))
+                s.sendall(b"GET /info HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                assert b"200 OK" in s.recv(4096)
+                held.append(s)
+
+            # 5th simultaneous connection from 127.0.0.1 should be rejected/closed immediately
+            fifth_raw = socket.create_connection(("127.0.0.1", srv.port), timeout=2.0)
+            fifth: socket.socket | None = None
+            try:
+                try:
+                    fifth = ctx.wrap_socket(fifth_raw)
+                    data = fifth.recv(1024)
+                    assert data == b""
+                except (OSError, TimeoutError):
+                    pass
+            finally:
+                if fifth is not None:
+                    fifth.close()
+                fifth_raw.close()
+        finally:
+            for s in held:
+                s.close()
+
+
+def test_put_returns_507_on_low_disk_or_session_quota(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo_host = tmp_path / "host"
+    repo_cli = tmp_path / "cli"
+    repo_host.mkdir()
+    _make_rev(repo_cli, "kiborg", "rev-cli-1", b"payload-1")
+    _make_rev(repo_cli, "kiborg", "rev-cli-2", b"payload-2")
+
+    t_host, t_cli = tmp_path / "t_host.json", tmp_path / "t_cli.json"
+    with lan_sync.LanSyncServer(
+        repo_host, "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host
+    ) as srv:
+        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
+        zip_bytes = (repo_cli / "kiborg" / "revs" / "rev-cli-1.zip").read_bytes()
+
+        # Simulate disk below MIN_FREE_DISK_BYTES
+        monkeypatch.setattr(lan_sync, "_free_disk_bytes", lambda _p: lan_sync.MIN_FREE_DISK_BYTES)
+        st, *_ = lan_sync._https_request(
+            "127.0.0.1", srv.port, "PUT", "/rev/kiborg/rev-cli-1",
+            key=srv.key, expected_fp=srv.cert_fp, body=zip_bytes,
+        )
+        assert st == 507
+        with pytest.raises(lan_sync.LanSyncError, match="507"):
+            lan_sync.sync_with_peer(peer, srv.code, repo_cli, trusted_path=t_cli)
+
+        # Restore disk space, test per-peer session quota
+        monkeypatch.setattr(lan_sync, "_free_disk_bytes", lambda _p: 10 * 1024 * 1024 * 1024)
+        monkeypatch.setattr(lan_sync, "MAX_PEER_SESSION_BYTES", len(zip_bytes))
+        with pytest.raises(lan_sync.LanSyncError, match="507"):
+            lan_sync.sync_with_peer(peer, "", repo_cli, trusted_path=t_cli)
+        assert (repo_host / "kiborg" / "revs" / "rev-cli-1.zip").is_file()
+        assert not (repo_host / "kiborg" / "revs" / "rev-cli-2.zip").exists()
+

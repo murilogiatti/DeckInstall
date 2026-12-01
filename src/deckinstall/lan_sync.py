@@ -46,8 +46,18 @@ SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 PEER_ID_RE = re.compile(r"^[a-f0-9]{16,64}$")
 CERT_FP_RE = re.compile(r"^[a-f0-9]{64}$")
 MAX_REV_BYTES = 128 * 1024 * 1024  # 128 MiB per revision ZIP
+MAX_ZIP_ENTRIES = 20_000
+# Bounds testzip() work: zipfile stops decompressing each member at its declared file_size.
+# (No compression-ratio cap: zero-padded saves legitimately compress >200x.)
+MAX_ZIP_UNCOMPRESSED_BYTES = 1 * 1024 * 1024 * 1024  # 1 GiB max expanded ZIP size
 MAX_AUTH_FAILURES = 5
 MAX_CONCURRENT_CONNS = 16
+MAX_CONNS_PER_IP = 4
+HEADER_DEADLINE_SECS = 30.0
+MIN_BODY_DEADLINE_SECS = 60.0
+BODY_DEADLINE_BYTES_PER_SEC = 256 * 1024
+MIN_FREE_DISK_BYTES = 1 * 1024 * 1024 * 1024  # 1 GiB minimum free space after PUT
+MAX_PEER_SESSION_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB per-peer session upload quota
 PBKDF2_ITERS = 100_000
 DEFAULT_TRUSTED_PEERS_PATH = Path.home() / ".config" / "DeckInstall" / "lan_trusted_peers.json"
 
@@ -244,17 +254,26 @@ def is_safe_id(value: str) -> bool:
 
 
 def validate_zip_bytes(data: bytes) -> bool:
-    """Reject corrupt ZIPs and zip-slip entries (absolute paths or '..' segments)."""
+    """Reject corrupt ZIPs, ZIP bombs, and zip-slip entries (absolute paths or '..' segments)."""
     if not data or len(data) > MAX_REV_BYTES:
         return False
     try:
         with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
-            if zf.testzip() is not None:
+            infos = zf.infolist()
+            if len(infos) > MAX_ZIP_ENTRIES:
                 return False
-            for info in zf.infolist():
+            total_uncompressed = 0
+            for info in infos:
                 name = info.filename
                 if name.startswith("/") or name.startswith("\\") or ".." in Path(name).parts:
                     return False
+                if info.file_size < 0:
+                    return False
+                total_uncompressed += info.file_size
+                if total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
+                    return False
+            if zf.testzip() is not None:
+                return False
     except (zipfile.BadZipFile, OSError, ValueError):
         return False
     return True
@@ -428,6 +447,8 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         self.activity_updated_at = 0.0
         self.lock = threading.Lock()
         self.conn_sem = threading.BoundedSemaphore(MAX_CONCURRENT_CONNS)
+        self.active_ip_conns: dict[str, int] = {}
+        self.peer_bytes_uploaded: dict[str, int] = {}
         super().__init__(addr, _SyncRequestHandler)
 
     def record_activity(
@@ -463,15 +484,27 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         # Perform TLS handshake in the worker thread with a strict timeout so an idle TCP
-        # connection can never freeze the accept() loop, and cap concurrent connections.
+        # connection can never freeze the accept() loop, and cap concurrent + per-IP connections.
         if not self.conn_sem.acquire(blocking=False):
             try:
                 request.close()
             except OSError:
                 pass
             return
+        client_ip = str(client_address[0]) if client_address else ""
+        ip_counted = False
         tls_sock: Any = request
         try:
+            with self.lock:
+                cur_ip = self.active_ip_conns.get(client_ip, 0)
+                if cur_ip >= MAX_CONNS_PER_IP:
+                    try:
+                        request.close()
+                    except OSError:
+                        pass
+                    return
+                self.active_ip_conns[client_ip] = cur_ip + 1
+                ip_counted = True
             request.settimeout(10.0)
             tls_sock = self.ssl_ctx.wrap_socket(request, server_side=True)
             tls_sock.settimeout(15.0)
@@ -482,12 +515,106 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
             except OSError:
                 pass
         finally:
+            if ip_counted:
+                with self.lock:
+                    rem = self.active_ip_conns.get(client_ip, 1) - 1
+                    if rem <= 0:
+                        self.active_ip_conns.pop(client_ip, None)
+                    else:
+                        self.active_ip_conns[client_ip] = rem
             self.conn_sem.release()
+
+
+def _free_disk_bytes(path: Path) -> int:
+    """Return free bytes on the filesystem containing *path* (or its nearest existing ancestor)."""
+    probe = path
+    while not probe.exists() and probe.parent != probe:
+        probe = probe.parent
+    return shutil.disk_usage(probe).free
+
+
+def _body_deadline_secs(length: int) -> float:
+    return max(MIN_BODY_DEADLINE_SECS, length / BODY_DEADLINE_BYTES_PER_SEC)
+
+
+class _DeadlineReader:
+    """Buffered reader wrapper enforcing a total monotonic deadline across slow reads."""
+
+    def __init__(self, rfile: Any, sock: Any, *, io_timeout: float = 15.0) -> None:
+        self._rfile = rfile
+        self._sock = sock
+        self._io_timeout = io_timeout
+        self._deadline = time.monotonic() + HEADER_DEADLINE_SECS
+        self._buf = bytearray()
+
+    def set_deadline(self, deadline: float) -> None:
+        self._deadline = deadline
+
+    def _fill_chunk(self, need: int) -> bytes:
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Request deadline exceeded")
+        try:
+            self._sock.settimeout(min(self._io_timeout, max(0.01, remaining)))
+        except OSError:
+            pass
+        chunk: bytes = self._rfile.read1(need)
+        if time.monotonic() > self._deadline:
+            raise TimeoutError("Request deadline exceeded")
+        return chunk
+
+    def readline(self, limit: int = -1) -> bytes:
+        while True:
+            nl = self._buf.find(b"\n")
+            if nl != -1:
+                end = nl + 1 if limit < 0 else min(nl + 1, limit)
+                out = bytes(self._buf[:end])
+                del self._buf[:end]
+                return out
+            if limit >= 0 and len(self._buf) >= limit:
+                out = bytes(self._buf[:limit])
+                del self._buf[:limit]
+                return out
+            chunk = self._fill_chunk(4096)
+            if not chunk:
+                out = bytes(self._buf)
+                self._buf.clear()
+                return out
+            self._buf.extend(chunk)
+
+    def read(self, size: int = -1) -> bytes:
+        if size == 0:
+            return b""
+        while size < 0 or len(self._buf) < size:
+            need = 65536 if size < 0 else min(65536, size - len(self._buf))
+            chunk = self._fill_chunk(need)
+            if not chunk:
+                break
+            self._buf.extend(chunk)
+        if size < 0:
+            out = bytes(self._buf)
+            self._buf.clear()
+            return out
+        out = bytes(self._buf[:size])
+        del self._buf[:size]
+        return out
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._rfile, name)
 
 
 class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
     server: _SyncHTTPServer
     timeout = 15.0
+
+    def setup(self) -> None:
+        super().setup()
+        self.rfile = _DeadlineReader(self.rfile, self.connection, io_timeout=self.timeout)  # type: ignore[assignment]
+
+    def handle_one_request(self) -> None:
+        if isinstance(self.rfile, _DeadlineReader):
+            self.rfile.set_deadline(time.monotonic() + HEADER_DEADLINE_SECS)
+        super().handle_one_request()
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return
@@ -544,6 +671,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
                 return 403, b"", ""
             self.server.seen_nonces.add(nonce)
         self._peer_name = peer_label or client_ip
+        self._peer_quota_key = peer_id if using_token else client_ip
         return 200, auth_key, nonce
 
     def _send_signed(
@@ -643,19 +771,43 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
         if status != 200:
             self.send_error(status)
             return
-        body = self.rfile.read(length)
-        if len(body) != length or not hmac.compare_digest(hashlib.sha256(body).hexdigest(), declared_sha):
-            self.send_error(400)
+        if _free_disk_bytes(self.server.repo_root) - length < MIN_FREE_DISK_BYTES:
+            self.send_error(507)
             return
-        parsed = self._parse_rev_path()
-        if parsed is None or not validate_zip_bytes(body):
-            self.send_error(400)
-            return
-        game, rev_id = parsed
-        _target, created = _atomic_write_rev(self.server.repo_root, game, rev_id, body)
-        if not created:
-            self._send_signed(409, b"", "", auth_key, nonce)
-            return
+        quota_key = getattr(self, "_peer_quota_key", "") or (
+            str(self.client_address[0]) if self.client_address else ""
+        )
+        with self.server.lock:
+            used = self.server.peer_bytes_uploaded.get(quota_key, 0)
+            if used + length > MAX_PEER_SESSION_BYTES:
+                self.send_error(507)
+                return
+            self.server.peer_bytes_uploaded[quota_key] = used + length
+        created = False
+        try:
+            if isinstance(self.rfile, _DeadlineReader):
+                self.rfile.set_deadline(time.monotonic() + _body_deadline_secs(length))
+            body = self.rfile.read(length)
+            if len(body) != length or not hmac.compare_digest(hashlib.sha256(body).hexdigest(), declared_sha):
+                self.send_error(400)
+                return
+            parsed = self._parse_rev_path()
+            if parsed is None or not validate_zip_bytes(body):
+                self.send_error(400)
+                return
+            game, rev_id = parsed
+            if _free_disk_bytes(self.server.repo_root) - len(body) < MIN_FREE_DISK_BYTES:
+                self.send_error(507)
+                return
+            _target, created = _atomic_write_rev(self.server.repo_root, game, rev_id, body)
+            if not created:
+                self._send_signed(409, b"", "", auth_key, nonce)
+                return
+        finally:
+            if not created:
+                with self.server.lock:
+                    cur = self.server.peer_bytes_uploaded.get(quota_key, 0)
+                    self.server.peer_bytes_uploaded[quota_key] = max(0, cur - length)
         with self.server.lock:
             self.server.pushed_by_peers += 1
         self.server.record_activity(
@@ -678,6 +830,8 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             if status != 200:
                 self.send_error(status)
                 return
+            if isinstance(self.rfile, _DeadlineReader):
+                self.rfile.set_deadline(time.monotonic() + _body_deadline_secs(length))
             body = self.rfile.read(length) if length > 0 else b""
             if len(body) != length or not hmac.compare_digest(hashlib.sha256(body).hexdigest(), declared_sha):
                 self.send_error(400)
@@ -712,6 +866,8 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
         if status != 200:
             self.send_error(status)
             return
+        if isinstance(self.rfile, _DeadlineReader):
+            self.rfile.set_deadline(time.monotonic() + _body_deadline_secs(length))
         body = self.rfile.read(length)
         if len(body) != length or not hmac.compare_digest(hashlib.sha256(body).hexdigest(), declared_sha):
             self.send_error(400)
@@ -1155,6 +1311,10 @@ def sync_with_peer(
             )
             if st == 409:
                 continue  # peer already has this immutable revision
+            if st == 507:
+                raise LanSyncError(
+                    f"Peer has insufficient storage or upload quota exceeded for {game}/{rev_id} (HTTP 507)"
+                )
             if st != 201:
                 raise LanSyncError(f"Failed to upload {game}/{rev_id} (HTTP {st})")
             pushed += 1
