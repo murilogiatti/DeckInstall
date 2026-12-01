@@ -83,6 +83,7 @@ DeckInstall keeps save snapshots on its own, before risky actions and after you 
 1. Open **Saves > Sync on LAN…** on both devices.
 2. On one device, open **Share this device** and click **Start sharing**. It shows a 6-digit code.
 3. On the other device, open **Connect to a device**, pick the device from the list (or type its `IP:port`, for example a Tailscale address), enter the code and click **Connect and sync**.
+4. The first time, both screens show the same confirmation number. Check that they match and confirm on both devices.
 
 The connection is encrypted with TLS 1.3 and needs no extra software. If you'd rather sync through Syncthing, rclone, rsync or SFTP, use **Sync with a folder…**. More in [Save sync and backups](SAVE_SYNC.md).
 

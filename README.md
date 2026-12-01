@@ -11,7 +11,7 @@ Every game runs in one of two modes:
 
 You can switch a game to the other mode at any time in **Configure**.
 
-**Current version:** `0.45.2`
+**Current version:** `0.46.0`
 
 ## Screenshots
 
@@ -29,14 +29,14 @@ You can switch a game to the other mode at any time in **Configure**.
 
 ## Quick start (AppImage)
 
-1. Download `DeckInstall-0.45.2-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/DeckInstall/releases).
+1. Download `DeckInstall-0.46.0-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/DeckInstall/releases).
 2. Open a terminal in the download folder and run:
 
 ```bash
-chmod +x DeckInstall-0.45.2-x86_64.AppImage
-./DeckInstall-0.45.2-x86_64.AppImage --version
-QT_QPA_PLATFORM=offscreen ./DeckInstall-0.45.2-x86_64.AppImage --smoke-test
-./DeckInstall-0.45.2-x86_64.AppImage
+chmod +x DeckInstall-0.46.0-x86_64.AppImage
+./DeckInstall-0.46.0-x86_64.AppImage --version
+QT_QPA_PLATFORM=offscreen ./DeckInstall-0.46.0-x86_64.AppImage --smoke-test
+./DeckInstall-0.46.0-x86_64.AppImage
 ```
 
 The first command makes the file executable. The next two are optional checks: `--version` prints the version and `--smoke-test` starts the app without a window to confirm it loads. The last command opens DeckInstall.
@@ -45,14 +45,16 @@ New to DeckInstall? Read [Getting started](docs/GETTING_STARTED.md) next. It wal
 
 ### Verify the download
 
-Each release comes with a `SHA256SUMS` file and a Sigstore build provenance. No signing key is stored anywhere.
+Each release comes with a `SHA256SUMS` file, its ed25519 signature `SHA256SUMS.sig`, and a Sigstore build provenance.
 
 ```bash
+echo "release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICzxaLnAqYnH2TJe2bgkF3G5f4dcXa/Vv1W4XvGGmIrF" > allowed_signers
+ssh-keygen -Y verify -f allowed_signers -I release -n deckinstall-release -s SHA256SUMS.sig < SHA256SUMS
 sha256sum -c SHA256SUMS
-gh attestation verify DeckInstall-0.45.2-x86_64.AppImage --repo murilogiatti/DeckInstall
+gh attestation verify DeckInstall-0.46.0-x86_64.AppImage --repo murilogiatti/DeckInstall
 ```
 
-The built-in updater only downloads from this repository's GitHub Releases over HTTPS. It checks the SHA-256 against the GitHub Release digest, or against `SHA256SUMS` if the digest is missing.
+The built-in updater only downloads from this repository's GitHub Releases over HTTPS. It verifies `SHA256SUMS.sig` with the public key above (using the system's `ssh-keygen`) and checks the AppImage against the signed SHA-256. Without a valid signature it does not update and points you to the release page.
 
 ## Guides
 
@@ -106,7 +108,7 @@ Save snapshots are taken before risky actions and after play sessions. They are 
 
 There are two ways to keep saves in sync between devices:
 
-- Direct sync with **Saves > Sync on LAN…**. Open the window on both devices, click **Start sharing** on one and **Connect and sync** on the other, then type the 6-digit code. The connection uses TLS 1.3 and works on your Wi-Fi or over Tailscale. Nothing extra needs to be installed, and the temporary server only runs while the window is open.
+- Direct sync with **Saves > Sync on LAN…**. Open the window on both devices, click **Start sharing** on one and **Connect and sync** on the other, then type the 6-digit code and confirm that both screens show the same confirmation number. The connection uses TLS 1.3 and works on your Wi-Fi or over Tailscale. Nothing extra needs to be installed, and the temporary server only runs while the window is open.
 - Folder sync with **Saves > Sync with a folder…**. Each revision is stored as its own ZIP under `<game>/revs/`, which works well with Syncthing, rclone, rsync and SFTP.
 
 Either way, sync never overwrites saves you made offline. Conflicts are shown clearly, with *Skip* as the default. Shared microSD cards get a sync base per device, and you can import and export Ludusavi backups. See [Save sync and backups](docs/SAVE_SYNC.md) for step-by-step instructions.
@@ -154,7 +156,7 @@ mypy src
 
 ## Building the AppImage (GitHub Actions)
 
-Every push to `main` runs the full test suite on Python 3.10 to 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.45.2`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
+Every push to `main` runs the full test suite on Python 3.10 to 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.46.0`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
 
 ## License
 
