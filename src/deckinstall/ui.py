@@ -109,7 +109,6 @@ from .play_monitor import (
     watch_paths,
 )
 from .runtime_manager import (
-    detect_gpu_profile,
     fix_bwrap_userns,
     get_umu_run_path,
     is_win32_prefix,
@@ -182,15 +181,12 @@ from .ui_cards import (  # noqa: F401
 from .ui_dialogs import (
     bulk_proton_dialog,
     open_configure_game_dialog,
-    open_launch_presets_dialog,
-    open_optiscaler_dialog,
     open_save_sync_dialog,
     open_scan_folders_dialog,
     open_winetricks_dialog,
     run_exe_in_prefix_dialog,
 )
 from .ui_dialogs.adopt_wizard import open_adopt_wizard
-from .ui_dialogs.launch_presets_dialog import LaunchOptions
 from .ui_dialogs.relocate_dialog import move_game_to_disk
 from .ui_dialogs.save_sync_dialog import (
     AUTO_SNAPSHOT_KEY,
@@ -233,13 +229,12 @@ from .ui_workers_library import compute_library_sizes
 from .uninstall import GAME_FILES, SHORTCUTS, UninstallPlan, UninstallResult, execute_uninstall, plan_uninstall
 from .vdf_queue import BatchApplyResult, QueuedVdfEdit, VdfEditQueue, VdfQueueSaveError
 
-DEFAULT_FPS_KEY = "install/default_fps"  # Settings: the frame cap new games start with
 INSTALL_MODE_KEY = "install/mode"  # the mode chosen last, offered first on the next install
 _VDF_WATCH_MS = 5000  # how often queued Steam edits check whether Steam has closed
 
 # How versions before 0.32 stored the last presets (one setting each); still read once.
 _OLD_LAST_PREFS_FLAGS = (
-    "gamemode", "mangohud", "prime", "wined3d", "no_fsync",
+    "mangohud", "prime", "wined3d", "no_fsync",
 )
 
 
@@ -326,7 +321,6 @@ class MainWindow(QMainWindow):
     act_remove_game: QAction
     chk_show_other_programs: QCheckBox
     btn_scan_folders: QPushButton
-    default_fps_combo: QComboBox
     lbl_hardware: QLabel
     lbl_hardware_notes: QLabel
     _hardware_form: QFormLayout
@@ -444,7 +438,6 @@ class MainWindow(QMainWindow):
         self.paths: SteamPaths | None = None
         self._steam_root_found = False
         self._steamos = is_steamos()
-        self._gpu_profile_cache: object | None = None
         self._detected_games: list[DetectedGame] = []
         self._standalone_games: list[StandaloneGame] = []
         self._library_steam_games: dict[int, StandaloneGame] = {}
@@ -550,12 +543,6 @@ class MainWindow(QMainWindow):
         worker.finished.connect(_cleanup)
         if hasattr(worker, "closed_steam") or hasattr(worker, "restart_failed"):
             worker.finished.connect(lambda: self._maybe_offer_steam_restart(worker))
-
-    def _get_gpu_profile(self):
-        """Return cached GPU profile to avoid repeated subprocess/sysfs detection."""
-        if self._gpu_profile_cache is None:
-            self._gpu_profile_cache = detect_gpu_profile()
-        return self._gpu_profile_cache
 
     def _on_close_force_timeout(self) -> None:
         if not self._closing_pending:
@@ -1706,22 +1693,20 @@ class MainWindow(QMainWindow):
         if isinstance(game_index, int) and 0 <= game_index < len(self._detected_games):
             self._populate_game_form(self._detected_games[game_index])
 
+    _INHERITED_LAUNCH_KEYS = frozenset({
+        "mangohud",
+        "mh_level",
+        "mh_position",
+        "local_shader_cache",
+        "prime",
+    })
+
     def _save_last_launch_prefs(self, launch_opts: str, winedll: str) -> None:
         """Remember only general user preferences (never per-game compatibility workarounds or DLL overrides)."""
         _ = winedll
-        inherited_keys = {
-            "gamemode",
-            "mangohud",
-            "mh_level",
-            "mh_fps_limit",
-            "mh_position",
-            "frame_rate",
-            "local_shader_cache",
-            "prime",
-        }
         try:
             parsed = parse_presets(launch_opts)
-            filtered = {k: v for k, v in parsed.items() if k in inherited_keys}
+            filtered = {k: v for k, v in parsed.items() if k in MainWindow._INHERITED_LAUNCH_KEYS}
             presets_only = apply_presets("", filtered, winedlloverrides="")
         except ValueError:
             return
@@ -1732,11 +1717,13 @@ class MainWindow(QMainWindow):
     def _load_last_launch_prefs(self) -> tuple[str, str]:
         """The presets chosen last (empty on a first install)."""
         if not _setting_bool(self.settings, "last_launch_opts/has_saved", False):
-            return self._with_default_fps(""), ""
+            return "", ""
         saved = self.settings.value("last_launch_opts/presets", None)
         if saved is not None:
             try:
-                opts = apply_presets(str(saved), winedlloverrides="")  # drops anything not a preset
+                parsed = parse_presets(str(saved))
+                filtered = {k: v for k, v in parsed.items() if k in MainWindow._INHERITED_LAUNCH_KEYS}
+                opts = apply_presets("", filtered, winedlloverrides="")
             except ValueError:
                 opts = ""
         else:  # saved by an older version, one setting per preset
@@ -1744,28 +1731,14 @@ class MainWindow(QMainWindow):
                 key: _setting_bool(self.settings, f"last_launch_opts/{key}", False) for key in _OLD_LAST_PREFS_FLAGS
             }
             state["mh_level"] = _setting_int(self.settings, "last_launch_opts/mh_level", 0)
-            state["mh_fps_limit"] = _setting_int(self.settings, "last_launch_opts/mh_fps_limit", 0)
             state["mh_position"] = str(self.settings.value("last_launch_opts/mh_position", "") or "")
+            filtered = {k: v for k, v in state.items() if k in MainWindow._INHERITED_LAUNCH_KEYS}
             try:
-                opts = apply_presets("", state, winedlloverrides="")
+                opts = apply_presets("", filtered, winedlloverrides="")
             except ValueError:
                 opts = ""
         winedll = str(self.settings.value("last_launch_opts/winedll", "") or "").strip()
-        return self._with_default_fps(opts), winedll
-
-    def _with_default_fps(self, opts: str) -> str:
-        """The frame cap chosen in Settings for new games ("last": whatever the last install used)."""
-        choice = str(self.settings.value(DEFAULT_FPS_KEY, "last") or "last")
-        if choice == "last":
-            return opts
-        from .ui_dialogs.launch_presets_dialog import half_rate, screen_refresh_hz
-
-        hz = screen_refresh_hz(self)
-        value = {"half": half_rate(hz) if hz else 30, "full": hz}.get(choice, int(choice) if choice.isdigit() else 0)
-        try:
-            return apply_presets(opts, winedlloverrides="", frame_rate=value)
-        except ValueError:
-            return opts
+        return opts, winedll
 
     def _reset_add_launch_options(self) -> None:
         opts, winedll = self._load_last_launch_prefs()
@@ -1775,7 +1748,6 @@ class MainWindow(QMainWindow):
 
     def _update_add_presets_summary(self) -> None:
         names = {  # the same plain names the options have in Configure
-            "gamemode": tr("opt.gamemode"),
             "mangohud": tr("opt.mangohud"),
             "prime": tr("presets.short_prime"),
             "wined3d": tr("opt.wined3d"),
@@ -1786,20 +1758,11 @@ class MainWindow(QMainWindow):
             "hide_nvidia_gpu": tr("opt.hide_nvidia_gpu"),
             "vendor_amd": tr("opt.vendor_amd"),
             "descriptor_heap": tr("opt.descriptor_heap"),
-            "dxvk_d3d8": tr("opt.dxvk_d3d8"),
-            "no_d3d11": tr("opt.no_d3d11"),
             "no_ntsync": tr("opt.no_ntsync"),
-            "heap_delay_free": tr("opt.heap_delay_free"),
-            "old_gl_string": tr("opt.old_gl_string"),
-            "integer_scaling": tr("opt.integer_scaling"),
-            "no_xalia": tr("opt.no_xalia"),
         }
         active = list(dict.fromkeys(names[k] for k in active_flags(self._add_launch_options) if k in names))
         turned_off = {"local_shader_cache": tr("presets.short_local_shader_cache_off")}  # on by default
         active += [turned_off[k] for k in turned_off_defaults(self._add_launch_options) if k in turned_off]
-        frame = int(parse_presets(self._add_launch_options).get("frame_rate") or 0)
-        if frame:
-            active.append(tr("presets.short_frame_rate", fps=frame))
         if self._add_winedlloverrides.strip():
             active.append(tr("presets.short_dll"))
         self.lbl_add_presets.setText(tr("add.presets_after", opts=", ".join(active) if active else tr("presets.none")))
@@ -3753,46 +3716,10 @@ class MainWindow(QMainWindow):
     def _open_save_sync_dialog(self) -> None:
         open_save_sync_dialog(self)
 
-    def _open_launch_presets_dialog(
-        self,
-        title: str,
-        kind: str,
-        initial_opts: str,
-        initial_winedll: str,
-        game_obj: object | None = None,
-        is_native_linux: bool = False,
-        parent: QWidget | None = None,
-        mode: str | None = None,
-        proton: str = "",
-        *,
-        proton_picker: QComboBox | None = None,
-        more: Callable[[QWidget, QVBoxLayout, LaunchOptions], None] | None = None,
-    ) -> tuple[str, str] | None:
-        return open_launch_presets_dialog(
-            self,
-            title=title,
-            kind=kind,
-            initial_opts=initial_opts,
-            initial_winedll=initial_winedll,
-            game_obj=game_obj,
-            is_native_linux=is_native_linux,
-            parent=parent,
-            mode=mode,
-            proton=proton,
-            proton_picker=proton_picker,
-            more=more,
-        )
-
     def _open_winetricks_dialog(
         self, kind: str | None = None, obj: object | None = None
     ) -> None:
         open_winetricks_dialog(self, kind=kind, obj=obj)
-
-    def _open_optiscaler_dialog(
-        self, kind: str | None = None, obj: object | None = None, *,
-        on_saved: Callable[[str], None] | None = None,
-    ) -> None:
-        open_optiscaler_dialog(self, kind=kind, obj=obj, on_saved=on_saved)
 
     def _backup_all_saves(self) -> None:
         if _is_wine_game_running():

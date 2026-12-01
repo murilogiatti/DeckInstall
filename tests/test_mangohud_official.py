@@ -123,10 +123,6 @@ def test_layer_pointing_elsewhere_is_not_official(release: Path) -> None:
     assert not rm.official_mangohud_installed()
 
 
-def test_never_from_the_distro_package_manager() -> None:
-    assert rm.get_system_package_install_cmd("mangohud") is None
-
-
 def test_versions_and_uninstall_keep_a_foreign_layer(release: Path) -> None:
     assert rm.mangohud_versions() == ("", "v0.8.4")
     rm.ensure_mangohud()

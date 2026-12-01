@@ -173,7 +173,6 @@ def show_runtime_health(win: MainWindow, data: dict) -> None:
     uses = {
         "7z": tr("runtimes.tool_7z"),
         "innoextract": tr("runtimes.tool_innoextract"),
-        "gamemoderun": tr("runtimes.tool_gamemode"),
     }
     win.lbl_rt_tools.setText("  ·  ".join(
         f"{'✓' if ok else '✗'} {name} ({uses.get(name, '')})" for name, ok in tools.items()

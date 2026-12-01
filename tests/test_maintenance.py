@@ -285,7 +285,7 @@ class MaintenanceTests(unittest.TestCase):
         )
         self.assertEqual(stripped, "")
 
-        # MangoHud position and FPS limit options
+        # MangoHud position options
         opts_l2 = steam_vdf.apply_launch_presets(
             "",
             gamemode=False,
@@ -294,11 +294,9 @@ class MaintenanceTests(unittest.TestCase):
             no_fsync=False,
             mangohud_level=2,
             mangohud_position="bottom-right",
-            mangohud_fps_limit=60,
         )
         self.assertIn("MANGOHUD=1", opts_l2)
         self.assertIn("position=bottom-right", opts_l2)
-        self.assertIn("fps_limit=60", opts_l2)
         self.assertIn("horizontal", opts_l2)
         self.assertNotIn("position=top-center", opts_l2)
 
@@ -310,9 +308,8 @@ class MaintenanceTests(unittest.TestCase):
             no_fsync=False,
             mangohud_level=1,
             mangohud_position="top-left",
-            mangohud_fps_limit=120,
         )
-        self.assertIn("MANGOHUD_CONFIG=preset=1,position=top-left,fps_limit=120", opts_l1)
+        self.assertIn("MANGOHUD_CONFIG=preset=1,position=top-left", opts_l1)
 
         opts_default = steam_vdf.apply_launch_presets(
             opts_l1,
@@ -322,9 +319,8 @@ class MaintenanceTests(unittest.TestCase):
             no_fsync=False,
             mangohud_level=None,
             mangohud_position="top-right",
-            mangohud_fps_limit=40,
         )
-        self.assertIn("MANGOHUD_CONFIG=position=top-right,fps_limit=40", opts_default)
+        self.assertIn("MANGOHUD_CONFIG=position=top-right", opts_default)
 
         opts_reset = steam_vdf.apply_launch_presets(
             opts_default,
@@ -334,18 +330,8 @@ class MaintenanceTests(unittest.TestCase):
             no_fsync=False,
             mangohud_level=None,
             mangohud_position="",
-            mangohud_fps_limit=0,
         )
         self.assertEqual(opts_reset, "MANGOHUD=1 %command%")
-
-        with mock.patch("shutil.which", side_effect=lambda b: "/usr/bin/apt-get" if b == "apt-get" else None):
-            self.assertEqual(
-                runtime_manager.get_system_package_install_cmd("gamemoderun"),
-                ["apt-get", "install", "-y", "gamemode"],
-            )
-            # MangoHud comes from the official build (runtime_manager.ensure_mangohud), never the distro.
-            self.assertIsNone(runtime_manager.get_system_package_install_cmd("mangohud"))
-            self.assertIsNone(runtime_manager.get_system_package_install_cmd("gamescope"))
 
     def test_gpu_presets_and_unverified_prefix_cleanup(self) -> None:
         opts = steam_vdf.apply_launch_presets(

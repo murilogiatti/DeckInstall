@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import shiboken6
 from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -17,7 +15,6 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFormLayout,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLayout,
     QLineEdit,
@@ -34,7 +31,6 @@ from ..external_actions import load_external_launch_presets, save_external_launc
 from ..hardware import Gpu, hardware
 from ..i18n import tr
 from ..launch_presets import (
-    FRAME_RATES,
     HIDE,
     OFF,
     OK,
@@ -49,8 +45,6 @@ from ..modes import feature_note, mode_of_kind
 from ..optiscaler import inspect_optiscaler_state
 from ..runtime_manager import (
     ensure_mangohud,
-    get_system_package_install_cmd,
-    install_system_package,
     official_mangohud_installed,
     system_mangohud_installed,
 )
@@ -76,23 +70,6 @@ from ..vdf_queue import QueuedVdfEdit
 
 if TYPE_CHECKING:
     from ..ui import MainWindow
-
-
-def screen_refresh_hz(widget: QWidget | None) -> int:
-    """The refresh rate of the screen the window is on (120.21 -> 120), 0 when unknown."""
-    screen = widget.screen() if widget is not None else None
-    if screen is None:
-        screen = QGuiApplication.primaryScreen()
-    rate = screen.refreshRate() if screen is not None else 0.0
-    return int(round(rate)) if rate >= 20 else 0
-
-
-def half_rate(hz: int) -> int:
-    """A cap that divides the screen's rate evenly, about half of it (90 -> 45, 60 -> 30, 165 -> 55)."""
-    for divisor in (2, 3, 4):
-        if hz % divisor == 0 and hz // divisor >= 30:
-            return hz // divisor
-    return max(30, hz // 2)
 
 
 def game_proton(win: MainWindow, kind: str, obj: object | None) -> str:
@@ -211,8 +188,6 @@ def build_launch_options(
         lbl.setContentsMargins(20, 0, 0, 4)
         return lbl
 
-    chk_gm = QCheckBox(tr("opt.gamemode"))
-    chk_gm.setChecked(bool(st["gamemode"]))
     chk_mh = QCheckBox(tr("opt.mangohud"))
     chk_mh.setChecked(bool(st["mangohud"]) and not mangohud_note)
     chk_mh.setEnabled(not mangohud_note)
@@ -281,52 +256,13 @@ def build_launch_options(
         "hide_nvidia_gpu": (tr("opt.hide_nvidia_gpu"), tr("opt.hide_nvidia_gpu_hint")),
         "vendor_amd": (tr("opt.vendor_amd"), tr("opt.vendor_amd_hint")),
         "descriptor_heap": (tr("opt.descriptor_heap"), tr("opt.descriptor_heap_hint")),
-        "dxvk_d3d8": (tr("opt.dxvk_d3d8"), tr("opt.dxvk_d3d8_hint")),
-        "no_d3d11": (tr("opt.no_d3d11"), tr("opt.no_d3d11_hint")),
         "no_ntsync": (tr("opt.no_ntsync"), tr("opt.no_ntsync_hint")),
-        "heap_delay_free": (tr("opt.heap_delay_free"), tr("opt.heap_delay_free_hint")),
-        "old_gl_string": (tr("opt.old_gl_string"), tr("opt.old_gl_string_hint")),
-        "integer_scaling": (tr("opt.integer_scaling"), tr("opt.integer_scaling_hint")),
-        "no_xalia": (tr("opt.no_xalia"), tr("opt.no_xalia_hint")),
     }
     toggle_checks: dict[str, QCheckBox] = {}
     for toggle in TOGGLES:
         chk = QCheckBox(toggle_texts[toggle.key][0])
         chk.setChecked(bool(st_all.get(toggle.key)))
         toggle_checks[toggle.key] = chk
-    # Frame cap: one field for every API (DXVK, VKD3D-Proton and MangoHud), with the values of this
-    # screen first (Qt knows its refresh rate on X11, Wayland and gamescope alike).
-    screen_hz = screen_refresh_hz(dlg)
-    frame_combo = QComboBox()
-    frame_combo.addItem(tr("launch.mangohud_fps_unlimited"), 0)
-    if screen_hz:
-        frame_combo.addItem(tr("launch.fps_half_screen", fps=half_rate(screen_hz)), half_rate(screen_hz))
-        frame_combo.addItem(tr("launch.fps_full_screen", fps=screen_hz), screen_hz)
-    for fps_val in FRAME_RATES:
-        frame_combo.addItem(tr("launch.mangohud_fps_value", fps=fps_val), fps_val)
-    frame_combo.addItem(tr("launch.fps_other"), -1)
-    current_rate = int(st_all.get("frame_rate") or 0)
-    frame_idx = frame_combo.findData(current_rate)
-    if frame_idx < 0:  # a value typed by hand: keep it selectable
-        frame_combo.insertItem(frame_combo.count() - 1, tr("launch.mangohud_fps_value", fps=current_rate), current_rate)
-        frame_idx = frame_combo.findData(current_rate)
-    frame_combo.setCurrentIndex(frame_idx)
-    last_frame = {"idx": frame_idx}
-
-    def _on_frame_picked(idx: int) -> None:
-        if frame_combo.itemData(idx) != -1:
-            last_frame["idx"] = idx
-            return
-        value, ok = QInputDialog.getInt(dlg, tr("launch.frame_rate_label"), tr("launch.fps_other_prompt"), 60, 10, 500)
-        if not ok:
-            frame_combo.setCurrentIndex(last_frame["idx"])
-            return
-        found = frame_combo.findData(value)
-        if found < 0:
-            frame_combo.insertItem(frame_combo.count() - 1, tr("launch.mangohud_fps_value", fps=value), value)
-            found = frame_combo.findData(value)
-        frame_combo.setCurrentIndex(found)
-        last_frame["idx"] = found
 
     winedll_lbl = QLabel(tr("launch.winedlloverrides_label"))
     winedll_edit = QLineEdit(winedll_now)
@@ -378,7 +314,7 @@ def build_launch_options(
         worker.start()
 
     checks = {
-        "gamemode": chk_gm, "mangohud": chk_mh, "wined3d": chk_w3d, "no_fsync": chk_fsync,
+        "mangohud": chk_mh, "wined3d": chk_w3d, "no_fsync": chk_fsync,
         "prime": chk_prime, "debug_log": chk_debug, **toggle_checks,
     }
 
@@ -387,7 +323,6 @@ def build_launch_options(
             **{key: chk.isChecked() for key, chk in checks.items()},
             "mh_level": mh_level_combo.currentData(),
             "mh_position": str(mh_pos_combo.currentData() or ""),
-            "frame_rate": max(0, int(frame_combo.currentData() or 0)),
         }
 
     previous = _widget_state()
@@ -453,47 +388,22 @@ def build_launch_options(
             current["lay"].addLayout(extra_row)
         if blocked_note:
             return  # the mode does not use this tool: nothing to install
-        official_mh = bin_name == "mangohud"
-        available = (
-            official_mangohud_installed() or system_mangohud_installed()
-            if official_mh else shutil.which(bin_name) is not None
-        )
+        available = official_mangohud_installed() or system_mangohud_installed()
         if not available:
             warn_row = QWidget()
             warn_lay = QHBoxLayout(warn_row)
             warn_lay.setContentsMargins(20, 0, 0, 4)
             warn_lay.setSpacing(8)
-            warn_lbl = note_label(
-                tr("launch.mangohud_official_missing") if official_mh else tr("launch.missing_bin_warn", bin=bin_name),
-                "WarningText",
-            )
+            warn_lbl = note_label(tr("launch.mangohud_official_missing"), "WarningText")
             warn_lay.addWidget(warn_lbl, 1)
 
             install_btn = QPushButton(tr("launch.btn_install_bin", bin=bin_name))
 
             def _on_install_bin() -> None:
-                if official_mh:
-                    if QMessageBox.question(
-                        dlg, __app_name__, tr("launch.mangohud_official_confirm")
-                    ) == QMessageBox.StandardButton.Yes:
-                        _start_install(_do_install_official_mangohud)
-                    return
-                cmd = get_system_package_install_cmd(bin_name)
-                if not cmd:
-                    QMessageBox.information(
-                        dlg,
-                        __app_name__,
-                        tr("launch.install_bin_manual", cmd=f"<install {bin_name}>"),
-                    )
-                    return
-                ans = QMessageBox.question(
-                    dlg,
-                    __app_name__,
-                    tr("launch.install_bin_confirm", bin=bin_name, cmd="sudo " + " ".join(cmd)),
-                )
-                if ans != QMessageBox.StandardButton.Yes:
-                    return
-                _start_install(lambda: install_system_package(bin_name))
+                if QMessageBox.question(
+                    dlg, __app_name__, tr("launch.mangohud_official_confirm")
+                ) == QMessageBox.StandardButton.Yes:
+                    _start_install(_do_install_official_mangohud)
 
             def _do_install_official_mangohud() -> tuple[bool, str]:
                 try:
@@ -594,17 +504,12 @@ def build_launch_options(
         use_gpu.setVisible(not prime_active)
         gpu_row.addWidget(use_gpu)
     quick.addRow(tr("launch.gpu_label"), gpu_row)
-    frame_combo.setObjectName("gameFps")
-    quick.addRow(tr("launch.frame_rate_label"), frame_combo)
     gpu_choice.currentIndexChanged.connect(lambda: chk_prime.setChecked(bool(gpu_choice.currentData())))
 
     _section(tr("launch.section_performance"))
-    _add_tool_preset(chk_gm, tr("opt.gamemode_hint"), "gamemoderun")
     _add_tool_preset(chk_mh, tr("opt.mangohud_hint"), "mangohud", extra_row=mh_opts_col, blocked_note=mangohud_note)
     mh_level_combo.currentIndexChanged.connect(_sync_preview)
     mh_pos_combo.currentIndexChanged.connect(_sync_preview)
-    frame_combo.activated.connect(_on_frame_picked)
-    frame_combo.currentIndexChanged.connect(_sync_preview)
 
     # Options that depend on the hardware or the Proton: shown, greyed out with the reason, or
     # hidden (another GPU vendor), always judged for the GPU the game runs on.
@@ -720,13 +625,6 @@ def build_launch_options(
                 gpu_choice.setEnabled(True)
                 gpu_idx = gpu_choice.findData(True)
             gpu_choice.setCurrentIndex(gpu_idx)
-            rate = int(state.get("frame_rate") or 0)
-            idx = frame_combo.findData(rate)
-            if idx < 0:
-                idx = frame_combo.count() - 1
-                frame_combo.insertItem(idx, tr("launch.mangohud_fps_value", fps=rate), rate)
-            frame_combo.setCurrentIndex(idx)
-            last_frame["idx"] = idx
             mh_level_combo.setCurrentIndex(max(0, mh_level_combo.findData(state.get("mh_level"))))
             mh_pos_combo.setCurrentIndex(max(0, mh_pos_combo.findData(state.get("mh_position"))))
             chk_dxgi.setChecked(remove_winedlloverride(dll, "dxgi") != dll)

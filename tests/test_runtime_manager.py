@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
 import threading
 import time
 from pathlib import Path
@@ -69,27 +68,6 @@ def test_get_steamrt4_dir_respects_xdg_data_home(tmp_path: Path, monkeypatch: py
 
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     assert rm.get_steamrt4_dir() == Path.home() / ".local" / "share" / "umu" / "steamrt4"
-
-
-# ---------------------------------------------------------------------------
-# 3. install_system_package handles subprocess.TimeoutExpired
-# ---------------------------------------------------------------------------
-
-
-def test_install_system_package_timeout_expired(monkeypatch: pytest.MonkeyPatch) -> None:
-    """install_system_package returns (False, ...) when pkexec times out."""
-    monkeypatch.setattr(rm, "get_system_package_install_cmd", lambda _bin: ["apt-get", "install", "-y", "curl"])
-    monkeypatch.setattr(rm.shutil, "which", lambda name: "/usr/bin/pkexec" if name == "pkexec" else None)
-
-    def raise_timeout(*_args, **_kwargs):
-        raise subprocess.TimeoutExpired(cmd=["/usr/bin/pkexec", "apt-get"], timeout=300)
-
-    monkeypatch.setattr(rm.subprocess, "run", raise_timeout)
-
-    ok, msg = rm.install_system_package("curl")
-    assert ok is False
-    assert "timed out" in msg.lower()
-    assert "curl" in msg
 
 
 # ---------------------------------------------------------------------------

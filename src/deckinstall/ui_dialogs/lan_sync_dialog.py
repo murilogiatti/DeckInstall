@@ -69,7 +69,11 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     layout = QVBoxLayout(dlg)
     layout.setContentsMargins(16, 14, 16, 14)
     layout.setSpacing(10)
-    layout.addWidget(note_label(tr("lan_sync.intro")))
+    intro_lbl = QLabel(tr("lan_sync.intro"))
+    intro_lbl.setWordWrap(True)
+    layout.addWidget(intro_lbl)
+    open_other_lbl = note_label(tr("lan_sync.open_other_hint"), kind="WarningText")
+    layout.addWidget(open_other_lbl)
 
     # --- Card 1: This device (auto-shared on open) ---
     share_card, s_lay, s_top = section_card(tr("lan_sync.card_this_device"))
@@ -141,13 +145,22 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     layout.addLayout(foot)
 
     server_box: list[LanSyncServer | None] = [None]
-    state = {"open": True, "preparing": False, "opened_review": False, "auto_review_scheduled": False}
+    state = {
+        "open": True,
+        "preparing": False,
+        "scanning": False,
+        "opened_review": False,
+        "auto_review_scheduled": False,
+    }
     peers_by_key: dict[str, DiscoveredPeer] = {}
     stats_timer = QTimer(dlg)
     stats_timer.setInterval(300)
+    rescan_timer = QTimer(dlg)
+    rescan_timer.setInterval(6000)
 
     def _stop_server() -> None:
         stats_timer.stop()
+        rescan_timer.stop()
         srv = server_box[0]
         if srv is not None:
             server_box[0] = None
@@ -246,15 +259,18 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     btn_new_code.clicked.connect(_start_share)
 
-    def _scan_peers() -> None:
-        if not state["open"]:
+    def _scan_peers(*, silent: bool = False) -> None:
+        if not state["open"] or state["scanning"] or (silent and state["preparing"]):
             return
+        state["scanning"] = True
         btn_scan.setEnabled(False)
-        lbl_connect_status.setText(tr("lan_sync.scanning"))
+        if not silent:
+            lbl_connect_status.setText(tr("lan_sync.scanning"))
         worker = SteamOpWorker(lambda: discover_peers(timeout=2.0))
         win._track_worker(worker)
 
         def _done(result: object) -> None:
+            state["scanning"] = False
             if not state["open"]:
                 return
             btn_scan.setEnabled(True)
@@ -278,11 +294,21 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                 item.setData(Qt.ItemDataRole.UserRole, key)
                 peers_list.addItem(item)
             btn_forget.setEnabled(False)
-            lbl_connect_status.setText(
-                tr("lan_sync.peers_found", count=len(peers_by_key)) if peers_by_key else tr("lan_sync.peers_none")
-            )
+            if peers_by_key:
+                rescan_timer.stop()
+                if not state["preparing"]:
+                    lbl_connect_status.setText(tr("lan_sync.peers_found", count=len(peers_by_key)))
+            else:
+                empty_item = QListWidgetItem(tr("lan_sync.peers_empty_item"))
+                empty_item.setFlags(Qt.ItemFlag.NoItemFlags)
+                peers_list.addItem(empty_item)
+                if not silent and not state["preparing"]:
+                    lbl_connect_status.setText(tr("lan_sync.peers_none"))
+                if not state["preparing"] and not rescan_timer.isActive():
+                    rescan_timer.start()
 
         def _scan_fail(err: str) -> None:
+            state["scanning"] = False
             if not state["open"]:
                 return
             btn_scan.setEnabled(True)
@@ -291,6 +317,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         worker.finished_ok.connect(_done)
         worker.failed.connect(_scan_fail)
         worker.start()
+
+    rescan_timer.timeout.connect(lambda: _scan_peers(silent=True))
 
     def _on_peer_selected() -> None:
         item = peers_list.currentItem()
@@ -329,11 +357,12 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     peers_list.itemSelectionChanged.connect(_on_peer_selected)
     btn_forget.clicked.connect(_forget_selected)
-    btn_scan.clicked.connect(_scan_peers)
+    btn_scan.clicked.connect(lambda: _scan_peers())
 
     def _connect_and_sync() -> None:
         if state["preparing"]:
             return
+        rescan_timer.stop()
         addr = inp_addr.text().strip()
         code = inp_code.text().strip()
         if ":" not in addr:

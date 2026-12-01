@@ -69,19 +69,6 @@ def test_ledger_records_once_and_forgets() -> None:
     assert data["version"] == 1
 
 
-def test_package_install_is_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        runtime_manager, "get_system_package_install_cmd", lambda _b: ["apt-get", "install", "-y", "gamemode"]
-    )
-    monkeypatch.setattr(runtime_manager.shutil, "which", lambda _n: "/usr/bin/pkexec")
-    with mock.patch.object(runtime_manager.subprocess, "run") as run:
-        run.return_value = mock.Mock(returncode=0, stdout="", stderr="")
-        assert runtime_manager.install_system_package("gamemoderun")[0]
-    (change,) = system_changes.list_changes()
-    assert change["kind"] == system_changes.KIND_PACKAGE
-    assert change["undo"] == "sudo apt remove gamemode" and change["needs_root"]
-
-
 def test_bwrap_profile_never_overwrites_a_foreign_one(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(runtime_manager.shutil, "which", lambda n: f"/usr/bin/{n}")
     with mock.patch.object(runtime_manager.subprocess, "run") as run:

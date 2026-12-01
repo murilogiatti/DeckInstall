@@ -15,7 +15,7 @@ Your game files, prefix and saves stay in place when you switch modes. In Standa
 
 For a managed game, pick another detected `.exe` from **Executable**. DeckInstall saves the choice immediately and automatically queues a shortcut repair when you change the executable from the game's managed Steam shortcut. Close Steam to let DeckInstall apply the queued change. To inspect the game folder, open **More options** and use **Open folder** in **Game files**.
 
-## Proton, GPU and FPS cap
+## Proton and GPU
 
 Choose **Default** or pin an installed Proton build. In Steam mode, Default uses Steam's Proton. In Standalone mode, Default follows the newest UMU-Proton. If an update causes trouble, click **Use previous version** under the prefix details when a previous build is available.
 
@@ -47,7 +47,6 @@ These controls set options for Proton, DXVK, VKD3D-Proton or launch helpers. Har
 
 | Option in the app | Variable or config | When to use it |
 |---|---|---|
-| System performance mode | `gamemoderun` | Asks for the CPU performance governor and higher I/O priority while you play. Needs `gamemoderun` installed. |
 | Show FPS and hardware use *(Standalone only)* | `MANGOHUD=1` | Shows the MangoHud overlay. You can pick the detail level (`Default (MangoHud.conf)` or `1` to `4`) and one of 6 screen positions. Steam mode uses Steam's own overlay instead. |
 | Shader cache for this game *(on by default)* | `PROTON_LOCAL_SHADER_CACHE=1` | Keeps this game's shaders separate to cut down on stutter. Turning it off writes `=0`. |
 | OpenGL instead of Vulkan | `PROTON_USE_WINED3D=1` | For older DirectX games or GPUs without Vulkan. |
@@ -72,7 +71,7 @@ When DeckInstall rewrites a launcher, it drops old GE-Proton variables that UMU-
 
 ### Preferences for the next install
 
-When DeckInstall saves launch preferences in v0.44.0, it remembers only the general settings for the next install. These are system performance mode, MangoHud and its display settings, the FPS cap, the local shader cache and GPU offload. Compatibility workarounds, custom launch text and DLL overrides are excluded from the saved preferences. If you just upgraded and still see a workaround or DLL override from an older version, review the new game's launch options before installing.
+When DeckInstall saves launch preferences, it remembers only the general settings for the next install: MangoHud and its display settings, the local shader cache and GPU offload. Compatibility workarounds, custom launch text and DLL overrides are excluded from the saved preferences.
 
 ## Wine prefix and tools
 

@@ -1,4 +1,4 @@
-"""Launch presets (GameMode, MangoHud, frame cap, PRIME, wined3d, sync, GPU and compatibility switches).
+"""Launch presets (MangoHud, PRIME, wined3d, sync, GPU and compatibility switches).
 
 Every preset is one UMU-Proton 11 (the default Proton) really reads: checked in its `proton` script,
 its protonfixes, wineserver/win32u and the DXVK/VKD3D-Proton DLLs, and in Valve's Proton 11 README
@@ -19,7 +19,6 @@ from .steam_vdf import apply_launch_presets
 
 # Boolean presets, in the order the dialog and the summary show them.
 FLAGS: tuple[str, ...] = (
-    "gamemode",
     "mangohud",
     "prime",
     "wined3d",
@@ -33,7 +32,7 @@ MANGOHUD_LEVELS = (1, 2, 3, 4)
 class Toggle:
     """An on/off preset that is just environment variables (exact tokens, so a custom value the
     user typed, e.g. PROTON_FSR4_UPGRADE=4.0.1, is left alone and the box shows off), or one entry
-    of DXVK_CONFIG (`dxvk`), which shares one variable with the frame cap and the user's own entries."""
+    of DXVK_CONFIG (`dxvk`), which shares one variable with the user's own entries."""
 
     key: str
     tokens: tuple[str, ...]
@@ -55,13 +54,7 @@ TOGGLES: tuple[Toggle, ...] = (
     Toggle("vendor_amd", (), "gpu", dxvk="dxgi.customVendorId=1002"),
     Toggle("descriptor_heap", ("VKD3D_CONFIG=descriptor_heap",), "gpu"),
     # Compatibility
-    Toggle("dxvk_d3d8", ("PROTON_DXVK_D3D8=1",), "compat"),
-    Toggle("no_d3d11", ("PROTON_NO_D3D11=1",), "compat"),
     Toggle("no_ntsync", ("PROTON_NO_NTSYNC=1",), "compat"),
-    Toggle("heap_delay_free", ("PROTON_HEAP_DELAY_FREE=1",), "compat"),
-    Toggle("old_gl_string", ("PROTON_OLD_GL_STRING=1",), "compat"),
-    Toggle("integer_scaling", ("WINE_FULLSCREEN_INTEGER_SCALING=1",), "compat"),
-    Toggle("no_xalia", ("PROTON_USE_XALIA=0",), "compat"),
 )
 TOGGLE_TOKENS = frozenset(tok for toggle in TOGGLES for tok in (*toggle.tokens, *toggle.off_tokens))
 # Variables UMU-Proton 11 does not read (GE-Proton's upscaler upgrades, Wayland, HDR and SDL switches;
@@ -70,14 +63,12 @@ OBSOLETE_KEYS = frozenset({
     "PROTON_DLSS_UPGRADE", "PROTON_FSR3_UPGRADE", "PROTON_FSR4_UPGRADE", "PROTON_FSR4_RDNA3_UPGRADE",
     "PROTON_XESS_UPGRADE", "PROTON_ENABLE_WAYLAND", "PROTON_ENABLE_HDR", "PROTON_PREFER_SDL",
     "PROTON_ENABLE_NVAPI", "DXVK_ENABLE_NVAPI", "PROTON_NO_ESYNC",
+    "DXVK_FRAME_RATE", "VKD3D_FRAME_RATE",
 })
 OBSOLETE_TOKENS = frozenset({"PROTON_FORCE_LARGE_ADDRESS_AWARE=1"})  # =0 still turns it off: kept
-# Frame cap (works in Steam mode too): DXVK reads it from DXVK_CONFIG (DXVK_FRAME_RATE is gone,
-# checked in Proton 11 and UMU-Proton 11), VKD3D-Proton from VKD3D_FRAME_RATE.
-FRAME_RATES = (30, 40, 45, 60, 90, 120, 144)
-_DXVK_FRAME_KEYS = ("dxgi.maxFrameRate", "d3d9.maxFrameRate")
-_DXVK_MANAGED = frozenset((*_DXVK_FRAME_KEYS, *(t.dxvk.split("=", 1)[0] for t in TOGGLES if t.dxvk)))
-_MANAGED_KEYS = ("DXVK_CONFIG", "VKD3D_FRAME_RATE", "DXVK_FRAME_RATE")
+_OBSOLETE_DXVK_KEYS = ("dxgi.maxFrameRate", "d3d9.maxFrameRate")
+_DXVK_MANAGED = frozenset((*_OBSOLETE_DXVK_KEYS, *(t.dxvk.split("=", 1)[0] for t in TOGGLES if t.dxvk)))
+_MANAGED_KEYS = ("DXVK_CONFIG",)
 FLAGS = FLAGS + tuple(toggle.key for toggle in TOGGLES)
 _DEFAULT_ON = frozenset(toggle.key for toggle in TOGGLES if toggle.off_tokens)
 
@@ -150,11 +141,11 @@ def availability(key: str, gpu: Any, profile: Any, proton: str = "") -> tuple[st
     return OK, ""
 
 
-def recommend(profile: Any, proton: str = "", frame_rate: int = 0) -> dict[str, Any]:
+def recommend(profile: Any, proton: str = "") -> dict[str, Any]:
     """The presets this computer benefits from, as changes to apply (never turns anything off).
 
     Hybrid laptop: the game goes to the dedicated GPU. Upscalers are OptiScaler's (per game), not a
-    preset. The frame cap is the user's choice (it depends on the screen and the battery), never here.
+    preset.
     """
     changes: dict[str, Any] = {}
     dedicated = profile.dedicated if profile is not None else None
@@ -186,7 +177,6 @@ def parse_presets(opts: str) -> dict[str, Any]:
 
     mh_level = 0
     mh_position = ""
-    mh_fps_limit = 0
     for tok in tokens_list:
         if tok.startswith("MANGOHUD_CONFIG="):
             val = tok.split("=", 1)[1]
@@ -203,32 +193,13 @@ def parse_presets(opts: str) -> dict[str, Any]:
             for part_s in parts:
                 if part_s.startswith("position="):
                     mh_position = part_s.split("=", 1)[1].strip()
-                elif part_s.startswith("fps_limit="):
-                    try:
-                        parsed_fps = int(part_s.split("=", 1)[1].strip())
-                        if parsed_fps > 0:
-                            mh_fps_limit = parsed_fps
-                    except ValueError:
-                        pass
 
     winedll_from_tokens = ""
-    frame_rates: dict[str, int] = {}
     dxvk = _dxvk_entries(tokens_list)
     for tok in tokens_list:
         key, _, value = tok.partition("=")
         if key == "WINEDLLOVERRIDES":
             winedll_from_tokens = value
-        elif key in ("VKD3D_FRAME_RATE", "DXVK_FRAME_RATE") and value.isdigit():
-            frame_rates[key] = int(value)
-    for entry in dxvk:
-        key, _, value = entry.partition("=")
-        if key == "dxgi.maxFrameRate" and value.isdigit():
-            frame_rates["dxvk"] = int(value)
-    # The cap, wherever it is written (DXVK_FRAME_RATE and MangoHud's fps_limit: older versions).
-    frame_rate = next(
-        (frame_rates[k] for k in ("dxvk", "VKD3D_FRAME_RATE", "DXVK_FRAME_RATE") if frame_rates.get(k)),
-        mh_fps_limit,
-    )
     toggles = {
         toggle.key: (
             (toggle.dxvk in dxvk) if toggle.dxvk
@@ -241,11 +212,9 @@ def parse_presets(opts: str) -> dict[str, Any]:
     return {
         "tokens_list": tokens_list,
         "tokens_now": tokens_now,
-        "gamemode": "gamemoderun" in tokens_now,
         "mangohud": "MANGOHUD=1" in tokens_now or "mangohud" in tokens_list[:command_idx],
         "mh_level": mh_level,
         "mh_position": mh_position,
-        "mh_fps_limit": mh_fps_limit,
         "prime": (
             "__NV_PRIME_RENDER_OFFLOAD=1" in tokens_now
             or "__GLX_VENDOR_LIBRARY_NAME=nvidia" in tokens_now
@@ -255,7 +224,6 @@ def parse_presets(opts: str) -> dict[str, Any]:
         "no_fsync": "PROTON_NO_FSYNC=1" in tokens_now,
         "debug_log": "UMU_LOG=1" in tokens_now or "PROTON_LOG=1" in tokens_now,
         "winedll": winedll_from_tokens,
-        "frame_rate": frame_rate,
         "dxvk_custom": [e for e in dxvk if e.partition("=")[0] not in _DXVK_MANAGED],
         **toggles,
     }
@@ -281,8 +249,7 @@ def apply_presets(
         return bool(merged.get(key))
 
     level = merged.get("mh_level")
-    frame = merged.get("frame_rate")
-    frame = frame if isinstance(frame, int) and frame > 0 else 0
+
     def toggle_tokens(toggle: Toggle) -> tuple[str, ...]:
         if not toggle.off_tokens:
             return toggle.tokens if flag(toggle.key) else ()
@@ -290,19 +257,15 @@ def apply_presets(
         return toggle.tokens if merged.get(toggle.key, True) else toggle.off_tokens
 
     extra = [tok for toggle in TOGGLES if windows for tok in toggle_tokens(toggle)]
-    # One DXVK_CONFIG: the user's own entries (always from `opts`), then the cap and DXVK toggles.
+    # One DXVK_CONFIG: the user's own entries (always from `opts`), then managed DXVK toggles.
     dxvk = list(parse_presets(opts)["dxvk_custom"])
     if windows:
-        if frame:
-            dxvk += [f"{key}={frame}" for key in _DXVK_FRAME_KEYS]
         dxvk += [toggle.dxvk for toggle in TOGGLES if toggle.dxvk and flag(toggle.key)]
     if dxvk:
         extra.append("DXVK_CONFIG=" + ";".join(dxvk))
-    if windows and frame:
-        extra.append(f"VKD3D_FRAME_RATE={frame}")
     return apply_launch_presets(
         opts,
-        gamemode=flag("gamemode"),
+        gamemode=None,
         mangohud=flag("mangohud"),
         wined3d=windows and flag("wined3d"),
         no_fsync=windows and flag("no_fsync"),
@@ -310,7 +273,6 @@ def apply_presets(
         mangohud_level=level if isinstance(level, int) and level in MANGOHUD_LEVELS else None,
         prime_offload=flag("prime"),
         mangohud_position=str(merged.get("mh_position") or ""),
-        mangohud_fps_limit=frame or None,  # one cap: MangoHud also covers Vulkan/OpenGL games
         prime_vendor=prime_vendor(),
         debug_log=flag("debug_log"),
         extra_envs=extra,
@@ -320,9 +282,14 @@ def apply_presets(
 
 
 def migrate_launch_options(opts: str) -> str:
-    """Rewrite options saved by older versions: drop what UMU-Proton does not read (OBSOLETE_KEYS)
-    and move the frame cap from DXVK_FRAME_RATE (no longer read) to DXVK_CONFIG. Anything else is kept."""
-    markers = (*OBSOLETE_TOKENS, *(f"{key}=" for key in OBSOLETE_KEYS), "DXVK_FRAME_RATE=")
+    """Rewrite options saved by older versions: drop obsolete keys and legacy frame caps.
+    Anything else is kept."""
+    markers = (
+        *OBSOLETE_TOKENS,
+        *(f"{key}=" for key in OBSOLETE_KEYS),
+        *(f"{key}=" for key in _OBSOLETE_DXVK_KEYS),
+        "fps_limit=",
+    )
     if not any(marker in opts for marker in markers):
         return opts
     try:
@@ -333,11 +300,12 @@ def migrate_launch_options(opts: str) -> str:
 
 def prime_vendor() -> str:
     """How to send a game to the other GPU here: "nvidia" (PRIME offload), or "mesa" (DRI_PRIME)
-    on a hybrid machine without NVIDIA (AMD + AMD, Intel + AMD, Intel + Intel Arc)."""
-    from .runtime_manager import detect_gpu_profile
+    on a hybrid machine whose dedicated GPU is not NVIDIA (AMD + AMD, Intel + AMD, Intel + Arc)."""
+    from .hardware import hardware
 
-    gpu = detect_gpu_profile()
-    return "mesa" if gpu.is_hybrid and not gpu.has_nvidia else "nvidia"
+    profile = hardware()
+    dedicated = profile.dedicated
+    return "mesa" if (dedicated is not None and dedicated.vendor != "nvidia") else "nvidia"
 
 
 def active_flags(opts: str) -> list[str]:

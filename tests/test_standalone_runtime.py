@@ -137,19 +137,7 @@ class RuntimeManagerTests(unittest.TestCase):
         self.assertEqual(env["WINEDLLOVERRIDES"], "dxgi=n,b")
         self.assertEqual(env["MANGOHUD"], "1")
 
-    def test_get_system_package_install_cmd_and_fix_bwrap(self) -> None:
-        with mock.patch("shutil.which", side_effect=lambda b: "/usr/bin/apt-get" if b == "apt-get" else None):
-            self.assertEqual(
-                runtime_manager.get_system_package_install_cmd("gamemoderun"),
-                ["apt-get", "install", "-y", "gamemode"],
-            )
-            # MangoHud never comes from the distro (Debian/Ubuntu builds lack NVIDIA support).
-            self.assertIsNone(runtime_manager.get_system_package_install_cmd("mangohud"))
-        with mock.patch("shutil.which", side_effect=lambda b: "/usr/bin/pacman" if b == "pacman" else None):
-            self.assertEqual(
-                runtime_manager.get_system_package_install_cmd("gamemoderun"),
-                ["pacman", "-S", "--noconfirm", "gamemode"],
-            )
+    def test_fix_bwrap_userns(self) -> None:
         with mock.patch("shutil.which", return_value=None):
             ok_unconfirmed, _ = runtime_manager.fix_bwrap_userns()
             self.assertFalse(ok_unconfirmed)

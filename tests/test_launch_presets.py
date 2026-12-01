@@ -17,7 +17,7 @@ from deckinstall import launch_presets as lp  # noqa: E402
 
 FULL = (
     "PROTON_NO_FSYNC=1 PROTON_LOCAL_SHADER_CACHE=1 PROTON_NO_NTSYNC=1 "
-    "MANGOHUD=1 MANGOHUD_CONFIG=preset=3,position=top-left,fps_limit=60 "
+    "MANGOHUD=1 MANGOHUD_CONFIG=preset=3,position=top-left "
     "gamemoderun %command% -dx11"
 )
 
@@ -26,10 +26,11 @@ def test_reapply_keeps_presets_and_custom_args() -> None:
     once = lp.apply_presets(FULL)
     assert lp.apply_presets(once) == once  # idempotent
     st = lp.parse_presets(once)
-    assert st["gamemode"] and st["mangohud"] and st["no_fsync"] and st["local_shader_cache"] and st["no_ntsync"]
-    assert (st["mh_level"], st["mh_position"], st["mh_fps_limit"]) == (3, "top-left", 60)
+    assert st["mangohud"] and st["no_fsync"] and st["local_shader_cache"] and st["no_ntsync"]
+    assert (st["mh_level"], st["mh_position"]) == (3, "top-left")
+    assert "gamemoderun" in once  # manual wrapper preserved untouched
     assert once.endswith("%command% -dx11")
-    assert lp.active_flags(once) == ["gamemode", "mangohud", "no_fsync", "no_ntsync"]  # cache: on in every game
+    assert lp.active_flags(once) == ["mangohud", "no_fsync", "no_ntsync"]  # cache: on in every game
 
 
 def test_shader_cache_is_on_by_default() -> None:
@@ -50,7 +51,7 @@ def test_variables_umu_proton_does_not_read_are_dropped() -> None:
            "PROTON_PREFER_SDL=1 PROTON_ENABLE_NVAPI=1 DXVK_ENABLE_NVAPI=1 PROTON_NO_ESYNC=1 "
            "PROTON_FORCE_LARGE_ADDRESS_AWARE=1 CUSTOM=1 %command%")
     assert lp.migrate_launch_options(old) == "CUSTOM=1 PROTON_LOCAL_SHADER_CACHE=1 %command%"
-    assert lp.apply_presets(old, gamemode=True) == "CUSTOM=1 PROTON_LOCAL_SHADER_CACHE=1 gamemoderun %command%"
+    assert lp.apply_presets(old, mangohud=True) == "CUSTOM=1 MANGOHUD=1 PROTON_LOCAL_SHADER_CACHE=1 %command%"
     keep = "PROTON_FORCE_LARGE_ADDRESS_AWARE=0 %command%"
     assert lp.migrate_launch_options(keep) == keep
 
@@ -59,12 +60,12 @@ def test_changes_override_state() -> None:
     out = lp.apply_presets(FULL, mangohud=False, wined3d=True)
     st = lp.parse_presets(out)
     assert not st["mangohud"] and "MANGOHUD_CONFIG" not in out
-    assert st["wined3d"] and st["gamemode"]
+    assert st["wined3d"] and "gamemoderun" in out
 
 
 def test_native_linux_drops_proton_only_presets() -> None:
     out = lp.apply_presets(FULL, native_linux=True)
-    assert lp.active_flags(out) == ["gamemode", "mangohud"]
+    assert lp.active_flags(out) == ["mangohud"]
 
 
 def test_winedlloverrides_handling() -> None:
@@ -74,8 +75,8 @@ def test_winedlloverrides_handling() -> None:
 
 
 def test_legacy_lsfg_tokens_are_left_alone() -> None:
-    out = lp.apply_presets("ENABLE_LSFG=1 lsfg-vk %command%", gamemode=True)
-    assert "ENABLE_LSFG=1" in out and "lsfg-vk" in out and "gamemoderun" in out
+    out = lp.apply_presets("ENABLE_LSFG=1 lsfg-vk %command%", mangohud=True)
+    assert "ENABLE_LSFG=1" in out and "lsfg-vk" in out and "MANGOHUD=1" in out
 
 
 def test_install_form_has_one_presets_button_with_summary(tmp_path: Path) -> None:
@@ -100,11 +101,11 @@ def test_install_form_has_one_presets_button_with_summary(tmp_path: Path) -> Non
         assert win.lbl_add_presets.text() == tr("add.presets_after", opts=tr("presets.none"))
         assert not hasattr(win, "btn_add_launch_adv")  # changed later in Configure, never twice
 
-        win._add_launch_options = "gamemoderun MANGOHUD=1 %command%"  # what was used last
+        win._add_launch_options = "MANGOHUD=1 %command%"  # what was used last
         win._update_add_presets_summary()
-        assert win.lbl_add_presets.text() == tr("add.presets_after", opts=f"{tr('opt.gamemode')}, {tr('opt.mangohud')}")
+        assert win.lbl_add_presets.text() == tr("add.presets_after", opts=tr("opt.mangohud"))
         opts, dll = win._resolve_add_launch_options()
-        assert "gamemoderun" in opts and "MANGOHUD=1" in opts and dll == ""
+        assert "MANGOHUD=1" in opts and dll == ""
         win._add_launch_options = "PROTON_LOCAL_SHADER_CACHE=0 %command%"  # the default turned off shows
         win._update_add_presets_summary()
         assert win.lbl_add_presets.text() == tr("add.presets_after", opts=tr("presets.short_local_shader_cache_off"))
@@ -121,17 +122,16 @@ def test_toggle_presets_round_trip_and_keep_custom_values() -> None:
     from deckinstall.launch_presets import TOGGLES, apply_presets, parse_presets
 
     every = {toggle.key: True for toggle in TOGGLES}
-    opts = apply_presets("CUSTOM=1 %command% -dx11", every, winedlloverrides="", frame_rate=60)
+    opts = apply_presets("CUSTOM=1 %command% -dx11", every, winedlloverrides="")
     state = parse_presets(opts)
     assert all(state[toggle.key] for toggle in TOGGLES)
-    assert state["frame_rate"] == 60 and "VKD3D_FRAME_RATE=60" in opts
     assert opts.startswith("CUSTOM=1 ") and opts.endswith("%command% -dx11")
-    off = apply_presets(opts, {key: False for key in every}, winedlloverrides="", frame_rate=0)
+    off = apply_presets(opts, {key: False for key in every}, winedlloverrides="")
     # turning them off leaves nothing behind but the default-on shader cache's =0
     assert off == "CUSTOM=1 PROTON_LOCAL_SHADER_CACHE=0 %command% -dx11"
     hand = "VKD3D_CONFIG=dxr %command%"  # a value typed by hand is not ours to drop
     assert apply_presets(hand) == "VKD3D_CONFIG=dxr PROTON_LOCAL_SHADER_CACHE=1 %command%" and not parse_presets(hand)["descriptor_heap"]
-    native = apply_presets("", every, winedlloverrides="", native_linux=True, frame_rate=60)
+    native = apply_presets("", every, winedlloverrides="", native_linux=True)
     assert native == ""  # Proton-only presets never reach a native Linux game
 
 
@@ -219,30 +219,48 @@ def test_presets_window_follows_the_gpu_the_game_runs_on() -> None:
         app.processEvents()
 
 
-def test_frame_cap_uses_what_proton_reads_and_one_dxvk_config() -> None:
+def test_dxvk_config_preserves_custom_entries_and_toggles() -> None:
     from deckinstall.launch_presets import apply_presets, migrate_launch_options, parse_presets
 
     mine = "DXVK_CONFIG='dxgi.syncInterval=0' %command% -dx11"
-    opts = apply_presets(mine, {}, winedlloverrides="", frame_rate=45, vendor_amd=True)
+    opts = apply_presets(mine, {}, winedlloverrides="", vendor_amd=True)
     assert opts == (
-        "PROTON_LOCAL_SHADER_CACHE=1 DXVK_CONFIG='dxgi.syncInterval=0;dxgi.maxFrameRate=45;d3d9.maxFrameRate=45;dxgi.customVendorId=1002' "
-        "VKD3D_FRAME_RATE=45 %command% -dx11"
-    )  # DXVK_FRAME_RATE is gone from DXVK: Proton 11 and GE-Proton 11 read only DXVK_CONFIG
+        "PROTON_LOCAL_SHADER_CACHE=1 DXVK_CONFIG='dxgi.syncInterval=0;dxgi.customVendorId=1002' %command% -dx11"
+    )
     state = parse_presets(opts)
-    assert state["frame_rate"] == 45 and state["vendor_amd"] and state["dxvk_custom"] == ["dxgi.syncInterval=0"]
-    assert apply_presets(opts, frame_rate=0, vendor_amd=False) == (
+    assert state["vendor_amd"] and state["dxvk_custom"] == ["dxgi.syncInterval=0"]
+    assert apply_presets(opts, vendor_amd=False) == (
         "PROTON_LOCAL_SHADER_CACHE=1 DXVK_CONFIG=dxgi.syncInterval=0 %command% -dx11"
     )
-    assert "fps_limit=60" in apply_presets("MANGOHUD=1 %command%", frame_rate=60)  # one cap, MangoHud too
-    old = "PROTON_ENABLE_NVAPI=1 DXVK_ENABLE_NVAPI=1 DXVK_FRAME_RATE=40 gamemoderun %command% -x"
-    assert migrate_launch_options(old) == (
-        "PROTON_LOCAL_SHADER_CACHE=1 DXVK_CONFIG='dxgi.maxFrameRate=40;d3d9.maxFrameRate=40' VKD3D_FRAME_RATE=40 "
-        "gamemoderun %command% -x"
-    )
+    old = "PROTON_ENABLE_NVAPI=1 DXVK_ENABLE_NVAPI=1 gamemoderun %command% -x"
+    assert migrate_launch_options(old) == "PROTON_LOCAL_SHADER_CACHE=1 gamemoderun %command% -x"
     assert migrate_launch_options("gamemoderun %command%") == "gamemoderun %command%"
+    old_cap = (
+        "DXVK_CONFIG='dxgi.syncInterval=0;dxgi.maxFrameRate=60;d3d9.maxFrameRate=60' "
+        "VKD3D_FRAME_RATE=60 DXVK_FRAME_RATE=60 MANGOHUD=1 MANGOHUD_CONFIG=fps_limit=60 %command%"
+    )
+    migrated = migrate_launch_options(old_cap)
+    assert "maxFrameRate" not in migrated and "VKD3D_FRAME_RATE" not in migrated
+    assert "DXVK_FRAME_RATE" not in migrated and "fps_limit=" not in migrated
+    assert "dxgi.syncInterval=0" in migrated and "MANGOHUD=1" in migrated
 
 
-def test_half_the_screen_divides_its_rate() -> None:
-    from deckinstall.ui_dialogs.launch_presets_dialog import half_rate
+def test_load_last_launch_prefs_strips_removed_fps_and_gamemode() -> None:
+    from types import SimpleNamespace
 
-    assert [half_rate(hz) for hz in (60, 90, 120, 144, 165)] == [30, 45, 60, 72, 55]
+    from deckinstall.ui import MainWindow
+
+    saved = {
+        "last_launch_opts/has_saved": True,
+        "last_launch_opts/presets": (
+            'DXVK_CONFIG="dxgi.maxFrameRate=40;d3d9.maxFrameRate=40" '
+            "VKD3D_FRAME_RATE=40 MANGOHUD=1 gamemoderun %command%"
+        ),
+    }
+    fake_win = SimpleNamespace(settings=SimpleNamespace(value=saved.get))
+    opts, dll = MainWindow._load_last_launch_prefs(fake_win)  # type: ignore[arg-type]
+    assert dll == ""
+    assert "MANGOHUD=1" in opts
+    assert "gamemoderun" not in opts
+    assert "VKD3D_FRAME_RATE" not in opts
+    assert "maxFrameRate" not in opts

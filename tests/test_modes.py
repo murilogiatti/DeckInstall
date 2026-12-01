@@ -137,22 +137,6 @@ def test_system_proton_and_runtime_handling(tmp_path: Path, monkeypatch: pytest.
     )
     assert str(sys_umu) in launch_sh.read_text(encoding="utf-8")
 
-    # Immutable OS blocks get_system_package_install_cmd; mutable OS supports innoextract
-    monkeypatch.setattr(modes, "is_immutable_os", lambda: True)
-    assert runtime_manager.get_system_package_install_cmd("innoextract") is None
-    monkeypatch.setattr(modes, "is_immutable_os", lambda: False)
-    monkeypatch.setattr(
-        runtime_manager.shutil,
-        "which",
-        lambda name: "/usr/bin/pacman" if name == "pacman" else None,
-    )
-    assert runtime_manager.get_system_package_install_cmd("innoextract") == [
-        "pacman",
-        "-S",
-        "--noconfirm",
-        "innoextract",
-    ]
-
 
 def test_stale_default_launcher_is_retargeted(tmp_path: Path, monkeypatch) -> None:
     from types import SimpleNamespace

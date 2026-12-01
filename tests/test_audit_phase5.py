@@ -113,9 +113,9 @@ def test_gameinfo_cache_key_includes_root_and_detects_utf16_dlls(tmp_path: Path)
 
 
 def test_launch_presets_exact_mangohud_preset_and_app_updater_closes_response(tmp_path: Path) -> None:
-    st10 = launch_presets.parse_presets("MANGOHUD=1 MANGOHUD_CONFIG=preset=10,fps_limit=60 %command%")
+    st10 = launch_presets.parse_presets("MANGOHUD=1 MANGOHUD_CONFIG=preset=10,position=top-right %command%")
     assert st10["mh_level"] == 0
-    assert st10["mh_fps_limit"] == 60
+    assert st10["mh_position"] == "top-right"
 
     st3 = launch_presets.parse_presets("MANGOHUD=1 MANGOHUD_CONFIG=preset=1 MANGOHUD_CONFIG=preset=3,position=top-left %command%")
     assert st3["mh_level"] == 3

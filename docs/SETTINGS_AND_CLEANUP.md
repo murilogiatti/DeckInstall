@@ -20,7 +20,7 @@ The **Components** card shows what is installed. Hover over a component name for
 | umu-run and Steam Runtime | Starts Standalone games in Valve's runtime container. DeckInstall uses a system `umu-run` if it finds one on your `PATH`. |
 | MangoHud | Shows FPS and hardware usage for Standalone games. |
 | OptiScaler | Shows whether the shared package is installed. DeckInstall downloads it when you first install OptiScaler on a game. Use [Configure a game and its Wine prefix](CONFIGURE_GAME.md#optiscaler-dlss-fsr-xess) for per-game options. |
-| System tools | Shows whether optional helpers are available. `7z` or `7zz` unpacks OptiScaler, `innoextract` unpacks GOG offline installers, and `gamemoderun` enables system performance mode. |
+| System tools | Shows whether optional helpers are available. `7z` or `7zz` unpacks OptiScaler and `innoextract` unpacks GOG offline installers. |
 
 Use **Download** to install missing Standalone components and **Updates** to update installed ones. Use **Remove…** on a component row to review the packages available for removal. On SteamOS, DeckInstall uses Steam mode and disables the download controls for UMU-Proton, `umu-run` and MangoHud.
 
@@ -30,7 +30,7 @@ In **Preferences**, choose a **Theme** of Auto, Dark or Light. Auto follows the 
 
 Set **Interface size** to Automatic, 100% or 125%. Automatic uses 125% in SteamOS Gaming Mode. Restart DeckInstall to apply the change. The scale applies to DeckInstall's interface.
 
-**Default FPS cap for new games** sets the starting cap for a new install. Add a **SteamGridDB API key** to use **Artwork** or **Fetch missing artwork** in the Library. DeckInstall saves the key in `~/.config/DeckInstall/steamgriddb.key` with `0600` permissions and keeps it out of the game environment.
+Add a **SteamGridDB API key** to use **Artwork** or **Fetch missing artwork** in the Library. DeckInstall saves the key in `~/.config/DeckInstall/steamgriddb.key` with `0600` permissions and keeps it out of the game environment.
 
 In **System**, check the selected Steam installation (native or Flatpak) and use **Re-detect Steam** if it changes. Set `DECKINSTALL_STEAM_ROOT` to choose a specific installation. If several Steam accounts are available, use **Steam account** to choose where shortcuts and artwork go.
 
@@ -58,7 +58,7 @@ For Steam-to-Steam streaming, enable **Remote Play** in Steam on the host. Open 
 
 For Standalone games or a mix of Steam and Standalone games, run Sunshine on the gaming PC and Moonlight on the device you play from. Add the game or use the Desktop entry in Sunshine, then pair Moonlight with the host and choose the entry to stream.
 
-DeckInstall v0.44.0 has an internal helper for Sunshine or Apollo and Moonlight. It can detect native and Flatpak installations and write DeckInstall-managed entries to Sunshine's `apps.json` while preserving other entries. It backs up the existing file as `apps.json.bak`. Set up games in Sunshine's web interface for this release. See [Moonlight connects but the Wayland stream is blank](TROUBLESHOOTING.md#moonlight-connects-but-the-wayland-stream-is-blank) if the host has capture trouble.
+Set up Standalone games in Sunshine's web interface and connect from Moonlight. See [Moonlight connects but the Wayland stream is blank](TROUBLESHOOTING.md#moonlight-connects-but-the-wayland-stream-is-blank) if the host has capture trouble.
 
 ## Remove DeckInstall from this PC
 

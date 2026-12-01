@@ -134,19 +134,22 @@ def test_clean_child_env_drops_appimage_paths() -> None:
 
 
 def test_prime_preset_follows_the_gpus(monkeypatch: pytest.MonkeyPatch) -> None:
-    from deckinstall import launch_presets, runtime_manager
+    from deckinstall import hardware, launch_presets
 
-    def profile(nvidia: bool) -> runtime_manager.GpuProfile:
-        return runtime_manager.GpuProfile(
-            has_nvidia=nvidia, has_amd=True, has_intel=False, is_hybrid=True, is_wayland=False,
-            nvidia_driver_present=nvidia,
+    igpu = hardware.Gpu("amd", "amdgpu", "0000:06:00.0", "Vega", True, True, "gcn", 512)
+    amd_dgpu = hardware.Gpu("amd", "amdgpu", "0000:01:00.0", "RX 7600", False, False, "rdna3", 8192)
+    nv_dgpu = hardware.Gpu("nvidia", "nvidia", "0000:01:00.0", "RTX 3050", False, False, "rtx", 4096)
+
+    def profile(nvidia: bool) -> hardware.HardwareProfile:
+        return hardware.HardwareProfile(
+            "amd", "Ryzen", "", (nv_dgpu if nvidia else amd_dgpu, igpu), "wayland", "595.99" if nvidia else ""
         )
 
-    monkeypatch.setattr(runtime_manager, "detect_gpu_profile", lambda: profile(False))
+    monkeypatch.setattr(hardware, "hardware", lambda: profile(False))
     opts = launch_presets.apply_presets("", {"prime": True})
     assert opts == "DRI_PRIME=1 PROTON_LOCAL_SHADER_CACHE=1 %command%"
     assert launch_presets.parse_presets(opts)["prime"]
-    monkeypatch.setattr(runtime_manager, "detect_gpu_profile", lambda: profile(True))
+    monkeypatch.setattr(hardware, "hardware", lambda: profile(True))
     opts = launch_presets.apply_presets(opts, {"prime": True})
     assert "DRI_PRIME" not in opts and "__NV_PRIME_RENDER_OFFLOAD=1" in opts
 

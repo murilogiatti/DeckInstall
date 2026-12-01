@@ -311,7 +311,8 @@ def _translate(stmts: list[ast.stmt], game_dir: Path | None, out: list[Fix]) -> 
         elif name == "protontricks" and isinstance(args[0], str) and _VERB.match(args[0]):
             out.append(Fix("advanced", f"winetricks {args[0]}", "umu"))  # UMU-Proton does it itself
         elif name == "set_environment" and len(args) == 2 and _ENV_KEY.match(str(args[0])):
-            out.append(Fix("env", f"{args[0]}={args[1]}", "umu"))
+            if str(args[0]) != "PROTON_NO_ESYNC":  # Proton 11 dropped esync; launch_presets strips it
+                out.append(Fix("env", f"{args[0]}={args[1]}", "umu"))
         elif name == "append_argument" and isinstance(args[0], str):
             out.append(Fix("arg", args[0], "umu"))
         elif name == "winedll_override" and len(args) == 2 and isinstance(args[0], str):
@@ -319,7 +320,7 @@ def _translate(stmts: list[ast.stmt], game_dir: Path | None, out: list[Fix]) -> 
         elif name == "disable_fsync":
             out.append(Fix("env", "PROTON_NO_FSYNC=1", "umu"))
         elif name == "disable_esync":
-            out.append(Fix("env", "PROTON_NO_ESYNC=1", "umu"))
+            continue  # Proton 11 dropped esync; no longer applicable
         elif name == "disable_nvapi":
             out.append(Fix("env", "PROTON_DISABLE_NVAPI=1", "umu"))
         elif name == "set_cpu_topology_limit" and isinstance(args[0], int):

@@ -427,18 +427,16 @@ def _show(
     btn_select_none = QPushButton(tr("optiscaler_bulk.btn_select_none"))
     btn_update = QPushButton(tr("proton_bulk.btn_update"))
     btn_update.setObjectName("primaryBtn")
-    btn_update_all = QPushButton(tr("proton_bulk.btn_update_all"))
     btn_previous = QPushButton(tr("configure.btn_previous_proton"))
     btn_previous.setToolTip(tr("proton_bulk.btn_previous_tip"))
     btn_orphans = QPushButton(tr("proton_bulk.btn_clean_orphans", count=len(orphans)))
     btn_orphans.setVisible(bool(orphans))
     btn_close = QPushButton(tr("proton_bulk.btn_close"))
-    lay.addLayout(dialog_footer(btn_update_all, btn_update, left=(btn_select_all, btn_select_none)))
+    lay.addLayout(dialog_footer(btn_update, left=(btn_select_all, btn_select_none)))
     lay.addLayout(dialog_footer(btn_close, left=(btn_previous, btn_orphans)))
     actions = (
         cmb_target,
         btn_update,
-        btn_update_all,
         btn_previous,
         btn_orphans,
         btn_select_all,
@@ -451,7 +449,6 @@ def _show(
     dlg.cmb_target = cmb_target  # type: ignore[attr-defined]
     dlg.tbl = tbl  # type: ignore[attr-defined]
     dlg.btn_update = btn_update  # type: ignore[attr-defined]
-    dlg.btn_update_all = btn_update_all  # type: ignore[attr-defined]
     dlg.lbl_status = lbl_status  # type: ignore[attr-defined]
 
     def _checked() -> list[ProtonRow]:
@@ -752,7 +749,6 @@ def _show(
     btn_select_all.clicked.connect(lambda: _set_all(Qt.CheckState.Checked))
     btn_select_none.clicked.connect(lambda: _set_all(Qt.CheckState.Unchecked))
     btn_update.clicked.connect(lambda: _update(_checked()))
-    btn_update_all.clicked.connect(lambda: _update(list(current)))
     btn_previous.clicked.connect(_previous)
     btn_orphans.clicked.connect(_clean_orphans)
     dlg.exec()

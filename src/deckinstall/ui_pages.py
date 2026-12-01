@@ -691,8 +691,7 @@ def update_sgdb_state(win: MainWindow) -> None:
 
 
 def build_settings_page(win: MainWindow) -> QWidget:
-    """Settings > General: preferences (look, new games, artwork) and the system (Steam, this PC, the app)."""
-    from .ui import DEFAULT_FPS_KEY  # ui imports this module
+    """Settings > General: preferences (look, artwork) and the system (Steam, this PC, the app)."""
     from .ui_scale import SCALE_KEY
 
     page, layout = section_page()
@@ -723,26 +722,6 @@ def build_settings_page(win: MainWindow) -> QWidget:
 
     win.scale_combo.currentIndexChanged.connect(_on_scale_changed)
 
-    # New games: the frame cap they start with (Configure can change it per game later).
-    win.default_fps_combo = QComboBox()
-    for label, data in (
-        (tr("settings.fps_last"), "last"),
-        (tr("launch.mangohud_fps_unlimited"), "0"),
-        (tr("settings.fps_half"), "half"),
-        (tr("settings.fps_full"), "full"),
-        *((tr("launch.mangohud_fps_value", fps=fps), str(fps)) for fps in (30, 40, 45, 60)),
-    ):
-        win.default_fps_combo.addItem(label, data)
-    fidx = win.default_fps_combo.findData(str(win.settings.value(DEFAULT_FPS_KEY, "last") or "last"))
-    win.default_fps_combo.setCurrentIndex(max(0, fidx))
-    win.default_fps_combo.setToolTip(tr("settings.fps_hint"))
-
-    def _on_default_fps(_idx: int) -> None:
-        win.settings.setValue(DEFAULT_FPS_KEY, win.default_fps_combo.currentData())
-        win._reset_add_launch_options()
-
-    win.default_fps_combo.currentIndexChanged.connect(_on_default_fps)
-
     # Artwork: the SteamGridDB key (never shown, only whether one is saved).
     win.lbl_sgdb_state = note_label()
     btn_sgdb = QPushButton(tr("sgdb.btn"))
@@ -761,7 +740,6 @@ def build_settings_page(win: MainWindow) -> QWidget:
     form.addRow(tr("header.theme"), win.theme_combo)
     form.addRow(tr("header.language"), win.lang_combo)
     form.addRow(tr("settings.scale"), win.scale_combo)
-    form.addRow(tr("settings.new_games_fps"), win.default_fps_combo)
     form.addRow(tr("settings.art_label"), sgdb_row)
     prefs_layout.addLayout(form)
     prefs_layout.addWidget(note_label(tr("settings.prefs_hint")))

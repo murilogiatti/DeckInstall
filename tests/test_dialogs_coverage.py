@@ -195,14 +195,12 @@ def test_game_tools_run_exe_uses_active_parent(
 def test_launch_presets_applies_checkbox_with_real_dialog(
     window: ui.MainWindow, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(launch_presets_dialog.shutil, "which", lambda _: "/bin/gamemoderun")
-
     def edit(dialog: QDialog) -> bool:
         apply = dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply)
         assert not apply.isEnabled()
         assert not dialog.findChild(QLineEdit, "gameLaunchOptions").isVisible()
         next(b for b in dialog.findChildren(QToolButton) if b.text() == tr("launch.more_options")).click()
-        checkbox = next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.gamemode"))
+        checkbox = next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log"))
         checkbox.click()
         assert apply.isEnabled()
         apply.click()
@@ -210,11 +208,11 @@ def test_launch_presets_applies_checkbox_with_real_dialog(
 
     result = _modal(lambda: launch_presets_dialog.open_launch_presets_dialog(window, "Game", "standalone", "", ""),
                     [edit])
-    assert isinstance(result, tuple) and "gamemoderun" in result[0]
+    assert isinstance(result, tuple) and "PROTON_LOG=1" in result[0]
 
 
 @pytest.mark.parametrize("queued", [False, True])
-def test_configure_applies_proton_and_fps_together_for_steam(
+def test_configure_applies_proton_and_options_together_for_steam(
     window: ui.MainWindow, game: StandaloneGame, tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch, queued: bool,
 ) -> None:
@@ -240,14 +238,14 @@ def test_configure_applies_proton_and_fps_together_for_steam(
         proton = dialog.findChild(QComboBox, "gameProton")
         if not proton.isEnabled():
             return False
-        fps = dialog.findChild(QComboBox, "gameFps")
         apply = _button(dialog, "rec.apply")
         assert not apply.isEnabled()
         assert not dialog.findChild(QLineEdit, "gameLaunchOptions").isVisible()
         more = next(b for b in dialog.findChildren(QToolButton) if b.text() == tr("launch.more_options"))
         assert more.visibleRegion().boundingRect() == more.rect()
+        more.click()
+        next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log")).click()
         proton.setCurrentIndex(proton.findData("proton_experimental"))
-        fps.setCurrentIndex(fps.findData(45))
         apply.click()
         return True
 
@@ -268,7 +266,7 @@ def test_configure_applies_proton_and_fps_together_for_steam(
         confirm.assert_called_once()
         assert steam_vdf.get_shortcut_proton(paths.config_vdf, appid) == "proton_experimental"
         opts = steam_vdf.load_shortcuts(paths.shortcuts_vdf)[0].launch_options
-    assert parse_presets(opts)["frame_rate"] == 45
+    assert parse_presets(opts)["debug_log"]
     assert "CUSTOM=abc" in opts and opts.endswith("%command% --manual")
 
 
@@ -296,8 +294,8 @@ def test_configure_standalone_persists_options_from_one_apply(
         if not proton.isEnabled():
             return False
         proton.setCurrentIndex(proton.findData(tool.tool_id))
-        fps = dialog.findChild(QComboBox, "gameFps")
-        fps.setCurrentIndex(fps.findData(60))
+        _open_more(dialog)
+        next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log")).click()
         _button(dialog, "rec.apply").click()
         return True
 
@@ -310,7 +308,7 @@ def test_configure_standalone_persists_options_from_one_apply(
     _modal(lambda: configure_game_dialog.open_configure_game_dialog(window), [edit, check])
     saved = standalone._load_manifest(standalone.find_manifest(game.game_dir))
     assert saved is not None and saved.proton_name == tool.tool_id
-    assert parse_presets(saved.launch_options)["frame_rate"] == 60
+    assert parse_presets(saved.launch_options)["debug_log"]
     assert "CUSTOM=abc" in saved.launch_options and saved.launch_options.endswith("%command% --manual")
 
 
@@ -465,15 +463,15 @@ def _open_more(dialog: QDialog) -> None:
 def test_launch_editor_drops_old_mangohud_in_steam_mode(window: ui.MainWindow) -> None:
     """Steam has its own overlay: MANGOHUD=1 kept from an older version leaves the line."""
     def edit(dialog: QDialog) -> bool:
-        fps = dialog.findChild(QComboBox, "gameFps")
-        fps.setCurrentIndex(fps.findData(45))
+        _open_more(dialog)
+        next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log")).click()
         dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply).click()
         return True
 
     result = _modal(lambda: launch_presets_dialog.open_launch_presets_dialog(
         window, "Game", "steam", "MANGOHUD=1 %command%", "", mode="steam"), [edit])
     assert isinstance(result, tuple)
-    assert "MANGOHUD" not in result[0] and "45" in result[0]
+    assert "MANGOHUD" not in result[0] and "PROTON_LOG=1" in result[0]
 
 
 def test_launch_editor_moves_standalone_dll_token_to_its_field(window: ui.MainWindow) -> None:
@@ -496,7 +494,7 @@ def test_launch_editor_moves_standalone_dll_token_to_its_field(window: ui.MainWi
 def test_launch_editor_enforces_optiscaler_dxgi_without_more_options(
     window: ui.MainWindow, game: StandaloneGame, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """OptiScaler as dxgi.dll needs the override even when only the FPS is changed."""
+    """OptiScaler as dxgi.dll keeps the override locked and applied."""
     from types import SimpleNamespace
 
     monkeypatch.setattr(launch_presets_dialog, "inspect_optiscaler_state",
@@ -507,8 +505,8 @@ def test_launch_editor_enforces_optiscaler_dxgi_without_more_options(
         if dxgi.isEnabled():
             return False  # the OptiScaler check runs in the background
         assert dxgi.isChecked()
-        fps = dialog.findChild(QComboBox, "gameFps")
-        fps.setCurrentIndex(fps.findData(45))
+        _open_more(dialog)
+        next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log")).click()
         dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply).click()
         return True
 

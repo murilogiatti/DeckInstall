@@ -3071,9 +3071,8 @@ def _is_managed_mangohud_config(value: str) -> bool:
 def _build_mangohud_config_parts(
     mangohud_level: int | None,
     mangohud_position: str,
-    mangohud_fps_limit: int | None,
 ) -> list[str]:
-    """Build managed MANGOHUD_CONFIG key-value parts from level, position, and FPS limit."""
+    """Build managed MANGOHUD_CONFIG key-value parts from level and position."""
     pos = mangohud_position.strip()
     if mangohud_level == 2:
         # One line at the top, like MangoHud's preset 2 (the Steam Deck "horizontal" level) plus temperatures:
@@ -3116,8 +3115,6 @@ def _build_mangohud_config_parts(
         if gpu:
             parts.append(f"gpu_text={gpu}")  # one name per GPU: "RTX-3050+Radeon-Vega" on hybrid laptops
 
-    if mangohud_fps_limit and mangohud_fps_limit > 0:
-        parts.append(f"fps_limit={mangohud_fps_limit}")
     return parts
 
 
@@ -3126,15 +3123,14 @@ _KNOWN_WRAPPERS = frozenset({"gamemoderun", "lsfg-vk", "mangohud", "gamescope"})
 
 def apply_launch_presets(
     launch_options: str,
-    gamemode: bool,
-    mangohud: bool,
-    wined3d: bool,
-    no_fsync: bool,
+    gamemode: bool | None = None,
+    mangohud: bool = False,
+    wined3d: bool = False,
+    no_fsync: bool = False,
     winedlloverrides: str | None = None,
     mangohud_level: int | None = None,
     prime_offload: bool = False,
     mangohud_position: str = "",
-    mangohud_fps_limit: int | None = None,
     preserve_mangohud_config: bool = False,
     prime_vendor: str = "nvidia",
     debug_log: bool = False,
@@ -3158,7 +3154,7 @@ def apply_launch_presets(
         tokens = launch_options.split()
 
     mh_parts = (
-        _build_mangohud_config_parts(mangohud_level, mangohud_position, mangohud_fps_limit)
+        _build_mangohud_config_parts(mangohud_level, mangohud_position)
         if mangohud
         else []
     )
@@ -3167,7 +3163,7 @@ def apply_launch_presets(
     filtered: list[str] = []
     command_idx = tokens.index("%command%") if "%command%" in tokens else len(tokens)
     for idx, tok in enumerate(tokens):
-        if tok == "gamemoderun":
+        if gamemode is not None and tok == "gamemoderun":
             continue
         if idx < command_idx and not mangohud and tok == "mangohud":
             continue

@@ -184,7 +184,6 @@ class MaintHealthWorker(QThread):
         tools = {
             "7z": _find_7z_bin() is not None,  # OptiScaler's download is a .7z
             "innoextract": shutil.which("innoextract") is not None,  # GOG offline installers
-            "gamemoderun": shutil.which("gamemoderun") is not None,  # the system performance mode option
         }
 
         self.ready.emit(
