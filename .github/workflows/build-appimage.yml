@@ -130,16 +130,16 @@ jobs:
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: ${{ matrix.python-version }}
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.5"
           enable-cache: false
       - name: Cache uv downloads
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-py${{ matrix.python-version }}-${{ hashFiles('pyproject.toml') }}
@@ -170,10 +170,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
 
@@ -184,14 +184,14 @@ jobs:
           missing=$(for p in $pkgs; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
           if [ -n "$missing" ]; then sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends $missing; fi
 
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.5"
           enable-cache: false
 
       # Caches written from the default branch are readable by tag and manual runs.
       - name: Cache ccache and Nuitka module cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             ~/.cache/ccache-nuitka
@@ -201,7 +201,7 @@ jobs:
             nuitka-${{ runner.os }}-${{ env.NUITKA_VERSION }}-
 
       - name: Cache uv downloads
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-build-${{ hashFiles('pyproject.toml', 'requirements-build.txt') }}
@@ -304,7 +304,7 @@ jobs:
           python -c "import json; r = json.load(open('doctor.json')); assert r['app'][0]['detail'].endswith('${{ steps.meta.outputs.version }}'), r['app']"
 
       - name: Upload AppImage artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ env.APPIMAGE_ARTIFACT }}
           retention-days: 30
@@ -313,7 +313,7 @@ jobs:
             SHA256SUMS
 
       - name: Upload Nuitka report
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: nuitka-report
           retention-days: 14
@@ -338,7 +338,7 @@ jobs:
     steps:
       - name: Install desktop libraries
         run: ${{ matrix.deps }}
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ env.APPIMAGE_ARTIFACT }}
       - name: Run the AppImage
@@ -363,7 +363,7 @@ jobs:
       attestations: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download the AppImage
         env:
@@ -388,13 +388,13 @@ jobs:
       # Signed provenance: anyone can check the file was built by this workflow from this tag with
       #   gh attestation verify DeckInstall-<version>-x86_64.AppImage --repo <owner>/DeckInstall
       - name: Sign the AppImage provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: dist/DeckInstall-${{ steps.meta.outputs.version }}-x86_64.AppImage
 
       - name: Attach to GitHub Release
         if: github.ref_name == format('v{0}', steps.meta.outputs.version)
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           files: |
             dist/DeckInstall-${{ steps.meta.outputs.version }}-x86_64.AppImage
