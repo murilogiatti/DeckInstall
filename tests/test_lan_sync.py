@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import io
+import json
+import re
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -20,6 +23,42 @@ def _make_rev(repo_root: Path, game: str, rev_id: str, payload: bytes) -> Path:
     return zp
 
 
+def _confirm_codes(srv: lan_sync.LanSyncServer) -> Callable[[str, str], bool]:
+    def confirm(device: str, sas: str) -> bool:
+        activity = srv.activity
+        assert activity.pending_pair_id and activity.pending_peer_device
+        assert device == srv.device_name
+        assert re.fullmatch(r"[0-9]{3} [0-9]{3}", sas)
+        assert sas == activity.pending_sas
+        assert srv.confirm_pairing(activity.pending_pair_id, True)
+        return True
+
+    return confirm
+
+
+def _token_credentials(srv: lan_sync.LanSyncServer, client_path: Path) -> tuple[str, bytes]:
+    token = lan_sync.list_trusted_peers(client_path)[srv.device_id]["token"]
+    return lan_sync.get_self_device_id(client_path), bytes.fromhex(token)
+
+
+def _pair_request(
+    srv: lan_sync.LanSyncServer, action: str, payload: object
+) -> tuple[int, bytes]:
+    status, body, *_ = lan_sync._https_request(
+        "127.0.0.1", srv.port, "POST", f"/pair/{action}", key=srv.key,
+        expected_fp=srv.cert_fp, body=json.dumps(payload).encode(),
+    )
+    return status, body
+
+
+def _start_pair(srv: lan_sync.LanSyncServer, client_fp: str = "a" * 64) -> dict[str, str]:
+    status, body = _pair_request(
+        srv, "start", {"device_id": "b" * 32, "device": "Cliente", "cert_fp": client_fp}
+    )
+    assert status == 200
+    return json.loads(body)
+
+
 def test_bidirectional_sync_between_three_devices(tmp_path: Path) -> None:
     repo_pc = tmp_path / "pc"
     repo_deck = tmp_path / "deck"
@@ -33,7 +72,9 @@ def test_bidirectional_sync_between_three_devices(tmp_path: Path) -> None:
     with lan_sync.LanSyncServer(repo_pc, "PC", bind_host="127.0.0.1", broadcast=False, trusted_path=t_pc) as srv:
         peer = lan_sync.probe_peer("127.0.0.1", srv.port)
         assert peer.device == "PC" and peer.cert_fp == srv.cert_fp
-        res = lan_sync.sync_with_peer(peer, srv.formatted_code, repo_deck, trusted_path=t_deck)
+        res = lan_sync.sync_with_peer(
+            peer, srv.formatted_code, repo_deck, trusted_path=t_deck, confirm_sas=_confirm_codes(srv)
+        )
         assert res.pulled == 1 and res.pushed == 1
         assert res.tls_version in ("TLSv1.3", "TLSv1.2")
 
@@ -42,7 +83,9 @@ def test_bidirectional_sync_between_three_devices(tmp_path: Path) -> None:
     # Deck <-> Laptop (3rd device converges with all 3 games)
     with lan_sync.LanSyncServer(repo_deck, "Deck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_deck) as srv:
         peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        res = lan_sync.sync_with_peer(peer, srv.code, repo_laptop, trusted_path=t_lap)
+        res = lan_sync.sync_with_peer(
+            peer, srv.code, repo_laptop, trusted_path=t_lap, confirm_sas=_confirm_codes(srv)
+        )
         assert res.pulled == 2 and res.pushed == 1
 
     expected = {
@@ -62,11 +105,15 @@ def test_security_wrong_code_lockout_replay_traversal_and_zipslip(tmp_path: Path
     t_host, t_cli = tmp_path / "t_host.json", tmp_path / "t_cli.json"
     with lan_sync.LanSyncServer(repo_host, "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv:
         peer = lan_sync.probe_peer("127.0.0.1", srv.port)
+        lan_sync.sync_with_peer(
+            peer, srv.code, repo_client, trusted_path=t_cli, confirm_sas=_confirm_codes(srv)
+        )
+        client_id, token = _token_credentials(srv, t_cli)
 
         # Path traversal & zip-slip rejected
         st, *_ = lan_sync._https_request(
             "127.0.0.1", srv.port, "GET", "/rev/../../etc/passwd",
-            key=srv.key, expected_fp=srv.cert_fp,
+            key=token, peer_id=client_id, expected_fp=srv.cert_fp,
         )
         assert st == 400
 
@@ -75,7 +122,7 @@ def test_security_wrong_code_lockout_replay_traversal_and_zipslip(tmp_path: Path
             zf.writestr("../escape.txt", "evil")
         st_zip, *_ = lan_sync._https_request(
             "127.0.0.1", srv.port, "PUT", "/rev/kiborg/rev-bad",
-            key=srv.key, expected_fp=srv.cert_fp, body=bad_zip.getvalue(),
+            key=token, peer_id=client_id, expected_fp=srv.cert_fp, body=bad_zip.getvalue(),
         )
         assert st_zip == 400
         assert not (repo_host / "kiborg" / "revs" / "rev-bad.zip").exists()
@@ -84,7 +131,7 @@ def test_security_wrong_code_lockout_replay_traversal_and_zipslip(tmp_path: Path
         with pytest.raises(lan_sync.LanSyncError, match="fingerprint"):
             lan_sync._https_request(
                 "127.0.0.1", srv.port, "GET", "/manifest",
-                key=srv.key, expected_fp="0" * 64,
+                key=token, peer_id=client_id, expected_fp="0" * 64,
             )
 
         # Brute-force lockout after MAX_AUTH_FAILURES wrong codes
@@ -129,7 +176,9 @@ def test_trusted_peer_pairing_token_reconnect_and_revocation(tmp_path: Path) -> 
     with lan_sync.LanSyncServer(repo_host, "SteamDeck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv:
         peer = lan_sync.probe_peer("127.0.0.1", srv.port)
         assert peer.device_id
-        res1 = lan_sync.sync_with_peer(peer, srv.formatted_code, repo_cli, trusted_path=t_cli)
+        res1 = lan_sync.sync_with_peer(
+            peer, srv.formatted_code, repo_cli, trusted_path=t_cli, confirm_sas=_confirm_codes(srv)
+        )
         assert res1.pulled == 1 and res1.paired is True
 
     assert (t_host.stat().st_mode & 0o777) == 0o600
@@ -137,6 +186,7 @@ def test_trusted_peer_pairing_token_reconnect_and_revocation(tmp_path: Path) -> 
     saved_on_cli = lan_sync.list_trusted_peers(t_cli)
     saved_on_host = lan_sync.list_trusted_peers(t_host)
     assert peer.device_id in saved_on_cli
+    assert saved_on_cli[peer.device_id]["cert_fp"] == peer.cert_fp
     client_id = next(iter(saved_on_host))
     assert saved_on_host[client_id]["cert_fp"] == lan_sync._ensure_device_tls(t_cli)[2]
     token_bytes = bytes.fromhex(saved_on_cli[peer.device_id]["token"])
@@ -158,15 +208,15 @@ def test_trusted_peer_pairing_token_reconnect_and_revocation(tmp_path: Path) -> 
     with lan_sync.LanSyncServer(repo_host, "SteamDeck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv2:
         peer2 = lan_sync.probe_peer("127.0.0.1", srv2.port)
 
-        # 3. /pair MUST reject token-only auth (requires 6-digit code)
+        # 3. /pair/start requires the code key even for a trusted device.
         st_pair, *_ = lan_sync._https_request(
             "127.0.0.1",
             srv2.port,
             "POST",
-            "/pair",
+            "/pair/start",
             key=token_bytes,
             expected_fp=srv2.cert_fp,
-            body=b'{"peer_id":"attacker","device":"evil"}',
+            body=json.dumps({"device_id": client_id, "device": "test", "cert_fp": "a" * 64}).encode(),
             peer_id=client_id,
         )
         assert st_pair == 403
@@ -177,9 +227,213 @@ def test_trusted_peer_pairing_token_reconnect_and_revocation(tmp_path: Path) -> 
             lan_sync.sync_with_peer(peer2, "", repo_cli, trusted_path=t_cli)
 
 
-def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: Path) -> None:
-    import json
+@pytest.mark.parametrize("rejecting_side", ["host", "client", "client-timeout"])
+def test_pairing_rejection_saves_neither_peer(tmp_path: Path, rejecting_side: str) -> None:
+    host_state, client_state = tmp_path / "host.json", tmp_path / "client.json"
+    with lan_sync.LanSyncServer(
+        tmp_path / "host", "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=host_state
+    ) as srv:
+        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
 
+        def confirm(_device: str, sas: str) -> bool:
+            activity = srv.activity
+            assert activity.pending_sas == sas
+            assert srv.confirm_pairing(activity.pending_pair_id, rejecting_side != "host")
+            assert not lan_sync.list_trusted_peers(host_state)
+            assert not lan_sync.list_trusted_peers(client_state)
+            if rejecting_side == "client-timeout":
+                raise TimeoutError
+            return rejecting_side == "host"
+
+        with pytest.raises(lan_sync.LanSyncError, match="Pareamento cancelado"):
+            lan_sync.sync_with_peer(
+                peer, srv.code, tmp_path / "client", trusted_path=client_state, confirm_sas=confirm
+            )
+        assert not lan_sync.list_trusted_peers(host_state)
+        assert not lan_sync.list_trusted_peers(client_state)
+        assert srv.activity.state == "waiting"
+        assert not srv.activity.pending_pair_id
+        _start_pair(srv)
+
+
+def test_pairing_polls_until_host_confirms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    host_state, client_state = tmp_path / "host.json", tmp_path / "client.json"
+    with lan_sync.LanSyncServer(
+        tmp_path / "host", "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=host_state
+    ) as srv:
+        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
+        _make_rev(srv.repo_root, "game", "rev-1", b"host")
+        request = lan_sync._https_request
+        confirm_statuses: list[int] = []
+        confirmed_ids: list[str] = []
+
+        def observe_request(host, port, method, path, **kwargs):
+            result = request(host, port, method, path, **kwargs)
+            if path == "/pair/confirm":
+                confirm_statuses.append(result[0])
+                if result[0] == 202:
+                    assert not lan_sync.list_trusted_peers(host_state)
+                    assert not lan_sync.list_trusted_peers(client_state)
+                    assert srv.confirm_pairing(srv.activity.pending_pair_id, True)
+                elif result[0] == 200:
+                    confirmed_ids.append(json.loads(kwargs["body"])["pair_id"])
+            return result
+
+        monkeypatch.setattr(lan_sync, "_https_request", observe_request)
+        monkeypatch.setattr(lan_sync, "PAIR_POLL_SECS", 0.01)
+        result = lan_sync.sync_with_peer(
+            peer, srv.code, tmp_path / "client", trusted_path=client_state,
+            confirm_sas=lambda _device, sas: sas == srv.activity.pending_sas,
+        )
+        assert confirm_statuses == [202, 200]
+        assert result.paired and result.pulled == 1
+        client_id, token = _token_credentials(srv, client_state)
+        new_pair_id = _start_pair(srv)["pair_id"]
+        assert _pair_request(srv, "cancel", {"pair_id": confirmed_ids[0]})[0] == 409
+        assert lan_sync.list_trusted_peers(host_state)[client_id]["token"] == token.hex()
+        assert _pair_request(srv, "nonce", {"pair_id": new_pair_id, "nc": "c" * 64})[0] == 200
+
+
+def test_client_rejects_wrong_host_nonce(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    host_state, client_state = tmp_path / "host.json", tmp_path / "client.json"
+    pair_reply = lan_sync._SyncRequestHandler._pair_reply
+
+    def reveal_different_nonce(handler, msg):
+        status, payload = pair_reply(handler, msg)
+        if handler.path == "/pair/nonce":
+            nh = payload["nh"]
+            payload["nh"] = ("1" if nh[0] == "0" else "0") + nh[1:]
+        return status, payload
+
+    monkeypatch.setattr(lan_sync._SyncRequestHandler, "_pair_reply", reveal_different_nonce)
+    with lan_sync.LanSyncServer(
+        tmp_path / "host", "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=host_state
+    ) as srv:
+        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
+
+        def unexpected_prompt(_device: str, _sas: str) -> bool:
+            pytest.fail("An invalid commitment must abort before the visual confirmation")
+
+        with pytest.raises(lan_sync.LanSyncError, match="Invalid host nonce commitment"):
+            lan_sync.sync_with_peer(
+                peer, srv.code, tmp_path / "client", trusted_path=client_state, confirm_sas=unexpected_prompt
+            )
+        assert not lan_sync.list_trusted_peers(host_state)
+        assert not lan_sync.list_trusted_peers(client_state)
+        assert not srv.activity.pending_pair_id
+        _start_pair(srv)
+
+
+def test_host_can_cancel_after_accepting_sas(tmp_path: Path) -> None:
+    host_state = tmp_path / "host.json"
+    with lan_sync.LanSyncServer(
+        tmp_path / "host", "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=host_state
+    ) as srv:
+        pair_id = _start_pair(srv)["pair_id"]
+        assert _pair_request(srv, "nonce", {"pair_id": pair_id, "nc": "c" * 64})[0] == 200
+        assert srv.confirm_pairing(pair_id, True)
+        assert srv.activity.pending_pair_accepted
+        assert srv.confirm_pairing(pair_id, False)
+        assert not srv.activity.pending_pair_id
+        assert _pair_request(srv, "confirm", {"pair_id": pair_id})[0] == 403
+        assert not lan_sync.list_trusted_peers(host_state)
+        _start_pair(srv)
+
+
+def test_pairing_order_body_validation_replay_and_expiry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with lan_sync.LanSyncServer(
+        tmp_path / "host", "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json"
+    ) as srv:
+        nonce_msg = {"pair_id": "b" * 32, "nc": "c" * 64}
+        assert _pair_request(srv, "nonce", nonce_msg)[0] == 403
+        assert _pair_request(srv, "start", [])[0] == 400
+        assert _pair_request(srv, "start", "x" * 4096)[0] == 400
+        assert _pair_request(srv, "nonce", {**nonce_msg, "nc": 123})[0] == 400
+        assert _pair_request(srv, "nonce", {**nonce_msg, "pair_id": "00"})[0] == 400
+        start = _start_pair(srv)
+        pair_id = start["pair_id"]
+        wrong_id = "d" * 32 if pair_id != "d" * 32 else "e" * 32
+        assert _pair_request(srv, "cancel", {"pair_id": wrong_id})[0] == 403
+        nonce_msg["pair_id"] = pair_id
+        assert not srv.confirm_pairing(pair_id, True)
+        assert _pair_request(srv, "confirm", {"pair_id": pair_id})[0] == 403
+        assert _pair_request(
+            srv, "start", {"device_id": "b" * 32, "device": "Cliente", "cert_fp": "a" * 64}
+        )[0] == 409
+        with monkeypatch.context() as fixed_nonce:
+            fixed_nonce.setattr(lan_sync.secrets, "token_hex", lambda _n: "d" * 32)
+            assert _pair_request(srv, "nonce", nonce_msg)[0] == 200
+            assert _pair_request(srv, "nonce", nonce_msg)[0] == 403
+        assert _pair_request(srv, "nonce", {**nonce_msg, "nc": "e" * 64})[0] == 403
+        assert srv.activity.pending_pair_id == pair_id
+        assert srv.confirm_pairing(pair_id, True)
+        assert srv._httpd is not None
+        with srv._httpd.lock:
+            assert srv._httpd.pending_pair is not None
+            srv._httpd.pending_pair.expires_at = 0
+        assert _pair_request(srv, "confirm", {"pair_id": pair_id})[0] == 403
+        assert _pair_request(srv, "nonce", nonce_msg)[0] == 403
+        assert not lan_sync.list_trusted_peers(srv.trusted_path)
+        assert _start_pair(srv)["pair_id"] != pair_id
+
+
+def test_data_endpoints_reject_code_auth(tmp_path: Path) -> None:
+    with lan_sync.LanSyncServer(
+        tmp_path / "host", "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json"
+    ) as srv:
+        for method, path, body in (
+            ("GET", "/manifest", b""),
+            ("GET", "/rev/game/rev-1", b""),
+            ("PUT", "/rev/game/rev-1", b"zip"),
+            ("POST", "/sync-complete", b"{}"),
+        ):
+            status, *_ = lan_sync._https_request(
+                "127.0.0.1", srv.port, method, path, key=srv.key, expected_fp=srv.cert_fp, body=body
+            )
+            assert status == 403
+
+
+def test_separate_handshakes_show_different_sas(tmp_path: Path) -> None:
+    with (
+        lan_sync.LanSyncServer(
+            tmp_path / "host", "Host", bind_host="127.0.0.1", broadcast=False,
+            trusted_path=tmp_path / "host.json",
+        ) as host,
+        lan_sync.LanSyncServer(
+            tmp_path / "relay", "Host", bind_host="127.0.0.1", broadcast=False,
+            trusted_path=tmp_path / "relay.json",
+        ) as relay,
+    ):
+        assert host.cert_fp != relay.cert_fp
+        # A relay terminates independent TLS and pairing exchanges on each side.
+        # Retry the simulated comparison if two six-digit values coincide by chance.
+        for _ in range(3):
+            codes = []
+            for srv, client_fp in ((host, relay.cert_fp), (relay, "a" * 64)):
+                start = _start_pair(srv, client_fp)
+                status, body = _pair_request(srv, "nonce", {"pair_id": start["pair_id"], "nc": "c" * 64})
+                assert status == 200
+                nh = json.loads(body)["nh"]
+                assert start["commit"] == lan_sync._pair_commit(start["pair_id"], nh, srv.cert_fp)
+                codes.append(srv.activity.pending_sas)
+                assert srv.confirm_pairing(start["pair_id"], False)
+            if codes[0] != codes[1]:
+                break
+        else:
+            pytest.fail("Three independent pairs produced the same visual codes")
+
+
+def test_probe_reports_incompatible_protocol(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        lan_sync, "_https_request", lambda *a, **kw: (200, b'{"proto":"deckinstall-sync-v1"}', "", "")
+    )
+    with pytest.raises(lan_sync.LanSyncError, match="Incompatible DeckInstall sync protocol version"):
+        lan_sync.probe_peer("127.0.0.1", 1)
+
+
+def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: Path) -> None:
     from deckinstall.save_sync import _is_registry_subkey_safe, _restore_registry_saves
     from deckinstall.steam_vdf import restore_entry_blocked
 
@@ -194,7 +448,11 @@ def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: P
 
     with lan_sync.LanSyncServer(repo_real, "RealDeck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_real) as real_srv:
         real_peer = lan_sync.probe_peer("127.0.0.1", real_srv.port)
-        lan_sync.sync_with_peer(real_peer, real_srv.formatted_code, repo_cli, trusted_path=t_cli)
+        lan_sync.sync_with_peer(
+            real_peer, real_srv.formatted_code, repo_cli, trusted_path=t_cli,
+            confirm_sas=_confirm_codes(real_srv),
+        )
+        client_id, token = _token_credentials(real_srv, t_cli)
 
         # Immutable revision protection: PUT to existing rev_id returns 409 and preserves original
         tampered = io.BytesIO()
@@ -205,7 +463,8 @@ def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: P
             real_srv.port,
             "PUT",
             "/rev/stella/rev-1",
-            key=real_srv.key,
+            key=token,
+            peer_id=client_id,
             expected_fp=real_srv.cert_fp,
             body=tampered.getvalue(),
         )
@@ -318,7 +577,9 @@ def test_server_tracks_live_activity_and_sync_complete(tmp_path: Path) -> None:
     with lan_sync.LanSyncServer(repo_host, "Dell", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv:
         assert srv.activity.state == "waiting"
         peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        res = lan_sync.sync_with_peer(peer, srv.formatted_code, repo_cli, trusted_path=t_cli)
+        res = lan_sync.sync_with_peer(
+            peer, srv.formatted_code, repo_cli, trusted_path=t_cli, confirm_sas=_confirm_codes(srv)
+        )
         assert res.pulled == 1 and res.pushed == 1
 
         act = srv.activity
@@ -494,16 +755,20 @@ def test_put_returns_507_on_low_disk_or_session_quota(
     ) as srv:
         peer = lan_sync.probe_peer("127.0.0.1", srv.port)
         zip_bytes = (repo_cli / "kiborg" / "revs" / "rev-cli-1.zip").read_bytes()
+        lan_sync.sync_with_peer(
+            peer, srv.code, tmp_path / "empty", trusted_path=t_cli, confirm_sas=_confirm_codes(srv)
+        )
+        client_id, token = _token_credentials(srv, t_cli)
 
         # Simulate disk below MIN_FREE_DISK_BYTES
         monkeypatch.setattr(lan_sync, "_free_disk_bytes", lambda _p: lan_sync.MIN_FREE_DISK_BYTES)
         st, *_ = lan_sync._https_request(
             "127.0.0.1", srv.port, "PUT", "/rev/kiborg/rev-cli-1",
-            key=srv.key, expected_fp=srv.cert_fp, body=zip_bytes,
+            key=token, peer_id=client_id, expected_fp=srv.cert_fp, body=zip_bytes,
         )
         assert st == 507
         with pytest.raises(lan_sync.LanSyncError, match="507"):
-            lan_sync.sync_with_peer(peer, srv.code, repo_cli, trusted_path=t_cli)
+            lan_sync.sync_with_peer(peer, "", repo_cli, trusted_path=t_cli)
 
         # Restore disk space, test per-peer session quota
         monkeypatch.setattr(lan_sync, "_free_disk_bytes", lambda _p: 10 * 1024 * 1024 * 1024)

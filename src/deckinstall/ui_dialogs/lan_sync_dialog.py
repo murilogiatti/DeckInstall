@@ -11,11 +11,13 @@ One screen, two cards:
 
 from __future__ import annotations
 
+import threading
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QDialog,
     QFormLayout,
@@ -26,10 +28,13 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from ..i18n import tr
 from ..lan_sync import (
+    PAIR_CANCELLED,
+    PAIR_TIMEOUT_SECS,
     DiscoveredPeer,
     LanSyncResult,
     LanSyncServer,
@@ -50,6 +55,109 @@ if TYPE_CHECKING:
     from ..ui import MainWindow
 
 LAN_REPLICA_DIR = DEFAULT_SAVES_DIR / "lan_sync_replica"
+
+
+class _PairPrompt(QWidget):
+    decided = Signal(bool)
+
+    def __init__(self) -> None:
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.message = QLabel()
+        self.message.setTextFormat(Qt.TextFormat.PlainText)
+        self.message.setWordWrap(True)
+        layout.addWidget(self.message)
+        self.code = QLabel()
+        self.code.setObjectName("PageTitle")
+        layout.addWidget(self.code)
+        buttons = QHBoxLayout()
+        self.accept = QPushButton(tr("lan_sync.pair_accept"))
+        cancel = QPushButton(tr("lan_sync.pair_cancel"))
+        self.accept.setAutoDefault(False)
+        cancel.setAutoDefault(False)
+        self.accept.clicked.connect(lambda: self.decided.emit(True))
+        cancel.clicked.connect(lambda: self.decided.emit(False))
+        buttons.addWidget(self.accept)
+        buttons.addWidget(cancel)
+        buttons.addStretch()
+        layout.addLayout(buttons)
+        self.hide()
+
+    def show_code(self, device: str, sas: str) -> None:
+        self.message.setText(tr("lan_sync.pair_compare", device=device))
+        self.code.setText(sas)
+        self.code.show()
+        self.accept.show()
+        self.show()
+
+    def show_waiting(self) -> None:
+        self.message.setText(tr("lan_sync.pair_waiting"))
+        self.code.hide()
+        self.accept.hide()
+        self.show()
+
+
+@dataclass
+class _PairDecision:
+    device: str
+    sas: str
+    ready: threading.Event = field(default_factory=threading.Event)
+    accepted: bool = False
+
+
+class _ClientPairPrompt(_PairPrompt):
+    requested = Signal(object)
+    dismissed = Signal(object)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._closed = threading.Event()
+        self._decision: _PairDecision | None = None
+        self.requested.connect(self._show_request, Qt.ConnectionType.QueuedConnection)
+        self.dismissed.connect(self._hide_request, Qt.ConnectionType.QueuedConnection)
+        self.decided.connect(self._finish_request)
+
+    def confirm_sas(self, device: str, sas: str) -> bool:
+        if self._closed.is_set():
+            return False
+        decision = _PairDecision(device, sas)
+        try:
+            self.requested.emit(decision)
+            if decision.ready.wait(PAIR_TIMEOUT_SECS):
+                return decision.accepted
+            decision.ready.set()
+            self.dismissed.emit(decision)
+        except RuntimeError:
+            # The dialog may have been destroyed while the worker was preparing the request.
+            return False
+        return False
+
+    @Slot(object)
+    def _show_request(self, decision: _PairDecision) -> None:
+        if self._closed.is_set() or decision.ready.is_set():
+            decision.ready.set()
+            return
+        self._decision = decision
+        self.show_code(decision.device, decision.sas)
+
+    @Slot(object)
+    def _hide_request(self, decision: _PairDecision) -> None:
+        if self._decision is decision:
+            self._decision = None
+            self.hide()
+
+    @Slot(bool)
+    def _finish_request(self, accepted: bool) -> None:
+        decision = self._decision
+        if decision is not None:
+            self._hide_request(decision)
+            decision.accepted = accepted
+            decision.ready.set()
+
+    def cancel_on_close(self) -> None:
+        self._closed.set()
+        self._finish_request(False)
 
 
 def open_lan_sync_dialog(win: MainWindow) -> None:
@@ -100,6 +208,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     s_lay.addLayout(s_form)
     lbl_share_stats = note_label(tr("lan_sync.preparing"))
     s_lay.addWidget(lbl_share_stats)
+    host_prompt = _PairPrompt()
+    s_lay.addWidget(host_prompt)
     btn_apply_received = QPushButton(tr("lan_sync.btn_apply_received"))
     btn_apply_received.setObjectName("primaryBtn")
     btn_apply_received.setVisible(False)
@@ -130,6 +240,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     lbl_connect_status = note_label("")
     c_lay.addWidget(lbl_connect_status)
+    client_prompt = _ClientPairPrompt()
+    c_lay.addWidget(client_prompt)
 
     btn_connect = QPushButton(tr("lan_sync.btn_connect"))
     btn_connect.setObjectName("primaryBtn")
@@ -145,6 +257,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     layout.addLayout(foot)
 
     server_box: list[LanSyncServer | None] = [None]
+    displayed_pair = ("", False)
     state = {
         "open": True,
         "preparing": False,
@@ -159,6 +272,9 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     rescan_timer.setInterval(6000)
 
     def _stop_server() -> None:
+        nonlocal displayed_pair
+        displayed_pair = ("", False)
+        host_prompt.hide()
         stats_timer.stop()
         rescan_timer.stop()
         srv = server_box[0]
@@ -176,10 +292,20 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     btn_apply_received.clicked.connect(_open_received_review)
 
     def _update_stats() -> None:
+        nonlocal displayed_pair
         srv = server_box[0]
         if srv is None or not state["open"]:
             return
         act = srv.activity
+        pending = (act.pending_pair_id, act.pending_pair_accepted)
+        if pending != displayed_pair:
+            displayed_pair = pending
+            if act.pending_pair_accepted:
+                host_prompt.show_waiting()
+            elif act.pending_pair_id:
+                host_prompt.show_code(act.pending_peer_device, act.pending_sas)
+            else:
+                host_prompt.hide()
         peer = act.peer_device or tr("lan_sync.unknown_peer")
         if act.recv > 0:
             btn_apply_received.setVisible(True)
@@ -194,7 +320,10 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                 lbl_share_stats.setText(
                     tr("lan_sync.share_completed_recv", device=peer, recv=act.recv, sent=act.sent)
                 )
-                if not state["auto_review_scheduled"] and not state["preparing"]:
+                if (
+                    not state["auto_review_scheduled"] and not state["preparing"]
+                    and not act.pending_pair_id
+                ):
                     state["auto_review_scheduled"] = True
                     QTimer.singleShot(450, _open_received_review)
             else:
@@ -207,8 +336,19 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             )
         elif act.sent or act.recv:
             lbl_share_stats.setText(tr("lan_sync.share_stats", sent=act.sent, recv=act.recv))
+        else:
+            lbl_share_stats.setText(tr("lan_sync.share_waiting"))
 
     stats_timer.timeout.connect(_update_stats)
+
+    def _decide_host_pair(accepted: bool) -> None:
+        srv = server_box[0]
+        pair_id, _accepted = displayed_pair
+        if srv is not None and pair_id:
+            srv.confirm_pairing(pair_id, accepted)
+            _update_stats()
+
+    host_prompt.decided.connect(_decide_host_pair)
 
     def _set_preparing(busy: bool) -> None:
         # The connect job also writes the replica; never run both preparations at once.
@@ -390,7 +530,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         def _job() -> LanSyncResult:
             prepare_lan_replica(targets, Path(LAN_REPLICA_DIR))
             peer = known_peer if known_peer is not None else probe_peer(host.strip(), port)
-            return sync_with_peer(peer, code, Path(LAN_REPLICA_DIR))
+            return sync_with_peer(peer, code, Path(LAN_REPLICA_DIR), confirm_sas=client_prompt.confirm_sas)
 
         worker = SteamOpWorker(_job)
         win._track_worker(worker)
@@ -413,7 +553,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             if not state["open"]:
                 return
             _set_preparing(False)
-            lbl_connect_status.setText(err)
+            lbl_connect_status.setText(tr("lan_sync.pair_cancelled") if err == PAIR_CANCELLED else err)
 
         worker.finished_ok.connect(_ok)
         worker.failed.connect(_fail)
@@ -424,6 +564,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     def _on_finished(_result: int) -> None:
         state["open"] = False
+        client_prompt.cancel_on_close()
         srv = server_box[0]
         recv = srv.stats[1] if srv is not None else 0
         _stop_server()
