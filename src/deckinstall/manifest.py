@@ -157,6 +157,13 @@ def _v1_fields(raw: dict[str, Any], game_dir: Path) -> dict[str, Any]:
     ds = _str(raw.get("desktop_shortcut")).strip()
     cd = _str(raw.get("cache_dir")).strip()
     df = _str(raw.get("desktop_file")).strip()
+    meta: dict[str, Any] = {}
+    proton_mode = _str(raw.get("proton_mode")).strip()
+    if proton_mode:
+        meta["proton_mode"] = proton_mode
+    proton_previous = _str(raw.get("proton_previous")).strip()
+    if proton_previous:
+        meta["proton_previous"] = proton_previous
     return {
         "schema": 1,
         "uid": "",
@@ -173,7 +180,7 @@ def _v1_fields(raw: dict[str, Any], game_dir: Path) -> dict[str, Any]:
         "desktop_shortcut": Path(ds) if ds else None,
         "native_linux": bool(raw.get("native_linux", False)),
         "cache_dir": Path(cd) if cd else None,
-        "meta": {},
+        "meta": meta,
     }
 
 

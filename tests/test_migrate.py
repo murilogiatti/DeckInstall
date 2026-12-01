@@ -97,6 +97,22 @@ def test_migrate_moves_everything_and_keeps_saves(tmp_path: Path) -> None:
     assert migrate.plan_migration() == []  # nothing left to migrate
 
 
+def test_migration_keeps_the_previous_proton(tmp_path: Path) -> None:
+    old = _make_v1_game("Rollback")
+    manifest = old["game_dir"] / MANIFEST_V1
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data |= {"proton_mode": "pinned", "proton_previous": "GE-Proton9-27"}
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+
+    result = migrate.migrate_legacy_games(migrate.plan_migration())
+
+    assert result.migrated == ["Rollback"] and not result.failed
+    (game,) = standalone.list_standalone_games()
+    assert game.schema == 2
+    assert game.meta["proton_previous"] == "GE-Proton9-27"
+    assert game.meta["proton_mode"] == "pinned"
+
+
 def test_failure_rolls_the_game_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     old = _make_v1_game("Hollow")
     before = _snapshot(old)

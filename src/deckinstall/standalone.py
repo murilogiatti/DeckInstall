@@ -1548,6 +1548,12 @@ def _write_manifest(game: StandaloneGame) -> Path:
         "native_linux": bool(game.native_linux),
         "cache_dir": str(game.cache_dir) if game.cache_dir else "",
     }
+    proton_mode = str(game.meta.get("proton_mode") or "").strip()
+    if proton_mode:
+        payload["proton_mode"] = proton_mode
+    proton_previous = str(game.meta.get("proton_previous") or "").strip()
+    if proton_previous:
+        payload["proton_previous"] = proton_previous
     path = game.game_dir / MANIFEST_V1
     _atomic_write_text(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
     return path

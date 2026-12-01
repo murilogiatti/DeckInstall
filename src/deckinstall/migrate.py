@@ -369,6 +369,7 @@ def _migrate_one(item: MigrationItem, journal: _Journal, lib: _lib.Library) -> S
             "created_at": now_iso(),
             "source": {"kind": "migrated", "origin": str(game.game_dir)},
             "proton_mode": "pinned" if game.proton_name.strip() else "default",
+            **({"proton_previous": game.meta["proton_previous"]} if game.meta.get("proton_previous") else {}),
             "prefix_location": "library",
             "icons": [],
         },

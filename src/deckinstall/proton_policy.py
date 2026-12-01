@@ -61,6 +61,10 @@ def _load(game_dir: Path) -> StandaloneGame:
     game = _load_manifest(manifest) if manifest is not None else None
     if game is None:
         raise FileNotFoundError(f"Standalone manifest not found in {game_dir}")
+    if game.meta.get("read_only_future"):
+        raise ValueError(
+            f"Game {game.name} uses a newer manifest schema; update DeckInstall before modifying it"
+        )
     if game.native_linux:
         raise ValueError(f"{game.name} is a native Linux game and does not use Proton.")
     return game
@@ -122,7 +126,7 @@ def retarget_default_games(previous_name: str, games: Iterable[StandaloneGame] |
     newest = newest_default_proton()
     moved = 0
     for game in games if games is not None else list_standalone_games():
-        if not is_default(game):
+        if not is_default(game) or game.meta.get("read_only_future"):
             continue
         if previous_name and (newest is None or previous_name != newest.name):
             game.meta["proton_previous"] = previous_name
@@ -151,7 +155,7 @@ def retarget_stale_default_games(games: Iterable[StandaloneGame] | None = None) 
     umu_default = _rm._parse_umu_proton_version(newest.name) is not None
     moved = 0
     for game in games if games is not None else list_standalone_games():
-        if not is_default(game):
+        if not is_default(game) or game.meta.get("read_only_future"):
             continue
         try:
             text = game.launch_script.read_text(encoding="utf-8", errors="replace")

@@ -14,7 +14,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from deckinstall import proton_policy, runtime_manager, standalone  # noqa: E402
-from deckinstall.manifest import MANIFEST_V2  # noqa: E402
+from deckinstall.manifest import MANIFEST_V1, MANIFEST_V2  # noqa: E402
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 
@@ -212,3 +212,92 @@ def test_remove_lists_every_user_proton_with_its_users_and_rollbacks(tmp_path: P
     assert items[other.name].users == () and items[other.name].previous_of == ()
     removed, errors = ru.uninstall([items[other.name]])
     assert removed == [other.name] and errors == [] and not other.exists()
+
+
+def _make_future_manifest(game: standalone.StandaloneGame) -> Path:
+    manifest_path = game.game_dir / MANIFEST_V2
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    data["schema"] = 99
+    manifest_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return manifest_path
+
+
+def test_load_refuses_read_only_future_manifest(tmp_path: Path) -> None:
+    old = _proton("GE-Proton10-25")
+    _proton("GE-Proton11-2")
+    game = _install(tmp_path, "FutureGame")
+    _make_future_manifest(game)
+
+    with pytest.raises(ValueError, match="newer manifest schema"):
+        proton_policy.set_game_proton(game.game_dir, old.name)
+    with pytest.raises(ValueError, match="newer manifest schema"):
+        proton_policy.use_previous_proton(game.game_dir)
+
+
+def test_retarget_skips_read_only_future_manifest(tmp_path: Path) -> None:
+    ge = _proton("GE-Proton10-25")
+    game = _install(tmp_path, "FutureDefault")
+    manifest_path = _make_future_manifest(game)
+    before_manifest = manifest_path.read_text(encoding="utf-8")
+    before_script = game.launch_script.read_text(encoding="utf-8")
+
+    _proton("UMU-Proton-11.0-2e-x86_64")
+    assert proton_policy.retarget_default_games(previous_name=ge.name) == 0
+    assert proton_policy.retarget_stale_default_games() == 0
+    assert manifest_path.read_text(encoding="utf-8") == before_manifest
+    assert game.launch_script.read_text(encoding="utf-8") == before_script
+
+
+def test_v1_manifest_round_trip_preserves_proton_history_and_loads_legacy(tmp_path: Path) -> None:
+    old = _proton("GE-Proton10-25")
+    new = _proton("GE-Proton11-2")
+    game_dir = standalone.get_games_dir() / "LegacyV1"
+    game_dir.mkdir(parents=True)
+    exe = game_dir / "Game.exe"
+    exe.write_bytes(PE)
+    prefix_dir = game_dir / "prefix"
+    prefix_dir.mkdir()
+    launch_script = game_dir / "launch.sh"
+    launch_script.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    # Legacy v1 manifest without proton_mode / proton_previous still loads cleanly.
+    v1_path = game_dir / MANIFEST_V1
+    v1_path.write_text(json.dumps({
+        "name": "LegacyV1",
+        "game_dir": str(game_dir),
+        "exe_path": str(exe),
+        "prefix_dir": str(prefix_dir),
+        "proton_name": "",
+        "steam_appid": None,
+        "winedlloverrides": "",
+        "launch_options": "",
+        "launch_script": str(launch_script),
+        "desktop_file": "",
+        "desktop_shortcut": "",
+        "native_linux": False,
+        "cache_dir": "",
+    }, indent=2) + "\n", encoding="utf-8")
+
+    loaded = standalone._load_manifest(v1_path)
+    assert loaded is not None
+    assert loaded.schema == 1
+    assert loaded.meta == {}
+
+    # Changing Proton writes proton_mode/proton_previous into v1 and reloads them.
+    updated = proton_policy.set_game_proton(game_dir, old.name)
+    assert updated.schema == 1
+    raw = json.loads(v1_path.read_text(encoding="utf-8"))
+    assert raw["proton_mode"] == "pinned"
+    assert raw["proton_previous"] == new.name
+
+    reloaded = standalone._load_manifest(v1_path)
+    assert reloaded is not None
+    assert reloaded.meta["proton_mode"] == "pinned"
+    assert reloaded.meta["proton_previous"] == new.name
+
+    reverted = proton_policy.use_previous_proton(game_dir)
+    assert reverted.proton_name == new.name
+    assert proton_policy.previous_proton_name(reverted) == old.name
+    on_disk = standalone._load_manifest(v1_path)
+    assert on_disk is not None
+    assert on_disk.proton_name == new.name and on_disk.meta["proton_previous"] == old.name

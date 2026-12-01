@@ -147,7 +147,7 @@ def test_stale_default_launcher_is_retargeted(tmp_path: Path, monkeypatch) -> No
     newest.mkdir()
     script = tmp_path / "launch.sh"
     script.write_text(f"export PROTONPATH={tmp_path / 'proton-cachyos-old'}\n", encoding="utf-8")
-    game = SimpleNamespace(native_linux=False, proton_name="", launch_script=script, name="G")
+    game = SimpleNamespace(native_linux=False, proton_name="", launch_script=script, name="G", meta={})
     monkeypatch.setattr(proton_policy, "newest_default_proton", lambda: newest)
     calls: list[object] = []
     monkeypatch.setattr(proton_policy, "refresh_integration_files", calls.append)
