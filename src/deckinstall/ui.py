@@ -2684,8 +2684,12 @@ class MainWindow(QMainWindow):
         self.act_remove_game.setVisible(not is_external)
 
     def should_queue_vdf_edits(self) -> bool:
-        """Gaming Mode cannot close Steam: Steam edits wait in the saved queue instead of applying now."""
-        return self.paths is not None and is_gamescope_session()
+        """Queue Steam VDF edits whenever Steam is running (Gaming Mode or Desktop Mode).
+
+        In Desktop Mode the top banner lets the user batch multiple edits and apply all of them
+        with a single Steam restart, or auto-applies as soon as Steam is closed.
+        """
+        return self.paths is not None and (is_gamescope_session() or is_steam_running())
 
     def enqueue_vdf_edit(self, edit: QueuedVdfEdit, *, trigger_watch: bool = True) -> bool:
         """Enqueue a VDF edit; it is applied once Steam is closed.
@@ -3699,7 +3703,7 @@ class MainWindow(QMainWindow):
                 if on_cancelled is not None:
                     on_cancelled()
                 return
-            if running and not self.should_queue_vdf_edits():  # Gaming Mode queues: Steam stays open
+            if running and not is_gamescope_session():  # Gaming Mode cannot close Steam
                 ans = QMessageBox.question(
                     parent or self,
                     __app_name__,

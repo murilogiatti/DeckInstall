@@ -200,7 +200,10 @@ def test_gaming_mode_queues_and_hides_apply_now() -> None:
 
         assert vdf_queue.VdfEditQueue(vdf_queue.default_queue_file()).pending_count() == 1  # persisted
         with mock.patch.object(ui, "is_gamescope_session", return_value=False):
-            assert not win.should_queue_vdf_edits()  # Desktop: apply right away
+            with mock.patch.object(ui, "is_steam_running", return_value=True):
+                assert win.should_queue_vdf_edits()  # Desktop with Steam running: batch in queue
+            with mock.patch.object(ui, "is_steam_running", return_value=False):
+                assert not win.should_queue_vdf_edits()  # Desktop with Steam closed: apply right away
             win._update_vdf_queue_banner()
             assert not win.btn_vdf_apply.isHidden()
     finally:
