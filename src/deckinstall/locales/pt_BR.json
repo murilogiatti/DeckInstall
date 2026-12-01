@@ -1105,6 +1105,7 @@
   "lan_sync.btn_scan": "Buscar novamente",
   "lan_sync.btn_forget": "Esquecer aparelho",
   "lan_sync.paired_badge": "✓ Pareado",
+  "lan_sync.repair_badge": "⚠ Re-parear",
   "lan_sync.code_optional_paired": "Pareado — deixe em branco ou digite novo código",
   "lan_sync.forgotten": "Pareamento salvo removido para {device}.",
   "lan_sync.addr_label": "Endereço (IP:porta):",

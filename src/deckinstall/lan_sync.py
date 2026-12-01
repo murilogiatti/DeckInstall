@@ -723,12 +723,19 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             return
         peer_id = str(msg.get("device_id") or "")
         peer_name = str(msg.get("device") or "")[:64] or peer_id[:8]
+        peer_cert_fp = str(msg.get("cert_fp") or "")
         if not PEER_ID_RE.match(peer_id):
             self.send_error(400)
             return
         token_hex = secrets.token_hex(32)
         with self.server.lock:
-            save_trusted_peer(peer_id, peer_name, token_hex, self.server.trusted_path)
+            save_trusted_peer(
+                peer_id,
+                peer_name,
+                token_hex,
+                self.server.trusted_path,
+                cert_fp=peer_cert_fp if CERT_FP_RE.fullmatch(peer_cert_fp) else "",
+            )
         self.server.record_activity(state="syncing", peer_device=peer_name)
         payload = json.dumps(
             {"device_id": self.server.device_id, "device": self.server.device_name, "token": token_hex}
@@ -1074,7 +1081,10 @@ def sync_with_peer(
 
     paired_now = using_token
     if not using_token and remember_peer and peer.device_id:
-        pair_body = json.dumps({"device_id": self_id, "device": socket.gethostname()[:64]}).encode("utf-8")
+        _c, _k, self_fp = _ensure_device_tls(trusted_path)
+        pair_body = json.dumps(
+            {"device_id": self_id, "device": socket.gethostname()[:64], "cert_fp": self_fp}
+        ).encode("utf-8")
         pst, pbody, _pv, _pf = _https_request(
             peer.host, peer.port, "POST", "/pair",
             key=key, expected_fp=verified_fp, body=pair_body, timeout=timeout,

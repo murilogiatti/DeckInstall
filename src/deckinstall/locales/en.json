@@ -1105,6 +1105,7 @@
   "lan_sync.btn_scan": "Scan again",
   "lan_sync.btn_forget": "Forget device",
   "lan_sync.paired_badge": "✓ Paired",
+  "lan_sync.repair_badge": "⚠ Re-pair",
   "lan_sync.code_optional_paired": "Paired — leave blank or enter new code",
   "lan_sync.forgotten": "Removed saved pairing for {device}.",
   "lan_sync.addr_label": "Address (IP:port):",

@@ -138,6 +138,7 @@ def test_trusted_peer_pairing_token_reconnect_and_revocation(tmp_path: Path) -> 
     saved_on_host = lan_sync.list_trusted_peers(t_host)
     assert peer.device_id in saved_on_cli
     client_id = next(iter(saved_on_host))
+    assert saved_on_host[client_id]["cert_fp"] == lan_sync._ensure_device_tls(t_cli)[2]
     token_bytes = bytes.fromhex(saved_on_cli[peer.device_id]["token"])
 
     # 2. Second session (new ephemeral port & code): reconnect with blank code via saved 256-bit token
@@ -146,6 +147,16 @@ def test_trusted_peer_pairing_token_reconnect_and_revocation(tmp_path: Path) -> 
         peer2 = lan_sync.probe_peer("127.0.0.1", srv2.port)
         res2 = lan_sync.sync_with_peer(peer2, "", repo_cli, trusted_path=t_cli)
         assert res2.pushed == 1 and res2.pulled == 0 and res2.paired is True
+
+    # 2b. Reverse direction: original host (SteamDeck) connects to original client (PC) with blank code!
+    _make_rev(repo_host, "stella", "rev-3", b"v3-from-deck")
+    with lan_sync.LanSyncServer(repo_cli, "Dell", bind_host="127.0.0.1", broadcast=False, trusted_path=t_cli) as srv_rev:
+        peer_rev = lan_sync.probe_peer("127.0.0.1", srv_rev.port)
+        res_rev = lan_sync.sync_with_peer(peer_rev, "", repo_host, trusted_path=t_host)
+        assert res_rev.pushed == 1 and res_rev.pulled == 0 and res_rev.paired is True
+
+    with lan_sync.LanSyncServer(repo_host, "SteamDeck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv2:
+        peer2 = lan_sync.probe_peer("127.0.0.1", srv2.port)
 
         # 3. /pair MUST reject token-only auth (requires 6-digit code)
         st_pair, *_ = lan_sync._https_request(

@@ -289,7 +289,13 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                     continue
                 key = f"{p.host}:{p.port}"
                 peers_by_key[key] = p
-                badge = f"  ·  {tr('lan_sync.paired_badge')}" if (p.device_id and p.device_id in trusted) else ""
+                has_saved = bool(p.device_id and p.device_id in trusted)
+                is_paired = bool(has_saved and trusted[p.device_id].get("cert_fp"))
+                badge = (
+                    f"  ·  {tr('lan_sync.paired_badge')}"
+                    if is_paired
+                    else (f"  ·  {tr('lan_sync.repair_badge')}" if has_saved else "")
+                )
                 item = QListWidgetItem(f"{p.device}  ({key}  ·  ID {p.short_fp}{badge})")
                 item.setData(Qt.ItemDataRole.UserRole, key)
                 peers_list.addItem(item)
@@ -332,8 +338,10 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             return
         inp_addr.setText(key)
         peer = peers_by_key.get(key)
-        is_paired = bool(peer and peer.device_id and peer.device_id in list_trusted_peers())
-        btn_forget.setEnabled(is_paired)
+        trusted = list_trusted_peers()
+        has_saved = bool(peer and peer.device_id and peer.device_id in trusted)
+        is_paired = bool(has_saved and peer is not None and trusted[peer.device_id].get("cert_fp"))
+        btn_forget.setEnabled(has_saved)
         if is_paired:
             inp_code.clear()
             inp_code.setPlaceholderText(tr("lan_sync.code_optional_paired"))
