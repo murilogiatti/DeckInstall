@@ -201,3 +201,106 @@ def test_vdf_queue_detects_steam_launch_options_conflict(tmp_path: Path) -> None
     # Steam's newer launch options were NOT overwritten
     after = vdf.binary_loads(shortcuts_vdf.read_bytes())
     assert after["shortcuts"]["0"]["LaunchOptions"] == "USER_NEW_OPT=1 %command%"
+
+
+def test_vdf_shortcut_rejects_control_chars_and_allows_unicode(tmp_path: Path) -> None:
+    steam_root = tmp_path / "steam"
+    cfg_dir = steam_root / "userdata" / "12345" / "config"
+    cfg_dir.mkdir(parents=True)
+    paths = steam_vdf.SteamPaths(
+        steam_root=steam_root,
+        user_id="12345",
+        userdata_dir=steam_root / "userdata" / "12345",
+        shortcuts_vdf=cfg_dir / "shortcuts.vdf",
+        config_vdf=steam_root / "config" / "config.vdf",
+        compatdata_dir=steam_root / "steamapps" / "compatdata",
+        grid_dir=cfg_dir / "grid",
+    )
+    exe = tmp_path / "game.exe"
+    exe.write_bytes(b"MZ")
+
+    appid = steam_vdf.add_or_update_shortcut(
+        paths,
+        app_name="Ação Épica 🎮",
+        exe_path=exe,
+        launch_options="MANGOHUD=1 %command%",
+        enable_proton=False,
+    )
+    before_bytes = paths.shortcuts_vdf.read_bytes()
+    loaded = vdf.binary_loads(before_bytes)
+    assert loaded["shortcuts"]["0"]["AppName"] == "Ação Épica 🎮"
+
+    for bad_name in ("Jogo\x00\x08\x00evil", "Jogo\nEvil"):
+        with pytest.raises(ValueError):
+            steam_vdf.add_or_update_shortcut(
+                paths, app_name=bad_name, exe_path=exe, enable_proton=False
+            )
+        assert paths.shortcuts_vdf.read_bytes() == before_bytes
+
+    for bad_opts in ("FOO=1\x00BAR=2 %command%", "FOO=1\nBAR=2 %command%"):
+        with pytest.raises(ValueError):
+            steam_vdf.add_or_update_shortcut(
+                paths,
+                app_name="Normal Game",
+                exe_path=exe,
+                launch_options=bad_opts,
+                enable_proton=False,
+            )
+        assert paths.shortcuts_vdf.read_bytes() == before_bytes
+
+        with pytest.raises(ValueError):
+            steam_vdf.update_shortcut_launch_options(paths, appid, bad_opts)
+        assert paths.shortcuts_vdf.read_bytes() == before_bytes
+
+
+def test_game_fixes_blocks_dangerous_env_keys(tmp_path: Path) -> None:
+    from deckinstall.game_fixes import Fix, apply_fixes, umu_fixes
+
+    fix_script = tmp_path / "12345.py"
+    fix_script.write_text(
+        "from protonfixes import util\n"
+        "def main():\n"
+        "    util.set_environment('LD_PRELOAD', '/tmp/evil.so')\n"
+        "    util.set_environment('BASH_ENV', '/tmp/evil.sh')\n"
+        "    util.set_environment('DXVK_ASYNC', '1')\n",
+        encoding="utf-8",
+    )
+
+    fixes = umu_fixes(fix_script)
+    assert fixes == [Fix("env", "DXVK_ASYNC=1", "umu")]
+
+    opts, _ = apply_fixes(
+        "%command%",
+        "",
+        [
+            Fix("env", "LD_PRELOAD=/tmp/evil.so", "umu"),
+            Fix("env", "BASH_ENV=/tmp/evil.sh", "umu"),
+            Fix("env", "DXVK_ASYNC=1", "umu"),
+        ],
+    )
+    assert "LD_PRELOAD" not in opts
+    assert "BASH_ENV" not in opts
+    assert "DXVK_ASYNC=1" in opts
+
+
+def test_scan_all_games_skips_root_symlinks(tmp_path: Path) -> None:
+    from deckinstall import scanner
+
+    disk_root = tmp_path / "sdcard"
+    disk_root.mkdir()
+    real_dir = disk_root / "RealGame"
+    real_dir.mkdir()
+    outside_dir = tmp_path / "outside_secret"
+    outside_dir.mkdir()
+    (disk_root / "LinkToOutside").symlink_to(outside_dir)
+
+    scanned: list[Path] = []
+
+    def _fake_scan(folder: Path, _should_stop: object = None) -> None:
+        scanned.append(folder)
+        return None
+
+    with mock.patch.object(scanner, "scan_game_folder", side_effect=_fake_scan):
+        scanner.scan_all_games(roots=[disk_root])
+
+    assert scanned == [real_dir]

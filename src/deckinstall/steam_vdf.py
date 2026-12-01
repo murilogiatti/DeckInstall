@@ -470,6 +470,16 @@ def _is_same_game_entry(item: dict, exe_path: Path, start_dir: Path) -> bool:
     return False
 
 
+_VDF_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _vdf_text(value: str, field: str) -> str:
+    """Validate text written to binary VDF fields, rejecting ASCII control chars."""
+    if _VDF_CTRL_RE.search(value):
+        raise ValueError(f"Invalid control character in VDF {field}")
+    return value
+
+
 def add_or_update_shortcut(
     paths: SteamPaths,
     app_name: str,
@@ -487,8 +497,13 @@ def add_or_update_shortcut(
 
     Returns the unsigned 32-bit shortcut AppID.
     """
-    exe_quoted = _quote_path(str(exe_path))
-    dir_quoted = _quote_path(str(start_dir or exe_path.parent))
+    app_name = _vdf_text(app_name, "AppName")
+    exe_quoted = _quote_path(_vdf_text(str(exe_path), "Exe"))
+    dir_quoted = _quote_path(_vdf_text(str(start_dir or exe_path.parent), "StartDir"))
+    if icon_path is not None:
+        _vdf_text(str(icon_path), "icon")
+    if launch_options is not None:
+        _vdf_text(launch_options, "LaunchOptions")
     appid_u32, appid_s32 = compute_shortcut_appid(exe_quoted, app_name)
 
     with _steam_transaction_lock(paths.shortcuts_vdf):
@@ -546,11 +561,15 @@ def add_or_update_shortcut(
                 continue
             filtered.append(item)
 
-        resolved_icon = str(icon_path) if icon_path is not None else str(_ci_dict_get(existing_meta, "icon", ""))
-        resolved_launch = (
+        resolved_icon = _vdf_text(
+            str(icon_path) if icon_path is not None else str(_ci_dict_get(existing_meta, "icon", "")),
+            "icon",
+        )
+        resolved_launch = _vdf_text(
             launch_options
             if launch_options is not None
-            else str(_ci_dict_get(existing_meta, "LaunchOptions", ""))
+            else str(_ci_dict_get(existing_meta, "LaunchOptions", "")),
+            "LaunchOptions",
         )
         new_entry = {
             "appid": appid_s32,
@@ -684,6 +703,7 @@ def update_shortcut_launch_options(
     expected_launch_options: str | None = None,
 ) -> bool:
     """Update only LaunchOptions on an existing shortcut without altering AppID or metadata."""
+    launch_options = _vdf_text(launch_options, "LaunchOptions")
     with _steam_transaction_lock(paths.shortcuts_vdf):
         if not paths.shortcuts_vdf.is_file() or paths.shortcuts_vdf.stat().st_size == 0:
             return False

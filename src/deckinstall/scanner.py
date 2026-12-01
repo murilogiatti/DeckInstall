@@ -722,7 +722,7 @@ def scan_all_games(
             continue
         for entry in entries:
             try:
-                if not entry.is_dir(follow_symlinks=True):
+                if not entry.is_dir(follow_symlinks=False):
                     continue
             except OSError:
                 continue

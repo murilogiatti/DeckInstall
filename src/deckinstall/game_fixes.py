@@ -288,6 +288,30 @@ def _util_call(stmt: ast.stmt) -> tuple[str, list[object]] | None:
     return None
 
 
+_BLOCKED_ENV_KEYS = frozenset({
+    "BASH_ENV",
+    "ENV",
+    "PATH",
+    "IFS",
+    "SHELLOPTS",
+    "PS4",
+    "PROMPT_COMMAND",
+    "WINEDLLPATH",
+    "WINELOADER",
+    "WINESERVER",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "PYTHONHOME",
+    "GCONV_PATH",
+    "PERL5OPT",
+    "NODE_OPTIONS",
+})
+
+
+def _is_blocked_env_key(key: str) -> bool:
+    return key.startswith("LD_") or key in _BLOCKED_ENV_KEYS
+
+
 def _translate(stmts: list[ast.stmt], game_dir: Path | None, out: list[Fix]) -> None:
     for stmt in stmts:
         if isinstance(stmt, ast.If):
@@ -311,8 +335,9 @@ def _translate(stmts: list[ast.stmt], game_dir: Path | None, out: list[Fix]) -> 
         elif name == "protontricks" and isinstance(args[0], str) and _VERB.match(args[0]):
             out.append(Fix("advanced", f"winetricks {args[0]}", "umu"))  # UMU-Proton does it itself
         elif name == "set_environment" and len(args) == 2 and _ENV_KEY.match(str(args[0])):
-            if str(args[0]) != "PROTON_NO_ESYNC":  # Proton 11 dropped esync; launch_presets strips it
-                out.append(Fix("env", f"{args[0]}={args[1]}", "umu"))
+            env_key = str(args[0])
+            if env_key != "PROTON_NO_ESYNC" and not _is_blocked_env_key(env_key):
+                out.append(Fix("env", f"{env_key}={args[1]}", "umu"))
         elif name == "append_argument" and isinstance(args[0], str):
             out.append(Fix("arg", args[0], "umu"))
         elif name == "winedll_override" and len(args) == 2 and isinstance(args[0], str):
@@ -376,7 +401,7 @@ def apply_fixes(opts: str, winedll: str, fixes: Iterable[Fix]) -> tuple[str, str
     for fix in fixes:
         if fix.kind == "env":
             key, _, value = fix.value.partition("=")
-            if key and key.isidentifier():
+            if key and key.isidentifier() and not _is_blocked_env_key(key):
                 env[key] = value
         elif fix.kind == "compat":
             env.setdefault("STEAM_COMPAT_CONFIG", "")
