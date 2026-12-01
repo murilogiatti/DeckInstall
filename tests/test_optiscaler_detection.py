@@ -43,6 +43,25 @@ def test_optiscalers_own_files_do_not_count_as_the_games_upscaler(tmp_path: Path
     assert compat.tier == "no_upscaler" and compat.installed_state is state
 
 
+def test_backed_up_native_upscaler_still_detected_after_optiscaler_install(tmp_path: Path) -> None:
+    game = _game(
+        tmp_path,
+        "nvngx_dlss.dll",
+        "amd_fidelityfx_dx12.dll",
+        "amd_fidelityfx_dx12.dll.deckinstall.bak",
+        "dxgi.dll",
+    )
+    state = opti.OptiScalerState(
+        proxy_dll="dxgi", backend="auto", version="v0.9", exe_dir=game,
+        installed_files=[game / "amd_fidelityfx_dx12.dll", game / "dxgi.dll"],
+        backed_up_files=[game / "amd_fidelityfx_dx12.dll"],
+        added_override="dxgi=n,b",
+    )
+    with mock.patch.object(opti, "inspect_optiscaler_state", return_value=state):
+        compat = _check(game)
+    assert compat.compatible and compat.upscalers == ("DLSS", "FSR")
+
+
 def test_unreal_plugins_deep_in_the_tree_are_found(tmp_path: Path) -> None:
     game = _game(
         tmp_path,

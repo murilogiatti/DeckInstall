@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QInputDialog,
+    QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
@@ -68,7 +69,7 @@ def game(tmp_path: Path) -> StandaloneGame:
     folder = tmp_path / "Game"
     folder.mkdir()
     exe = folder / "game.exe"
-    exe.write_bytes(b"MZ")
+    exe.write_bytes(b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40)
     return StandaloneGame("Game", folder, exe, tmp_path / "prefix", "GE-Current", None, "", "",
                           folder / "launch.sh", tmp_path / "game.desktop")
 
@@ -220,6 +221,7 @@ def test_configure_applies_proton_and_options_together_for_steam(
     from deckinstall.launch_presets import parse_presets
 
     window.paths = paths = _paths(tmp_path)
+    (game.game_dir / "nvngx_dlss.dll").write_bytes(b"")
     appid = steam_vdf.add_or_update_shortcut(
         paths, game.name, game.exe_path, game.game_dir,
         enable_proton=True, launch_options="CUSTOM=abc %command% --manual",
@@ -281,6 +283,7 @@ def test_configure_standalone_persists_options_from_one_apply(
     source.mkdir()
     exe = source / "game.exe"
     exe.write_bytes(pe_exe_bytes())
+    (source / "nvngx_dlss.dll").write_bytes(b"")
     monkeypatch.setattr(standalone, "resolve_game_icon", lambda *a, **kw: None)
     game = standalone.install_standalone_game(
         "Game", exe, source, launch_options="CUSTOM=abc %command% --manual", create_menu_shortcut=False,
@@ -351,6 +354,7 @@ def test_single_optiscaler_queues_steam_options_and_keeps_other_overrides(
     window: ui.MainWindow, game: StandaloneGame, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     window.paths = _paths(tmp_path)
+    (game.game_dir / "nvngx_dlss.dll").write_bytes(b"")
     monkeypatch.setattr(ui, "is_gamescope_session", lambda: True)
     entry = ShortcutEntry("0", 2147483649, game.name, str(game.exe_path), str(game.game_dir), "",
                           'WINEDLLOVERRIDES="foo=b" %command%')
@@ -376,6 +380,27 @@ def test_single_optiscaler_queues_steam_options_and_keeps_other_overrides(
     options = edit.payload["launch_options"]
     assert "dxgi=n,b" in options and "foo=b" in options
     on_saved.assert_called_once_with(options)
+
+
+def test_optiscaler_dialog_hides_install_controls_when_game_has_no_upscaler(
+    window: ui.MainWindow, game: StandaloneGame, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window.paths = _paths(tmp_path)
+    entry = ShortcutEntry("0", 2147483649, game.name, str(game.exe_path), str(game.game_dir), "", "")
+    monkeypatch.setattr(prefix_tools_dialogs, "resolve_game_prefix", lambda *_: (game.prefix_dir, None))
+    expected_msg = tr("optiscaler.state_not_supported_no_upscaler")
+
+    def verify_hidden(dialog: QDialog) -> bool:
+        labels = [lbl.text() for lbl in dialog.findChildren(QLabel)]
+        if expected_msg not in labels:
+            return False
+        btn_install = _button(dialog, "optiscaler.btn_install")
+        btn_remove = _button(dialog, "optiscaler.btn_remove")
+        assert btn_install.isHidden() and not btn_install.isEnabled()
+        assert btn_remove.isHidden() and not btn_remove.isEnabled()
+        return _escape(dialog)
+
+    _modal(lambda: prefix_tools_dialogs.open_optiscaler_dialog(window, "steam", entry), [verify_hidden])
 
 
 def test_bulk_optiscaler_refreshes_before_returning_from_gaming_mode(
@@ -527,6 +552,7 @@ def test_configure_shows_optiscaler_options_in_the_list(
     source.mkdir()
     exe = source / "game.exe"
     exe.write_bytes(pe_exe_bytes())
+    (source / "nvngx_dlss.dll").write_bytes(b"")
     monkeypatch.setattr(standalone, "resolve_game_icon", lambda *a, **kw: None)
     game = standalone.install_standalone_game("Game", exe, source, create_menu_shortcut=False)
     window._selected_library_item = lambda: ("standalone", game)

@@ -426,7 +426,9 @@ def build_optiscaler_panel(
     lay.addWidget(note_label(tr("optiscaler.exe_dir_label", path=str(optiscaler_executable(exe_path).parent))))
 
     # How it runs (Automatic picks what fits this game and GPU).
-    form = QFormLayout()
+    opts_widget = QWidget()
+    form = QFormLayout(opts_widget)
+    form.setContentsMargins(0, 0, 0, 0)
     combo_backend = QComboBox()
     backend_labels = {
         "auto": tr("optiscaler.backend_auto"),
@@ -470,7 +472,7 @@ def build_optiscaler_panel(
     chk_overlay_menu = QCheckBox(tr("optiscaler.overlay_menu_label"))
     chk_overlay_menu.setChecked(True)
     form.addRow("", chk_overlay_menu)
-    lay.addLayout(form)
+    lay.addWidget(opts_widget)
 
     lbl_progress = note_label()
     lbl_progress.setVisible(False)
@@ -486,12 +488,34 @@ def build_optiscaler_panel(
     lay.addLayout(buttons)
 
 
-    def _on_state_refreshed(req_id: int, st_now: object, recommended: str = "") -> None:
+    def _on_state_refreshed(
+        req_id: int,
+        st_now: object,
+        recommended: str = "",
+        compatible: bool = True,
+        tier: str = "verified",
+    ) -> None:
         if (
             not dlg_alive() or win._closing_pending or operation["busy"]
             or req_id != operation["refresh_id"]
         ):
             return
+        if st_now is None and not compatible:
+            lbl_state.setText(
+                tr("optiscaler.state_not_supported_no_upscaler")
+                if tier == "no_upscaler"
+                else tr("optiscaler.state_not_supported")
+            )
+            opts_widget.setVisible(False)
+            btn_install.setVisible(False)
+            btn_install.setEnabled(False)
+            btn_remove.setVisible(False)
+            btn_remove.setEnabled(False)
+            return
+        opts_widget.setVisible(True)
+        btn_install.setVisible(True)
+        btn_install.setEnabled(True)
+        btn_remove.setVisible(True)
         if isinstance(st_now, OptiScalerState) and not st_now.complete:
             # A crash/kill left a half-done install: "Remove" undoes it and restores the originals.
             lbl_state.setText(tr("optiscaler.state_incomplete"))
@@ -539,18 +563,33 @@ def build_optiscaler_panel(
                     combo_backend.setToolTip(tr("optiscaler.backend_for_gpu", name=game_gpu.name or game_gpu.vendor))
 
     def _refresh_state_ui() -> None:
+        from ..optiscaler import check_optiscaler_compatibility
+
         game_exe = exe_path
         assert game_exe is not None
+        game_root = getattr(obj, "game_dir", None)
+        if game_root is None and isinstance(obj, ShortcutEntry):
+            raw_dir = obj.start_dir.strip().strip('"')
+            game_root = Path(raw_dir) if raw_dir else None
         operation["refresh_id"] += 1
         req_id = operation["refresh_id"]
 
         class _OptiRefreshWorker(QThread):
-            ready = Signal(int, object, str)
+            ready = Signal(int, object, str, bool, str)
 
             def run(self) -> None:
                 state = inspect_optiscaler_state(game_exe)
-                proxy, _notes = recommend_proxy(game_exe, None, state)
-                self.ready.emit(req_id, state, proxy)
+                compat = check_optiscaler_compatibility(game_exe, game_root)
+                proxy = compat.recommended_proxy
+                if state is not None and not compat.installed_state:
+                    proxy, _notes = recommend_proxy(game_exe, game_root, state)
+                self.ready.emit(
+                    req_id,
+                    state,
+                    proxy,
+                    compat.compatible or state is not None,
+                    compat.tier,
+                )
 
         refresh_worker = _OptiRefreshWorker()
         win._track_worker(refresh_worker)

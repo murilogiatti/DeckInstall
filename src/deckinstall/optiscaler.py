@@ -159,13 +159,29 @@ def find_native_upscalers(
     """Upscalers the game itself ships (DLSS/FSR/XeSS), ignoring files OptiScaler installed."""
     scan_root = _resolve_upscaler_scan_root(exe_path, game_dir)
     own: set[Path] = set()
+    backed_up: set[Path] = set()
     if installed_state is not None:
+        for f in installed_state.backed_up_files:
+            try:
+                backed_up.add(f.resolve())
+            except OSError:
+                continue
         for f in installed_state.installed_files:
             try:
-                own.add(f.resolve())
+                resolved = f.resolve()
+                if resolved not in backed_up:
+                    own.add(resolved)
             except OSError:
                 continue
     found: set[str] = set()
+    for bf in backed_up:
+        low = bf.name.lower()
+        if low in _DLSS_DLL_NAMES:
+            found.add("DLSS")
+        elif low in _FSR_DLL_NAMES:
+            found.add("FSR")
+        elif low in _XESS_DLL_NAMES:
+            found.add("XeSS")
     base_parts = len(scan_root.parts)
     try:
         for dirpath, dirnames, filenames in os.walk(scan_root, followlinks=False):

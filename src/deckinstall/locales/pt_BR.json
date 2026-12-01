@@ -1152,5 +1152,7 @@
   "save_sync.conflict_choose": "Escolha qual versão manter:",
   "save_sync.table_origin": "Origem",
   "saves.origin_ludusavi": "Ludusavi",
-  "saves.origin_local_backup": "Cópia local"
+  "saves.origin_local_backup": "Cópia local",
+  "optiscaler.state_not_supported_no_upscaler": "Indisponível para este jogo — nenhum upscaler compatível (DLSS, FSR 2+ ou XeSS) foi encontrado.",
+  "optiscaler.state_not_supported": "Indisponível para este jogo (API gráfica ou executável incompatível com o OptiScaler)."
 }
