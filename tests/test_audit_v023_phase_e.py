@@ -225,12 +225,13 @@ def test_appimage_resolves_checksum_only_for_selected_release_asset(
     target.touch()
     monkeypatch.setattr(app_updater, "get_running_appimage", lambda: target)
     monkeypatch.setattr(app_updater, "_normalize_arch", lambda *_: "x86_64")
+    monkeypatch.setattr(app_updater, "_verify_sha256sums_signature", lambda *_: "")
     name = "DeckInstall-99.0.0-x86_64.AppImage"
-    base_url = "https://github.com/example/deckinstall/releases/download/99.0.0/"
+    base_url = f"https://github.com/{app_updater.GITHUB_REPO}/releases/download/99.0.0/"
     release = Mock()
     release.json.return_value = {
         "tag_name": "v99.0.0",
-        "assets": [{"name": n, "browser_download_url": base_url + n} for n in (name, "SHA256SUMS")],
+        "assets": [{"name": n, "browser_download_url": base_url + n} for n in (name, "SHA256SUMS", "SHA256SUMS.sig")],
     }
     checksum = Mock()
     session = Mock()
@@ -239,7 +240,14 @@ def test_appimage_resolves_checksum_only_for_selected_release_asset(
     checksum.iter_content.return_value = [
         f"{'a' * 64}  unrelated.AppImage\n{'b' * 64}  {name if valid else name + '.old'}\n".encode()
     ]
-    monkeypatch.setattr(app_updater, "_request_github_with_validated_redirects", Mock(side_effect=[release, session]))
+    sig = Mock()
+    sig_session = Mock()
+    sig_session.__enter__ = Mock(return_value=sig)
+    sig_session.__exit__ = Mock(return_value=False)
+    sig.iter_content.return_value = [b"sig"]
+    monkeypatch.setattr(
+        app_updater, "_request_github_with_validated_redirects", Mock(side_effect=[release, session, sig_session])
+    )
     info = app_updater.check_app_update()
     assert info.can_self_update == valid
     assert info.expected_sha256 == ("b" * 64 if valid else "")

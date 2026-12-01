@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import pytest
 
 SRC = Path(__file__).resolve().parent.parent / "src"
 if str(SRC) not in sys.path:
@@ -26,6 +30,33 @@ def _make_streaming_response(chunks: list[bytes], total_size: int | None = None)
     resp.__exit__.return_value = False
     resp.headers = {"Content-Length": str(size)}
     resp.iter_content.return_value = iter(chunks)
+    return resp
+
+
+def _generate_signing_key_and_sign(tmp_dir: Path, payload: bytes) -> tuple[str, bytes]:
+    """Generate a temporary ed25519 keypair via ssh-keygen and sign payload."""
+    if not shutil.which("ssh-keygen"):
+        pytest.skip("ssh-keygen is required for signature verification tests")
+    key_path = tmp_dir / "test_release_key"
+    subprocess.run(
+        ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key_path)],
+        check=True,
+    )
+    pub_key = key_path.with_suffix(".pub").read_text(encoding="utf-8").strip()
+    sums_path = tmp_dir / "SHA256SUMS"
+    sums_path.write_bytes(payload)
+    subprocess.run(
+        ["ssh-keygen", "-q", "-Y", "sign", "-f", str(key_path), "-n", "deckinstall-release", str(sums_path)],
+        check=True,
+    )
+    return pub_key, (tmp_dir / "SHA256SUMS.sig").read_bytes()
+
+
+def _make_raw_response(payload: bytes) -> mock.MagicMock:
+    resp = mock.MagicMock()
+    resp.__enter__.return_value = resp
+    resp.__exit__.return_value = False
+    resp.iter_content.return_value = [payload]
     return resp
 
 
@@ -78,61 +109,250 @@ class AppUpdaterTests(unittest.TestCase):
                             self.assertIsNone(app_updater.get_running_appimage())
 
 
-    def test_check_app_update_finds_x86_64_asset_and_digest(self) -> None:
+    def test_check_app_update_verifies_signed_sha256sums(self) -> None:
         valid_x64_sha = "a" * 64
         valid_arm_sha = "1" * 64
-        release_payload = {
-            "tag_name": "v0.9.0",
-            "body": "Release notes for 0.9.0",
-            "html_url": "https://github.com/murilogiatti/DeckInstall/releases/tag/v0.9.0",
-            "assets": [
-                {
-                    "name": "DeckInstall-0.9.0-aarch64.AppImage",
-                    "browser_download_url": "https://github.com/murilogiatti/DeckInstall/releases/download/v0.9.0/aarch64.AppImage",
-                    "digest": f"sha256:{valid_arm_sha}",
-                },
-                {
-                    "name": "DeckInstall-0.9.0-x86_64.AppImage",
-                    "browser_download_url": "https://objects.githubusercontent.com/DeckInstall-0.9.0-x86_64.AppImage",
-                    "digest": f"sha256:{valid_x64_sha}",
-                },
-            ],
-        }
-        mock_resp = mock.MagicMock()
-        mock_resp.json.return_value = release_payload
+        asset_name = "DeckInstall-0.9.0-x86_64.AppImage"
+        base_dl = f"https://github.com/{app_updater.GITHUB_REPO}/releases/download/v0.9.0/"
+        sums_bytes = f"{valid_arm_sha}  DeckInstall-0.9.0-aarch64.AppImage\n{valid_x64_sha}  {asset_name}\n".encode()
 
         with tempfile.TemporaryDirectory() as tmp:
-            appimage_path = Path(tmp) / "DeckInstall.AppImage"
+            tmp_dir = Path(tmp)
+            pub_key, sig_bytes = _generate_signing_key_and_sign(tmp_dir, sums_bytes)
+            appimage_path = tmp_dir / "DeckInstall.AppImage"
             appimage_path.write_bytes(b"current-appimage")
+
+            release_payload = {
+                "tag_name": "v0.9.0",
+                "body": "Release notes for 0.9.0",
+                "html_url": f"https://github.com/{app_updater.GITHUB_REPO}/releases/tag/v0.9.0",
+                "assets": [
+                    {
+                        "name": "DeckInstall-0.9.0-aarch64.AppImage",
+                        "browser_download_url": base_dl + "DeckInstall-0.9.0-aarch64.AppImage",
+                    },
+                    {
+                        "name": asset_name,
+                        "browser_download_url": base_dl + asset_name,
+                        "digest": f"sha256:{valid_x64_sha}",
+                    },
+                    {
+                        "name": "SHA256SUMS",
+                        "browser_download_url": base_dl + "SHA256SUMS",
+                    },
+                    {
+                        "name": "SHA256SUMS.sig",
+                        "browser_download_url": base_dl + "SHA256SUMS.sig",
+                    },
+                ],
+            }
+            release_resp = mock.MagicMock()
+            release_resp.json.return_value = release_payload
 
             with (
                 mock.patch("deckinstall.app_updater.__version__", "0.8.0"),
-                mock.patch("deckinstall.app_updater.requests.get", return_value=mock_resp) as mock_get,
+                mock.patch("deckinstall.app_updater.RELEASE_SIGNING_PUBLIC_KEY", pub_key),
+                mock.patch(
+                    "deckinstall.app_updater._request_github_with_validated_redirects",
+                    side_effect=[release_resp, _make_raw_response(sums_bytes), _make_raw_response(sig_bytes)],
+                ),
                 mock.patch("deckinstall.app_updater.platform.machine", return_value="x86_64"),
                 mock.patch.object(app_updater, "get_running_appimage", return_value=appimage_path),
                 mock.patch("deckinstall.app_updater.os.access", return_value=True),
             ):
                 info = app_updater.check_app_update()
 
-        mock_get.assert_called_once()
         self.assertEqual(info.current_version, "0.8.0")
         self.assertEqual(info.latest_version, "0.9.0")
         self.assertTrue(info.has_update)
-        self.assertEqual(info.asset_name, "DeckInstall-0.9.0-x86_64.AppImage")
-        self.assertEqual(
-            info.download_url,
-            "https://objects.githubusercontent.com/DeckInstall-0.9.0-x86_64.AppImage",
-        )
+        self.assertEqual(info.asset_name, asset_name)
+        self.assertEqual(info.download_url, base_dl + asset_name)
         self.assertEqual(info.expected_sha256, valid_x64_sha)
         self.assertEqual(info.release_notes, "Release notes for 0.9.0")
-        self.assertEqual(
-            info.html_url,
-            "https://github.com/murilogiatti/DeckInstall/releases/tag/v0.9.0",
-        )
+        self.assertEqual(info.html_url, f"https://github.com/{app_updater.GITHUB_REPO}/releases/tag/v0.9.0")
         self.assertTrue(info.is_appimage)
         self.assertEqual(info.appimage_path, appimage_path)
         self.assertTrue(info.can_self_update)
         self.assertEqual(info.cannot_update_reason, "")
+
+    def test_check_app_update_missing_sig_returns_no_signature(self) -> None:
+        asset_name = "DeckInstall-0.9.0-x86_64.AppImage"
+        base_dl = f"https://github.com/{app_updater.GITHUB_REPO}/releases/download/v0.9.0/"
+        sums_bytes = f"{'a' * 64}  {asset_name}\n".encode()
+        release_resp = mock.MagicMock()
+        release_resp.json.return_value = {
+            "tag_name": "v0.9.0",
+            "assets": [
+                {"name": asset_name, "browser_download_url": base_dl + asset_name},
+                {"name": "SHA256SUMS", "browser_download_url": base_dl + "SHA256SUMS"},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            appimage_path = Path(tmp) / "DeckInstall.AppImage"
+            appimage_path.write_bytes(b"current")
+            with (
+                mock.patch("deckinstall.app_updater.__version__", "0.8.0"),
+                mock.patch(
+                    "deckinstall.app_updater._request_github_with_validated_redirects",
+                    side_effect=[release_resp, _make_raw_response(sums_bytes)],
+                ),
+                mock.patch("deckinstall.app_updater.platform.machine", return_value="x86_64"),
+                mock.patch.object(app_updater, "get_running_appimage", return_value=appimage_path),
+                mock.patch("deckinstall.app_updater.os.access", return_value=True),
+            ):
+                info = app_updater.check_app_update()
+
+        self.assertFalse(info.can_self_update)
+        self.assertEqual(info.expected_sha256, "")
+        self.assertEqual(info.cannot_update_reason, "no_signature")
+
+    def test_check_app_update_tampered_sha256sums_returns_bad_signature(self) -> None:
+        asset_name = "DeckInstall-0.9.0-x86_64.AppImage"
+        base_dl = f"https://github.com/{app_updater.GITHUB_REPO}/releases/download/v0.9.0/"
+        orig_sums = f"{'a' * 64}  {asset_name}\n".encode()
+        tampered_sums = f"{'b' * 64}  {asset_name}\n".encode()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            pub_key, sig_bytes = _generate_signing_key_and_sign(tmp_dir, orig_sums)
+            appimage_path = tmp_dir / "DeckInstall.AppImage"
+            appimage_path.write_bytes(b"current")
+            release_resp = mock.MagicMock()
+            release_resp.json.return_value = {
+                "tag_name": "v0.9.0",
+                "assets": [
+                    {"name": asset_name, "browser_download_url": base_dl + asset_name},
+                    {"name": "SHA256SUMS", "browser_download_url": base_dl + "SHA256SUMS"},
+                    {"name": "SHA256SUMS.sig", "browser_download_url": base_dl + "SHA256SUMS.sig"},
+                ],
+            }
+            with (
+                mock.patch("deckinstall.app_updater.__version__", "0.8.0"),
+                mock.patch("deckinstall.app_updater.RELEASE_SIGNING_PUBLIC_KEY", pub_key),
+                mock.patch(
+                    "deckinstall.app_updater._request_github_with_validated_redirects",
+                    side_effect=[release_resp, _make_raw_response(tampered_sums), _make_raw_response(sig_bytes)],
+                ),
+                mock.patch("deckinstall.app_updater.platform.machine", return_value="x86_64"),
+                mock.patch.object(app_updater, "get_running_appimage", return_value=appimage_path),
+                mock.patch("deckinstall.app_updater.os.access", return_value=True),
+            ):
+                info = app_updater.check_app_update()
+
+        self.assertFalse(info.can_self_update)
+        self.assertEqual(info.expected_sha256, "")
+        self.assertEqual(info.cannot_update_reason, "bad_signature")
+
+    def test_check_app_update_missing_ssh_keygen_returns_no_verifier(self) -> None:
+        asset_name = "DeckInstall-0.9.0-x86_64.AppImage"
+        base_dl = f"https://github.com/{app_updater.GITHUB_REPO}/releases/download/v0.9.0/"
+        sums_bytes = f"{'a' * 64}  {asset_name}\n".encode()
+        sig_bytes = b"fake-sig"
+        release_resp = mock.MagicMock()
+        release_resp.json.return_value = {
+            "tag_name": "v0.9.0",
+            "assets": [
+                {"name": asset_name, "browser_download_url": base_dl + asset_name},
+                {"name": "SHA256SUMS", "browser_download_url": base_dl + "SHA256SUMS"},
+                {"name": "SHA256SUMS.sig", "browser_download_url": base_dl + "SHA256SUMS.sig"},
+            ],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            appimage_path = Path(tmp) / "DeckInstall.AppImage"
+            appimage_path.write_bytes(b"current")
+            with (
+                mock.patch("deckinstall.app_updater.__version__", "0.8.0"),
+                mock.patch("deckinstall.app_updater.shutil.which", return_value=None),
+                mock.patch(
+                    "deckinstall.app_updater._request_github_with_validated_redirects",
+                    side_effect=[release_resp, _make_raw_response(sums_bytes), _make_raw_response(sig_bytes)],
+                ),
+                mock.patch("deckinstall.app_updater.platform.machine", return_value="x86_64"),
+                mock.patch.object(app_updater, "get_running_appimage", return_value=appimage_path),
+                mock.patch("deckinstall.app_updater.os.access", return_value=True),
+            ):
+                info = app_updater.check_app_update()
+
+            self.assertFalse(info.can_self_update)
+            self.assertEqual(info.cannot_update_reason, "no_verifier")
+
+            with (
+                mock.patch("deckinstall.app_updater.__version__", "0.8.0"),
+                mock.patch("deckinstall.app_updater.shutil.which", return_value="/usr/bin/ssh-keygen"),
+                mock.patch("deckinstall.app_updater.subprocess.run", side_effect=FileNotFoundError),
+                mock.patch(
+                    "deckinstall.app_updater._request_github_with_validated_redirects",
+                    side_effect=[release_resp, _make_raw_response(sums_bytes), _make_raw_response(sig_bytes)],
+                ),
+                mock.patch("deckinstall.app_updater.platform.machine", return_value="x86_64"),
+                mock.patch.object(app_updater, "get_running_appimage", return_value=appimage_path),
+                mock.patch("deckinstall.app_updater.os.access", return_value=True),
+            ):
+                info2 = app_updater.check_app_update()
+
+            self.assertFalse(info2.can_self_update)
+            self.assertEqual(info2.cannot_update_reason, "no_verifier")
+
+    def test_check_app_update_rejects_asset_from_other_repo(self) -> None:
+        release_resp = mock.MagicMock()
+        release_resp.json.return_value = {
+            "tag_name": "v0.9.0",
+            "assets": [
+                {
+                    "name": "DeckInstall-0.9.0-x86_64.AppImage",
+                    "browser_download_url": "https://github.com/attacker/DeckInstall/releases/download/v0.9.0/DeckInstall-0.9.0-x86_64.AppImage",
+                },
+            ],
+        }
+        with (
+            mock.patch("deckinstall.app_updater.__version__", "0.8.0"),
+            mock.patch("deckinstall.app_updater._request_github_with_validated_redirects", return_value=release_resp),
+            mock.patch("deckinstall.app_updater.platform.machine", return_value="x86_64"),
+        ):
+            with self.assertRaises(ValueError):
+                app_updater.check_app_update()
+
+    def test_check_app_update_rejects_divergent_api_digest(self) -> None:
+        signed_sha = "a" * 64
+        api_sha = "b" * 64
+        asset_name = "DeckInstall-0.9.0-x86_64.AppImage"
+        base_dl = f"https://github.com/{app_updater.GITHUB_REPO}/releases/download/v0.9.0/"
+        sums_bytes = f"{signed_sha}  {asset_name}\n".encode()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            pub_key, sig_bytes = _generate_signing_key_and_sign(tmp_dir, sums_bytes)
+            appimage_path = tmp_dir / "DeckInstall.AppImage"
+            appimage_path.write_bytes(b"current")
+            release_resp = mock.MagicMock()
+            release_resp.json.return_value = {
+                "tag_name": "v0.9.0",
+                "assets": [
+                    {
+                        "name": asset_name,
+                        "browser_download_url": base_dl + asset_name,
+                        "digest": f"sha256:{api_sha}",
+                    },
+                    {"name": "SHA256SUMS", "browser_download_url": base_dl + "SHA256SUMS"},
+                    {"name": "SHA256SUMS.sig", "browser_download_url": base_dl + "SHA256SUMS.sig"},
+                ],
+            }
+            with (
+                mock.patch("deckinstall.app_updater.__version__", "0.8.0"),
+                mock.patch("deckinstall.app_updater.RELEASE_SIGNING_PUBLIC_KEY", pub_key),
+                mock.patch(
+                    "deckinstall.app_updater._request_github_with_validated_redirects",
+                    side_effect=[release_resp, _make_raw_response(sums_bytes), _make_raw_response(sig_bytes)],
+                ),
+                mock.patch("deckinstall.app_updater.platform.machine", return_value="x86_64"),
+                mock.patch.object(app_updater, "get_running_appimage", return_value=appimage_path),
+                mock.patch("deckinstall.app_updater.os.access", return_value=True),
+            ):
+                info = app_updater.check_app_update()
+
+        self.assertFalse(info.can_self_update)
+        self.assertEqual(info.expected_sha256, "")
+        self.assertEqual(info.cannot_update_reason, "bad_signature")
 
     def test_download_and_replace_appimage_sha256_verify_and_mismatch(self) -> None:
         old_bytes = b"old-appimage-bytes"

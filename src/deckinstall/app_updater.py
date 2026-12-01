@@ -6,6 +6,7 @@ import hashlib
 import os
 import platform
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -21,11 +22,21 @@ import requests
 from . import __version__
 from .fsutil import clean_child_env, file_lock
 
-GITHUB_RELEASES_API = "https://api.github.com/repos/murilogiatti/DeckInstall/releases/latest"
-GITHUB_RELEASES_URL = "https://github.com/murilogiatti/DeckInstall/releases"
+GITHUB_REPO = "murilogiatti/DeckInstall"
+GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases"
+GITHUB_RELEASE_DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/download/"
+
+RELEASE_SIGNING_PUBLIC_KEY = (
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICzxaLnAqYnH2TJe2bgkF3G5f4dcXa/Vv1W4XvGGmIrF deckinstall-release"
+)
+_SIGNER_IDENTITY = "release"
+_SIGNER_NAMESPACE = "deckinstall-release"
+_VERIFY_TIMEOUT_SECONDS = 15
 
 _CHUNK_SIZE = 65536
 _MAX_CHECKSUM_BYTES = 512 * 1024
+_MAX_SIGNATURE_BYTES = 64 * 1024
 _MAX_APPIMAGE_BYTES = 512 * 1024 * 1024  # 512 MiB hard cap on downloaded AppImage stream
 _ALLOWED_URL_HOSTS = frozenset(
     {
@@ -46,6 +57,23 @@ def _validate_github_url(url: str) -> str:
     host = (parsed.hostname or "").lower()
     if parsed.scheme.lower() != "https" or host not in _ALLOWED_URL_HOSTS:
         raise ValueError(f"Disallowed update URL (must be HTTPS on GitHub): {url!r}")
+    return cleaned
+
+
+def _validate_release_asset_url(url: str) -> str:
+    """Validate that an asset download URL points to this repository's GitHub releases."""
+    cleaned = _validate_github_url(url)
+    parsed = urllib.parse.urlparse(cleaned)
+    host = (parsed.hostname or "").lower()
+    if (
+        host != "github.com"
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.port is not None
+        or not cleaned.startswith(GITHUB_RELEASE_DOWNLOAD_PREFIX)
+        or ".." in parsed.path.split("/")
+    ):
+        raise ValueError(f"Disallowed asset download URL (must belong to {GITHUB_REPO}): {url!r}")
     return cleaned
 
 
@@ -97,7 +125,8 @@ class AppUpdateInfo:
     is_appimage: bool
     appimage_path: Path | None
     can_self_update: bool
-    cannot_update_reason: str  # "", "not_appimage", "not_writable", "no_asset", "no_checksum"
+    # "", "not_appimage", "not_writable", "no_asset", "no_checksum", "no_signature", "bad_signature", "no_verifier"
+    cannot_update_reason: str
 
 
 def parse_semver(version_str: str) -> tuple[int, ...]:
@@ -181,26 +210,117 @@ def _extract_sha256(asset: dict) -> str:
     return digest.lower()
 
 
-def _release_checksum(assets: list[dict], name: str, headers: dict[str, str], timeout: float) -> str:
-    url = next((str(a.get("browser_download_url") or "") for a in assets if a.get("name") == "SHA256SUMS"), "")
+def _download_small_asset(
+    assets: list[dict],
+    asset_name: str,
+    headers: dict[str, str],
+    timeout: float,
+    max_bytes: int,
+) -> bytes | None:
+    """Download a small release metadata asset (SHA256SUMS or .sig) within max_bytes."""
+    url = next((str(a.get("browser_download_url") or "") for a in assets if a.get("name") == asset_name), "")
     if not url:
-        return ""
+        return None
+    url = _validate_release_asset_url(url)
     data = bytearray()
     try:
         with _request_github_with_validated_redirects(url, headers=headers, timeout=timeout, stream=True) as response:
             response.raise_for_status()
             for chunk in response.iter_content(chunk_size=_CHUNK_SIZE):
-                if len(data) + len(chunk) > _MAX_CHECKSUM_BYTES:
-                    return ""
+                if len(data) + len(chunk) > max_bytes:
+                    return None
                 data.extend(chunk)
-        matches = set()
-        for line in data.decode("utf-8").splitlines():
-            fields = line.split(maxsplit=1)
-            if len(fields) == 2 and fields[1].removeprefix("*") == name and _SHA256_HEX_RE.fullmatch(fields[0]):
-                matches.add(fields[0].lower())
-        return next(iter(matches)) if len(matches) == 1 else ""
+        return bytes(data)
     except (requests.RequestException, OSError, ValueError, RuntimeError):
+        return None
+
+
+def _write_private_file(path: Path, data: bytes) -> None:
+    """Create or overwrite a file with 0600 permissions."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+
+
+def _verify_sha256sums_signature(sums_bytes: bytes, sig_bytes: bytes) -> str:
+    """Verify SHA256SUMS against SHA256SUMS.sig using ssh-keygen -Y verify.
+
+    Returns "" on success, or a cannot_update_reason ("no_verifier" or "bad_signature").
+    """
+    ssh_keygen = shutil.which("ssh-keygen")
+    if not ssh_keygen:
+        return "no_verifier"
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        allowed_path = tmp_path / "allowed_signers"
+        sig_path = tmp_path / "SHA256SUMS.sig"
+        _write_private_file(
+            allowed_path,
+            f"{_SIGNER_IDENTITY} {RELEASE_SIGNING_PUBLIC_KEY}\n".encode(),
+        )
+        _write_private_file(sig_path, sig_bytes)
+        try:
+            proc = subprocess.run(
+                [
+                    ssh_keygen,
+                    "-Y",
+                    "verify",
+                    "-f",
+                    str(allowed_path),
+                    "-I",
+                    _SIGNER_IDENTITY,
+                    "-n",
+                    _SIGNER_NAMESPACE,
+                    "-s",
+                    str(sig_path),
+                ],
+                input=sums_bytes,
+                capture_output=True,
+                timeout=_VERIFY_TIMEOUT_SECONDS,
+                check=False,
+                env=clean_child_env(),
+            )
+        except FileNotFoundError:
+            return "no_verifier"
+        except (subprocess.TimeoutExpired, OSError):
+            return "bad_signature"
+    return "" if proc.returncode == 0 else "bad_signature"
+
+
+def _parse_sha256sums(sums_bytes: bytes, name: str) -> str:
+    """Extract the unique SHA-256 hex digest for name from verified SHA256SUMS bytes."""
+    try:
+        text = sums_bytes.decode("utf-8")
+    except UnicodeDecodeError:
         return ""
+    matches = set()
+    for line in text.splitlines():
+        fields = line.split(maxsplit=1)
+        if len(fields) == 2 and fields[1].removeprefix("*") == name and _SHA256_HEX_RE.fullmatch(fields[0]):
+            matches.add(fields[0].lower())
+    return next(iter(matches)) if len(matches) == 1 else ""
+
+
+def _resolve_signed_checksum(
+    assets: list[dict], name: str, headers: dict[str, str], timeout: float,
+) -> tuple[str, str]:
+    """Fetch and verify SHA256SUMS + SHA256SUMS.sig, returning (sha256, cannot_update_reason)."""
+    sums_bytes = _download_small_asset(assets, "SHA256SUMS", headers, timeout, _MAX_CHECKSUM_BYTES)
+    if sums_bytes is None:
+        return "", "no_checksum"
+    sig_bytes = _download_small_asset(assets, "SHA256SUMS.sig", headers, timeout, _MAX_SIGNATURE_BYTES)
+    if sig_bytes is None:
+        return "", "no_signature"
+    verify_err = _verify_sha256sums_signature(sums_bytes, sig_bytes)
+    if verify_err:
+        return "", verify_err
+    sha256 = _parse_sha256sums(sums_bytes, name)
+    if not sha256:
+        return "", "no_checksum"
+    return sha256, ""
 
 
 def check_app_update(
@@ -238,12 +358,9 @@ def check_app_update(
     asset = _select_appimage_asset(assets, _normalize_arch())
     download_url = str(asset.get("browser_download_url") or "") if asset else ""
     if download_url:
-        download_url = _validate_github_url(download_url)
+        download_url = _validate_release_asset_url(download_url)
     asset_name = str(asset.get("name") or "") if asset else ""
-    try:
-        expected_sha256 = _extract_sha256(asset) if asset else ""
-    except ValueError:
-        expected_sha256 = ""
+    expected_sha256 = ""
 
     release_notes = str(data.get("body") or "")
     raw_html_url = str(data.get("html_url") or GITHUB_RELEASES_URL)
@@ -262,11 +379,22 @@ def check_app_update(
     elif has_update and not download_url:
         can_self_update = False
         cannot_update_reason = "no_asset"
+    elif has_update:
+        expected_sha256, cannot_update_reason = _resolve_signed_checksum(assets, asset_name, headers, timeout)
+        if expected_sha256 and asset is not None:
+            try:
+                api_digest = _extract_sha256(asset)
+            except ValueError:
+                expected_sha256 = ""
+                cannot_update_reason = "bad_signature"
+            else:
+                if api_digest and api_digest != expected_sha256:
+                    expected_sha256 = ""
+                    cannot_update_reason = "bad_signature"
+        can_self_update = bool(expected_sha256) and not cannot_update_reason
     else:
-        if has_update and not expected_sha256:
-            expected_sha256 = _release_checksum(assets, asset_name, headers, timeout)
-        can_self_update = has_update and bool(expected_sha256)
-        cannot_update_reason = "no_checksum" if has_update and not expected_sha256 else ""
+        can_self_update = False
+        cannot_update_reason = ""
 
     return AppUpdateInfo(
         current_version=current_version,
@@ -295,7 +423,7 @@ def download_and_replace_appimage(
         raise RuntimeError("Missing expected SHA-256 digest")
     if not _SHA256_HEX_RE.match(info.expected_sha256):
         raise RuntimeError("Invalid expected SHA-256 digest")
-    download_url = _validate_github_url(info.download_url)
+    download_url = _validate_release_asset_url(info.download_url)
 
     target_path = info.appimage_path
     if target_path != get_running_appimage():
