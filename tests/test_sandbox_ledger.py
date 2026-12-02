@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import runtime_manager, steam_sandbox, system_changes
+from deckinstall import remove_all, runtime_manager, steam_sandbox, system_changes
 from deckinstall.steam_vdf import ShortcutEntry, shortcuts_for_exe
 
 HOME = Path("/home/u")
@@ -151,3 +151,28 @@ def test_remove_everything_also_covers_the_fixed_local_share_folder(
     remove_all.execute([app])
     assert not (fixed / "logs").exists() and not (fixed / "vdf_queue.json").exists()
     assert (fixed / "my-notes.txt").read_text(encoding="utf-8") == "mine"
+
+
+def test_system_changes_preserves_corrupt_ledger_backup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    ledger = system_changes.ledger_path()
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text("{corrupt json", encoding="utf-8")
+
+    system_changes.record_change("system_package", "7zip", "sudo apt remove 7zip", needs_root=True)
+    backups = list(ledger.parent.glob("system-changes.json.corrupt.*.bak"))
+    assert len(backups) == 1
+    assert backups[0].read_text(encoding="utf-8") == "{corrupt json"
+
+
+def test_remove_all_includes_rotated_faults_log() -> None:
+    assert "deckinstall-faults.log.1" in remove_all._OWN_DATA_ENTRIES
+
+
+def test_remove_all_treats_covers_and_locks_as_its_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Covers and lock files the app writes are not reported as someone else's data; a foreign file is."""
+    (tmp_path / "covers").mkdir()
+    for name in ("libraries.lock", "vdf_queue.apply.lock", "notes-from-the-user.txt"):
+        (tmp_path / name).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(remove_all, "data_dirs", lambda: [tmp_path])
+    assert remove_all.unknown_data_entries() == [tmp_path / "notes-from-the-user.txt"]

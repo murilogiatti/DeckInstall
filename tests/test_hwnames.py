@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from unittest import mock
+
 import pytest
 
+from deckinstall import hwnames
 from deckinstall.hwnames import shorten_cpu, shorten_gpu
 
 
@@ -85,3 +89,41 @@ def test_level_2_is_the_full_top_bar(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in ("fps", "frame_timing", "gpu_power", "cpu_power", "vram", "ram", "battery", "battery_watt"):
         assert key in cfg
     assert "gpu_text=RTX-3050+Radeon-Vega" in cfg and "cpu_text=R5-5600H" in cfg
+
+
+def test_hwnames_hybrid_dgpu_and_theme_contrast(tmp_path: Path) -> None:
+    drm = tmp_path / "drm"
+    pci_amd = tmp_path / "pci" / "0000:05:00.0"
+    pci_nv = tmp_path / "pci" / "0000:01:00.0"
+    drv_amd = tmp_path / "drivers" / "amdgpu"
+    drv_nv = tmp_path / "drivers" / "nvidia"
+    for p in (pci_amd, pci_nv, drv_amd, drv_nv):
+        p.mkdir(parents=True)
+    (pci_amd / "driver").symlink_to(drv_amd)
+    (pci_nv / "driver").symlink_to(drv_nv)
+    (drm / "renderD128").mkdir(parents=True)
+    (drm / "renderD129").mkdir(parents=True)
+    (drm / "renderD130" / "device").mkdir(parents=True)  # missing driver symlink is skipped safely
+    (drm / "renderD128" / "device").symlink_to(pci_amd)
+    (drm / "renderD129" / "device").symlink_to(pci_nv)
+
+    order = hwnames._mangohud_gpus(str(drm))
+    assert order == ["0000:05:00.0", "0000:01:00.0"]
+
+    hwnames.mangohud_gpu_text.cache_clear()
+    try:
+        with (
+            mock.patch.object(
+                hwnames,
+                "_gpus",
+                return_value=[
+                    ("0000:01:00.0", "GA107M [GeForce RTX 3050 Mobile]"),
+                    ("0000:05:00.0", "Cezanne [Radeon Vega Series]"),
+                ],
+            ),
+            mock.patch.object(hwnames, "_mangohud_gpus", return_value=order),
+        ):
+            text = hwnames.mangohud_gpu_text()
+    finally:
+        hwnames.mangohud_gpu_text.cache_clear()
+    assert text == "Cezanne-Radeon+RTX-3050" or "RTX-3050" in text

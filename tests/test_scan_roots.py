@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import tempfile
+import unittest
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
 from deckinstall import library, scanner, standalone
+from deckinstall.scanner import default_scan_roots, scan_all_games
 
 MOUNTINFO = "\n".join(
     [
@@ -172,3 +175,39 @@ def test_scan_folder_defaults_can_be_removed_and_restored(tmp_path: Path) -> Non
     assert win.settings.value("scan_folders/removed_defaults") == "[]"
     assert win.settings.value("scan_folders/disabled_defaults") == "[]"
     assert win.refreshed == 1  # debounced: rescans once when the dialog closes
+
+
+def _make_dummy_pe(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Minimal MZ/PE header so detect_exe_kind recognizes a Windows PE executable
+    data = bytearray(0x100)
+    data[0:2] = b"MZ"
+    data[0x3C:0x40] = (0x80).to_bytes(4, "little")
+    data[0x80:0x84] = b"PE\x00\x00"
+    data[0x84:0x86] = (0x8664).to_bytes(2, "little")
+    path.write_bytes(bytes(data))
+
+
+class TestScannerRegressions(unittest.TestCase):
+    def test_scan_all_games_empty_roots_and_run_media_discovery(self) -> None:
+        self.assertEqual(scan_all_games(roots=[]), [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_home = root / "home"
+            fake_home.mkdir()
+            fake_media = root / "run" / "media"
+            device_dir = fake_media / "mmcblk0p1"
+            game_dir = device_dir / "CoolMediaGame"
+            _make_dummy_pe(game_dir / "CoolMediaGame.exe")
+
+            mountinfo = f"40 30 179:1 / {device_dir} rw,relatime - ext4 /dev/mmcblk0p1 rw\n"
+            with (
+                mock.patch("deckinstall.scanner._read_mountinfo", return_value=mountinfo),
+                mock.patch("deckinstall.scanner.Path.home", return_value=fake_home),
+            ):
+                roots = default_scan_roots()
+                self.assertIn(device_dir, roots)
+                found = scan_all_games()
+            self.assertEqual(len(found), 1)
+            self.assertEqual(found[0].root_dir.resolve(), game_dir.resolve())

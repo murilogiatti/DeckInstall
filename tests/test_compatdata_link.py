@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
+import unittest
 from pathlib import Path
 from unittest import mock
+from unittest.mock import patch
 
 import pytest
 
-from deckinstall import standalone
+from deckinstall import save_sync, standalone, steam_vdf
 from deckinstall.cleanup import find_cleanup_candidates
 from deckinstall.manifest import MANIFEST_V2
 from deckinstall.steam_paths import SteamPaths
+from deckinstall.steam_vdf import migrate_compatdata_to_microsd, restore_compatdata_from_microsd
 
 APPID = 3000000001
 
@@ -157,3 +161,159 @@ def test_v1_game_keeps_copy_behavior(tmp_path: Path) -> None:
     assert not compat.is_symlink()
     assert (compat / "pfx" / "drive_c").is_dir()
     assert (prefix / "drive_c").is_dir()
+
+
+def test_restore_and_sync_work_with_pfx_dot_and_compatdata_symlink(tmp_path: Path) -> None:
+    paths = _steam(tmp_path)
+    prefix = tmp_path / "DeckInstall" / "Prefixes" / "uid123"
+    save_file = prefix / "drive_c" / "users" / "steamuser" / "Documents" / "save.dat"
+    save_file.parent.mkdir(parents=True)
+    save_file.write_bytes(b"BEFORE")
+    compat = paths.compatdata_dir / "3100000001"
+    standalone.link_compatdata_to_prefix(compat, prefix)
+    assert (prefix / "pfx").is_symlink() and compat.is_symlink()
+
+    # DeckInstall zip backup + restore through symlinked compatdata and pfx -> .
+    entry = steam_vdf.ShortcutEntry("0", 3100000001, "MyGame", '"/g/a.exe"', '"/g"', "", "")
+    with mock.patch("deckinstall.steam_vdf.load_shortcuts", return_value=[entry]):
+        zpath, games, files = steam_vdf.backup_all_saves(paths, tmp_path / "backups", games_dir=tmp_path / "none")
+        assert (games, files) == (1, 1)
+        save_file.write_bytes(b"CORRUPT")
+        rgames, rfiles = steam_vdf.restore_saves_backup(paths, zpath)
+        assert (rgames, rfiles) == (1, 1)
+        assert save_file.read_bytes() == b"BEFORE"
+
+    # save_sync push/pull and snapshot restore on compatdata symlink with pfx -> .
+    sync_root = tmp_path / "sync"
+    save_file.write_bytes(b"SYNCED")
+    save_sync.push_game_saves("MyGame", compat, sync_root)
+    save_file.write_bytes(b"LOCAL_OLD")
+    pulled, snap = save_sync.pull_game_saves(
+        "MyGame", compat, sync_root, snapshots_root=tmp_path / "snaps"
+    )
+    assert pulled == 1 and snap is not None
+    assert save_file.read_bytes() == b"SYNCED"
+    restored, safety = save_sync.restore_snapshot_safely(snap, compat, "MyGame", dest_root=tmp_path / "snaps")
+    assert restored == 1 and safety is not None
+    assert save_file.read_bytes() == b"LOCAL_OLD"
+
+
+def _make_steam_paths_nf(tmp_path: Path) -> SteamPaths:
+    steam_root = tmp_path / "Steam"
+    userdata = steam_root / "userdata" / "123456"
+    (userdata / "config").mkdir(parents=True, exist_ok=True)
+    (steam_root / "config").mkdir(parents=True, exist_ok=True)
+    (steam_root / "steamapps" / "compatdata").mkdir(parents=True, exist_ok=True)
+    return SteamPaths(
+        steam_root=steam_root,
+        user_id="123456",
+        userdata_dir=userdata,
+        shortcuts_vdf=userdata / "config" / "shortcuts.vdf",
+        grid_dir=userdata / "config" / "grid",
+        config_vdf=steam_root / "config" / "config.vdf",
+        compatdata_dir=steam_root / "steamapps" / "compatdata",
+    )
+
+
+class TestCompatdataLinkNewFeatures(unittest.TestCase):
+    # 7. migrate_compatdata_to_microsd & restore_compatdata_from_microsd
+    def test_migrate_and_restore_compatdata_microsd(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            paths = _make_steam_paths_nf(tmp_path)
+            appid = 777888
+            src_compat = paths.compatdata_dir / str(appid)
+            save_file = src_compat / "pfx" / "drive_c" / "users" / "steamuser" / "save.dat"
+            save_file.parent.mkdir(parents=True)
+            save_file.write_bytes(b"compat-save-data")
+
+            microsd_compat = tmp_path / "microsd" / "compatdata"
+            microsd_compat.mkdir(parents=True)
+
+            with patch("deckinstall.steam_vdf._is_path_on_mounted_volume", return_value=True):
+                migrated = migrate_compatdata_to_microsd(
+                    paths, appid, microsd_compat, verify_mounted=True
+                )
+
+            self.assertEqual(migrated, microsd_compat / str(appid))
+            self.assertTrue(src_compat.is_symlink())
+            self.assertEqual(src_compat.resolve(), migrated.resolve())
+            self.assertEqual(
+                (migrated / "pfx" / "drive_c" / "users" / "steamuser" / "save.dat").read_bytes(),
+                b"compat-save-data",
+            )
+
+            restored = restore_compatdata_from_microsd(paths, appid, remove_microsd_copy=True)
+            self.assertEqual(restored, src_compat)
+            self.assertFalse(src_compat.is_symlink())
+            self.assertTrue(src_compat.is_dir())
+            self.assertFalse(migrated.exists())
+            self.assertEqual(
+                (src_compat / "pfx" / "drive_c" / "users" / "steamuser" / "save.dat").read_bytes(),
+                b"compat-save-data",
+            )
+
+
+def _make_steam_paths_pc(root: Path, user_id: str = "12345") -> SteamPaths:
+    userdata = root / "userdata" / user_id
+    cfg = root / "config"
+    (userdata / "config" / "grid").mkdir(parents=True, exist_ok=True)
+    cfg.mkdir(parents=True, exist_ok=True)
+    (root / "steamapps" / "compatdata").mkdir(parents=True, exist_ok=True)
+    (cfg / "loginusers.vdf").write_text('"users" {}\n', encoding="utf-8")
+    shortcuts = userdata / "config" / "shortcuts.vdf"
+    if not shortcuts.exists():
+        import vdf
+
+        shortcuts.write_bytes(vdf.binary_dumps({"shortcuts": {}}))
+    config_vdf = cfg / "config.vdf"
+    if not config_vdf.exists():
+        config_vdf.write_text('"InstallConfigStore"\n{\n}\n', encoding="utf-8")
+    localconfig = userdata / "config" / "localconfig.vdf"
+    if not localconfig.exists():
+        localconfig.write_text('"UserLocalConfigStore"\n{\n}\n', encoding="utf-8")
+    return SteamPaths(
+        steam_root=root,
+        user_id=user_id,
+        userdata_dir=userdata,
+        shortcuts_vdf=shortcuts,
+        grid_dir=userdata / "config" / "grid",
+        config_vdf=config_vdf,
+        compatdata_dir=root / "steamapps" / "compatdata",
+    )
+
+
+def test_microsd_compatdata_rejects_non_unix_fs_and_keeps_existing_dst(tmp_path: Path) -> None:
+    paths = _make_steam_paths_pc(tmp_path / "steam")
+    ext_mnt = tmp_path / "mnt" / "sd_ext4"
+    exfat_mnt = tmp_path / "mnt" / "sd_exfat"
+    ext_mnt.mkdir(parents=True)
+    exfat_mnt.mkdir(parents=True)
+
+    with (
+        mock.patch.object(steam_vdf, "read_library_paths", return_value=[]),
+        mock.patch.object(steam_vdf, "fs_type_of", side_effect=lambda p: "exfat" if "exfat" in str(p) else "ext4"),
+        mock.patch.object(steam_vdf, "_is_path_on_mounted_volume", return_value=True),
+    ):
+        targets = steam_vdf.list_microsd_compatdata_targets(media_root=ext_mnt.parent, steam_root=paths.steam_root)
+    assert len(targets) == 1 and "sd_ext4" in str(targets[0])
+
+    appid = 998877
+    src_compat = paths.compatdata_dir / str(appid)
+    (src_compat / "drive_c").mkdir(parents=True)
+
+    with mock.patch.object(steam_vdf, "fs_type_of", return_value="exfat"):
+        with pytest.raises(ValueError, match="exfat"):
+            steam_vdf.migrate_compatdata_to_microsd(
+                paths, appid, exfat_mnt / "DeckInstall" / "compatdata", verify_mounted=False
+            )
+
+    existing_dst = ext_mnt / "DeckInstall" / "compatdata" / str(appid)
+    (existing_dst / "keep").mkdir(parents=True)
+    (existing_dst / "keep" / "important.sav").write_text("keep", encoding="utf-8")
+    with mock.patch.object(steam_vdf, "fs_type_of", return_value="ext4"):
+        with pytest.raises(FileExistsError):
+            steam_vdf.migrate_compatdata_to_microsd(
+                paths, appid, ext_mnt / "DeckInstall" / "compatdata", verify_mounted=False
+            )
+    assert (existing_dst / "keep" / "important.sav").read_text(encoding="utf-8") == "keep"

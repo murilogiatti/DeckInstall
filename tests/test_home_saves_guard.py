@@ -10,7 +10,7 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import fsutil, save_sync
+from deckinstall import fsutil, save_sync, steam_paths
 from deckinstall import ludusavi as lds
 from deckinstall.i18n import tr
 from deckinstall.ui_dialogs import save_sync_dialog as ssd
@@ -220,3 +220,102 @@ def test_steam_cloud_restore_refused_while_steam_runs(tmp_path: Path) -> None:
             mock.patch.object(ssd, "restore_snapshot_safely", return_value=(1, None)) as restore:
         assert ssd._restore_job(t, entry) == (1, None, 0)
     restore.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        (".local", "share", "gnome-shell", "extensions", "x@y", "extension.js"),
+        (".config", "openbox", "autostart"),
+        (".config", "lxsession", "LXDE", "autostart"),
+        (".config", "awesome", "rc.lua"),
+        (".config", "qtile", "config.py"),
+        (".config", "niri", "config.kdl"),
+        (".config", "Game", "run.py"),
+    ],
+)
+def test_home_blocks_session_code(parts: tuple[str, ...]) -> None:
+    assert not save_sync.home_entry_allowed(parts)
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        (".local", "share", "MyGame", "save1.dat"),
+        (".config", "MyGame", "settings.ini"),
+        (".renpy", "Game", "persistent"),
+    ],
+)
+def test_home_still_allows_saves(parts: tuple[str, ...]) -> None:
+    assert save_sync.home_entry_allowed(parts)
+
+
+def test_home_blocked_roots_and_zip_total_size_guard(tmp_path: Path) -> None:
+    assert not save_sync.home_entry_allowed((".local", "share", "vulkan", "implicit_layer.d", "x.json"))
+    assert not save_sync.home_entry_allowed((".local", "share", "deckinstall", "library.json"))
+    assert not save_sync.home_entry_allowed((".config", "deckinstall", "state.json"))
+    assert save_sync.home_entry_allowed((".local", "share", "CoolGame", "save1.sav"))
+
+    # Craft zip metadata exceeding _RESTORE_MAX_TOTAL_BYTES without writing huge payload.
+    zpath = tmp_path / "big.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.writestr("users/steamuser/Saved Games/a.sav", b"x")
+    # Two entries, each under the per-file limit, together over the total one.
+    half = save_sync._RESTORE_MAX_TOTAL_BYTES // 2 + 1
+    fake_infos = [
+        mock.Mock(filename=f"users/steamuser/Saved Games/{n}.sav", file_size=half, external_attr=0,
+                  is_dir=lambda: False)
+        for n in "ab"
+    ]
+    fake_zf = mock.MagicMock()
+    fake_zf.__enter__.return_value = fake_zf
+    fake_zf.infolist.return_value = fake_infos
+    with (
+        mock.patch.object(save_sync.zipfile, "ZipFile", return_value=fake_zf),
+        mock.patch.object(save_sync, "_RESTORE_MAX_FILE_BYTES", half),
+        pytest.raises(RuntimeError, match="maximum uncompressed size"),
+    ):
+        save_sync._restore_saves_archive(zpath, tmp_path / "pfx", None)
+
+
+def test_c08_newly_blocked_home_execution_roots() -> None:
+    newly_blocked = (
+        ".local/share/bash-completion/completions/git",
+        ".local/share/konsole/Evil.profile",
+        ".config/autostart-scripts/run.txt",
+        ".config/gdb/gdbinit",
+        ".config/tmux/tmux.conf",
+        ".config/direnv/direnvrc",
+        ".config/hypr/hyprland.conf",
+        ".config/cargo/config.toml",
+        ".config/npm/npmrc",
+    )
+    for rel in newly_blocked:
+        assert not save_sync.home_entry_allowed(tuple(rel.split("/"))), rel
+
+
+def test_a37_restore_job_invalidates_process_cache_and_checks_running_wine_game(tmp_path: Path) -> None:
+    snap = tmp_path / "snap.zip"
+    with zipfile.ZipFile(snap, "w") as zf:
+        zf.writestr("snap/steamcloud/slot.sav", b"cloud")
+
+    steam_paths._process_cache["steam"] = (steam_paths.time.monotonic(), False)
+    cloud_dir = tmp_path / "cloud"
+    cloud_dir.mkdir()
+    target = ssd.SaveTarget("G", tmp_path / "pfx", None, 42, None, "steam", (("steamcloud", cloud_dir),))
+    entry = save_sync.SaveArchiveEntry(snap, "save_snapshot", "", "g", 0.0, 0)
+
+    seen_cache_cleared = False
+
+    def fake_steam_running() -> bool:
+        nonlocal seen_cache_cleared
+        seen_cache_cleared = "steam" not in steam_paths._process_cache
+        return False
+
+    with (
+        mock.patch.object(ssd, "is_steam_running", side_effect=fake_steam_running),
+        mock.patch.object(ssd, "_is_wine_game_running", return_value=True),
+        pytest.raises(RuntimeError, match="running"),
+    ):
+        ssd._restore_job(target, entry)
+    assert seen_cache_cleared

@@ -4,15 +4,38 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
+import tempfile
 import threading
 import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest import mock
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
+from deckinstall import runtime_manager, ui_workers
 from deckinstall import runtime_manager as rm
+from deckinstall import runtime_uninstall as ru
+from deckinstall.launcher_scan import ExternalLauncherGame
+from deckinstall.runtime_manager import (
+    get_umu_protonfix_status,
+    is_win32_prefix,
+    list_installed_compat_tools,
+    lookup_umu_database,
+    remove_compat_tool,
+    resolve_game_prefix,
+    run_exe_in_prefix,
+    validate_proton_integrity,
+)
+from deckinstall.standalone import resolve_umu_game_id
 from deckinstall.steam_paths import SteamPaths
 
 # ---------------------------------------------------------------------------
@@ -542,3 +565,518 @@ def test_resolve_game_prefix_resolves_builtin_steam_proton(
     prefix_dir, resolved_proton = rm.resolve_game_prefix("steam", 999001, paths)
     assert prefix_dir == compat_dir / "999001" / "pfx"
     assert resolved_proton == proton_dir
+
+
+def test_umu_cache_detects_replaced_inode_and_rejects_symlink(tmp_path: Path) -> None:
+    db = tmp_path / "umu.csv"
+    db.write_text("TITLE,UMU_ID\nGame,umu-1\n")
+    index = runtime_manager._get_umu_db_index(db)
+    assert index is not None and index.umu_ids == ("umu-1",)
+    previous = db.stat()
+    replacement = tmp_path / "new.csv"
+    replacement.write_text("TITLE,UMU_ID\nGame,umu-2\n")
+    os.utime(replacement, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+    replacement.replace(db)
+
+    updated = runtime_manager._get_umu_db_index(db)
+    assert updated is not None and updated.umu_ids == ("umu-2",)
+    db.rename(replacement)
+    db.symlink_to(replacement)
+    assert runtime_manager._get_umu_db_index(db) is None
+
+
+def test_umu_run_requires_checksum(tmp_path: Path) -> None:
+    f = tmp_path / "umu-run"
+    f.write_bytes(b"x" * 10)
+    with pytest.raises(RuntimeError, match="checksum"):
+        runtime_manager._verify_release_asset_integrity(
+            {"assets": []}, {"name": "umu-run", "size": 10}, f, tmp_path, label="umu-run", require_checksum=True,
+        )
+
+
+def test_manually_installed_umu_proton_is_preserved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(runtime_manager, "get_compat_tools_dir", lambda: tmp_path)
+    tool = tmp_path / "UMU-Proton-11.0-42-x86_64"
+    tool.mkdir()
+    user_file = tool / "my-settings"
+    user_file.write_bytes(b"keep")
+    monkeypatch.setattr(runtime_manager, "list_umu_proton_dirs", lambda: [])
+    monkeypatch.setattr(runtime_manager, "_get_arch", lambda: "x86_64")
+    monkeypatch.setattr(runtime_manager, "_fetch_latest_umu_proton_release", lambda: {
+        "tag_name": "UMU-Proton-11.0-42",
+        "assets": [
+            {"name": f"{tool.name}{suffix}", "browser_download_url": "https://github.com/test/test"}
+            for suffix in (".tar.gz", ".sha512sum")
+        ],
+    })
+    download = Mock()
+    monkeypatch.setattr(runtime_manager, "_download_file", download)
+    with pytest.raises(ValueError, match="outside DeckInstall"):
+        runtime_manager.repair_managed_proton(tool)
+    with pytest.raises(ValueError, match="was preserved"):
+        runtime_manager.ensure_umu_proton()  # a broken copy someone else put there is never replaced
+    assert user_file.read_bytes() == b"keep"
+    download.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["standalone", "external"])
+def test_empty_prefix_self_link_is_not_returned(kind: str, tmp_path: Path) -> None:
+    (tmp_path / "pfx").symlink_to(".")
+    path, _ = runtime_manager.resolve_game_prefix(kind, SimpleNamespace(prefix_dir=tmp_path), None)
+    assert path == tmp_path
+
+
+def test_runtime_lock_serializes_updates_for_the_same_package() -> None:
+    started, another_entered, finish = Event(), Event(), Event()
+
+    @runtime_manager._serialize_runtime("umu")
+    def first() -> None:
+        started.set()
+        assert finish.wait(5)
+
+    @runtime_manager._serialize_runtime("umu")
+    def second() -> None:
+        another_entered.set()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first_job = pool.submit(first)
+        assert started.wait(5)
+        second_job = pool.submit(second)
+        try:
+            assert not another_entered.wait(0.1)
+        finally:
+            finish.set()
+        first_job.result(timeout=5)
+        second_job.result(timeout=5)
+    assert another_entered.is_set()
+
+
+def test_stream_cancellation_stops_child_that_closed_stdout() -> None:
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import os, time; os.close(1); time.sleep(15)"],
+        stdout=subprocess.PIPE, start_new_session=True,
+    )
+    polls = 0
+
+    def cancel() -> bool:
+        nonlocal polls
+        polls += 1
+        return polls >= 3
+
+    try:
+        with pytest.raises(RuntimeError, match="cancelled"):
+            runtime_manager.drain_stream_lines(proc, cancel, lambda _: None, "cancelled")
+        assert proc.poll() is not None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+
+def test_steamrt4_readonly_check_and_nvidia_corporation_gpu_detection(tmp_path: Path) -> None:
+    steamrt4_dir = tmp_path / "steamrt4"
+    steamrt4_dir.mkdir()
+    (steamrt4_dir / "mtree.txt.gz").write_bytes(b"partial")
+    with mock.patch.object(runtime_manager, "get_steamrt4_dir", return_value=steamrt4_dir):
+        assert not runtime_manager.is_steamrt4_valid()
+        assert steamrt4_dir.is_dir()  # read-only health check must not delete in-progress runtime
+
+    fake_lspci = subprocess.CompletedProcess(
+        ["lspci", "-nn"], 0,
+        stdout="01:00.0 VGA compatible controller [0300]: NVIDIA Corporation GA107M [GeForce RTX 3050 Mobile] [10de:25a2]\n",
+        stderr="",
+    )
+    with (
+        mock.patch.object(Path, "glob", return_value=()),
+        mock.patch("deckinstall.runtime_manager.subprocess.run", return_value=fake_lspci),
+    ):
+        prof = runtime_manager.detect_gpu_profile()
+    assert prof.has_nvidia and not prof.has_amd and not prof.is_hybrid
+
+
+class TestRuntimeNewFeatures(unittest.TestCase):
+    # 1. umu-database.csv lookup, resolve_umu_game_id, get_umu_protonfix_status
+    def test_umu_database_lookup_resolve_and_protonfix_status(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            db_csv = tmp_path / "umu-database.csv"
+            db_csv.write_text(
+                "TITLE,STORE,CODENAME,UMU_ID,COMMON_REDIST,NOTE\n"
+                "Cyberpunk 2077,gog,cyberpunk2077,umu-1091500,vcrun2019,Works OOTB\n"
+                "Cyberpunk 2077,egs,cyberpunk2077_egs,umu-1091500,,EGS build\n"
+                "Hades II,steam,hades2,umu-1145350,,\n",
+                encoding="utf-8",
+            )
+
+            hit = lookup_umu_database(game_title="Cyberpunk 2077", store="gog", db_path=db_csv)
+            self.assertIsNotNone(hit)
+            assert hit is not None
+            self.assertEqual(hit.umu_id, "umu-1091500")
+            self.assertEqual(hit.store, "gog")
+            self.assertEqual(hit.common_redist, "vcrun2019")
+            self.assertEqual(hit.match_source, "title")
+
+            exe_hit = lookup_umu_database(
+                exe_path=tmp_path / "Games" / "Hades II" / "hades2.exe",
+                db_path=db_csv,
+            )
+            self.assertIsNotNone(exe_hit)
+            assert exe_hit is not None
+            self.assertEqual(exe_hit.umu_id, "umu-1145350")
+            self.assertEqual(exe_hit.match_source, "exe_stem")
+
+            # resolve_umu_game_id prefers positive steam_appid, otherwise falls back to umu-database
+            self.assertEqual(resolve_umu_game_id(1091500, store="steam", db_path=db_csv), ("umu-1091500", "steam"))
+            self.assertEqual(
+                resolve_umu_game_id(None, store="gog", game_title="Cyberpunk 2077", db_path=db_csv),
+                ("umu-1091500", "gog"),
+            )
+            self.assertEqual(
+                resolve_umu_game_id(None, game_title="Unknown Game", db_path=db_csv),
+                ("umu-default", "none"),
+            )
+
+            status = get_umu_protonfix_status("umu-1091500", store="gog", db_path=db_csv)
+            self.assertTrue(status["found"])
+            self.assertTrue(status["has_protonfix"])
+            self.assertEqual(status["umu_id"], "umu-1091500")
+            self.assertEqual(status["common_redist"], "vcrun2019")
+            self.assertTrue(status["db_cached"])
+
+            missing_status = get_umu_protonfix_status("umu-default", db_path=db_csv)
+            self.assertFalse(missing_status["found"])
+            self.assertFalse(missing_status["has_protonfix"])
+
+    # 2. validate_proton_integrity
+    def test_validate_proton_integrity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            valid_dir = tmp_path / "GE-Proton9-10"
+            (valid_dir / "files" / "bin").mkdir(parents=True)
+            for rel in ("proton", "compatibilitytool.vdf", "toolmanifest.vdf", "files/bin/wine"):
+                (valid_dir / rel).write_bytes(b"ok")
+
+            ok_report = validate_proton_integrity(valid_dir)
+            self.assertTrue(ok_report.valid)
+            self.assertEqual(ok_report.missing_files, ())
+            self.assertEqual(ok_report.broken_symlinks, ())
+            self.assertIsNone(ok_report.error)
+
+            # Empty file + broken symlink
+            broken_dir = tmp_path / "GE-Proton-Broken"
+            (broken_dir / "files" / "bin").mkdir(parents=True)
+            (broken_dir / "proton").write_bytes(b"")  # empty
+            (broken_dir / "compatibilitytool.vdf").write_bytes(b"ok")
+            (broken_dir / "files" / "bin" / "wine").write_bytes(b"ok")
+            (broken_dir / "files" / "bin" / "broken_tool").symlink_to(tmp_path / "does_not_exist")
+
+            bad_report = validate_proton_integrity(broken_dir)
+            self.assertFalse(bad_report.valid)
+            self.assertIn("proton", bad_report.missing_files)
+            self.assertIn("toolmanifest.vdf", bad_report.missing_files)
+            self.assertIn("files/bin/broken_tool", bad_report.broken_symlinks)
+            self.assertIsNotNone(bad_report.error)
+
+            # Missing directory
+            missing_report = validate_proton_integrity(tmp_path / "nonexistent")
+            self.assertFalse(missing_report.valid)
+            self.assertEqual(missing_report.error, "Proton directory does not exist.")
+
+
+def test_winetricks_verb_regex_rejects_leading_dash() -> None:
+    assert runtime_manager._WINETRICKS_VERB_RE.fullmatch("vcrun2022")
+    assert runtime_manager._WINETRICKS_VERB_RE.fullmatch("d3dcompiler_47")
+    assert not runtime_manager._WINETRICKS_VERB_RE.fullmatch("--self-update")
+    assert not runtime_manager._WINETRICKS_VERB_RE.fullmatch("-k")
+
+
+def test_bwrap_binary_path_ignores_user_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_bin = tmp_path / "bwrap"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ.get('PATH', '')}")
+    resolved = runtime_manager._bwrap_binary_path()
+    assert resolved in ("/usr/bin/bwrap", "/bin/bwrap")
+    assert str(tmp_path) not in resolved
+
+
+def test_redirect_drops_authorization_on_cross_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen_headers: list[dict[str, str]] = []
+
+    class _Resp:
+        def __init__(self, status: int, headers: dict[str, str]) -> None:
+            self.status_code = status
+            self.headers = headers
+            self.is_redirect = status in (301, 302, 303, 307, 308)
+
+        def close(self) -> None:
+            pass
+
+    calls = 0
+
+    def fake_get(url: str, *, headers: dict[str, str], timeout: float, stream: bool, allow_redirects: bool):
+        nonlocal calls
+        calls += 1
+        seen_headers.append(dict(headers))
+        if calls == 1:
+            return _Resp(302, {"Location": "https://objects.githubusercontent.com/file.bin"})
+        return _Resp(200, {})
+
+    monkeypatch.setattr(runtime_manager.requests, "get", fake_get)
+    resp = runtime_manager._request_github_with_validated_redirects(
+        "https://api.github.com/repos/a/b/releases/latest",
+        headers={"Authorization": "Bearer topsecret", "User-Agent": "DeckInstall"},
+        timeout=5,
+    )
+    assert resp.status_code == 200
+    assert "Authorization" in seen_headers[0]
+    assert "Authorization" not in seen_headers[1]
+
+
+class RuntimeManagerV100Tests(unittest.TestCase):
+    def test_list_installed_compat_tools_and_remove_guards(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            compat_dir = root / "compatibilitytools.d"
+            tool_dir = compat_dir / "GE-Proton11-2"
+            tool_dir.mkdir(parents=True)
+            (tool_dir / "compatibilitytool.vdf").write_text(
+                '"compatibilitytools"\n{\n  "compat_tools"\n  {\n    "GE-Proton11-2"\n    {\n      "display_name" "GE-Proton11-2"\n    }\n  }\n}\n',
+                encoding="utf-8",
+            )
+            (tool_dir / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
+
+            with (
+                patch("deckinstall.runtime_manager.get_compat_tools_dir", return_value=compat_dir),
+                patch("deckinstall.runtime_manager._iter_extra_compat_tool_dirs", return_value=[]),
+                patch("deckinstall.steam_paths.find_steam_root", return_value=None),
+            ):
+                tools = list_installed_compat_tools()
+                self.assertEqual(len(tools), 1)
+                self.assertEqual(tools[0].folder_name, "GE-Proton11-2")
+                self.assertEqual(tools[0].tool_id, "GE-Proton11-2")
+
+            # Symlink guard
+            link_path = compat_dir / "GE-Link"
+            link_path.symlink_to(tool_dir)
+            with self.assertRaises(ValueError):
+                remove_compat_tool(link_path)
+
+            # Outside compatibilitytools.d guard
+            outside = root / "not_compat"
+            outside.mkdir()
+            with self.assertRaises(ValueError):
+                remove_compat_tool(outside)
+
+            # Valid removal
+            with patch("deckinstall.runtime_manager.get_compat_tools_dir", return_value=compat_dir):
+                remove_compat_tool(tool_dir)
+            self.assertFalse(tool_dir.exists())
+
+    def test_resolve_game_prefix_external(self) -> None:
+        with TemporaryDirectory() as tmp:
+            pfx = Path(tmp) / "ext_pfx"
+            (pfx / "pfx").mkdir(parents=True)
+            ext = ExternalLauncherGame(
+                source="lutris",
+                name="Ext",
+                exe_path=Path(tmp) / "game.exe",
+                game_dir=Path(tmp),
+                prefix_dir=pfx,
+                runner="wine",
+            )
+            resolved_pfx, _ = resolve_game_prefix("external", ext, paths=None)
+            self.assertEqual(resolved_pfx, pfx / "pfx")
+
+
+def _home_p4(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    h = tmp_path / "home"
+    h.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("XDG_DATA_HOME", str(h / ".local" / "share"))
+    return h
+
+
+def test_system_mangohud_and_symlinked_uninstall_mangohud(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_sys = tmp_path / "sysdata"
+    layer_dir = real_sys / "vulkan" / "implicit_layer.d"
+    layer_dir.mkdir(parents=True)
+    lib64 = tmp_path / "usr" / "lib64" / "mangohud"
+    lib64.mkdir(parents=True)
+    (lib64 / "libMangoHud.so").write_bytes(b"ELF")
+    (layer_dir / "MangoHud.json").write_text(
+        json.dumps({"layer": {"library_path": str(tmp_path / "usr" / "$LIB" / "mangohud" / "libMangoHud.so")}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("XDG_DATA_DIRS", str(real_sys))
+    assert rm.system_mangohud_installed() is True
+
+    # Symlinked XDG_DATA_HOME still recognizes and removes DeckInstall's MangoHud layers cleanly.
+    real_data = tmp_path / "real_data"
+    link_data = tmp_path / "link_data"
+    real_data.mkdir()
+    link_data.symlink_to(real_data)
+    monkeypatch.setenv("XDG_DATA_HOME", str(link_data))
+
+    mh_dir = rm.get_mangohud_dir()
+    (mh_dir / "lib64").mkdir(parents=True)
+    (mh_dir / "lib64" / "libMangoHud.so").write_bytes(b"ELF")
+    user_layers = rm.get_user_vulkan_layer_dir()
+    user_layers.mkdir(parents=True)
+    (user_layers / "MangoHud.x86_64.json").write_text(
+        json.dumps({"layer": {"library_path": str(mh_dir / "lib64" / "libMangoHud.so")}}),
+        encoding="utf-8",
+    )
+    (user_layers / "MangoHud.x86.json").write_text(
+        json.dumps({"layer": {"library_path": "/usr/lib32/libMangoHud.so"}}),
+        encoding="utf-8",
+    )
+    assert rm.uninstall_mangohud() is True
+    assert not (user_layers / "MangoHud.x86_64.json").exists()
+    assert (user_layers / "MangoHud.x86.json").exists()
+
+
+def test_non_ge_compat_tool_managed_and_orphan_mangohud_in_runtime_uninstall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _home_p4(tmp_path, monkeypatch)
+    installed_dir = rm.get_compat_tools_dir() / "Proton-CachyOS-10"  # one DeckInstall installed earlier
+    installed_dir.mkdir(parents=True)
+    (installed_dir / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
+    (installed_dir / ".deckinstall-managed").write_text("Proton-CachyOS-10\n", encoding="utf-8")
+    assert (installed_dir / ".deckinstall-managed").is_file()
+    assert rm.is_managed_compat_tool(installed_dir)
+
+    # Also add an orphan MangoHud layer pointing at DeckInstall's MangoHud dir even after dir deletion.
+    mh_dir = rm.get_mangohud_dir()
+    user_layers = rm.get_user_vulkan_layer_dir()
+    user_layers.mkdir(parents=True, exist_ok=True)
+    (user_layers / "MangoHud.x86_64.json").write_text(
+        json.dumps({"layer": {"library_path": str(mh_dir / "lib64" / "libMangoHud.so")}}),
+        encoding="utf-8",
+    )
+
+    items = {i.name: i for i in ru.list_runtimes(None)}
+    assert "Proton-CachyOS-10" in items
+    assert "MangoHud" in items
+    removed, errors = ru.uninstall([items["Proton-CachyOS-10"], items["MangoHud"]])
+    assert sorted(removed) == ["MangoHud", "Proton-CachyOS-10"] and errors == []
+    assert not installed_dir.exists()
+    assert not (user_layers / "MangoHud.x86_64.json").exists()
+
+
+def test_run_exe_in_prefix_worker_fails_on_nonzero_and_steam_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _home_p4(tmp_path, monkeypatch)
+    pfx = tmp_path / "pfx"
+    exe = tmp_path / "setup.exe"
+    exe.write_bytes(b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40)
+
+    steam_root = tmp_path / "steam"
+    proton_dir = steam_root / "steamapps" / "common" / "Proton - Experimental"
+    proton_dir.mkdir(parents=True)
+    (proton_dir / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
+
+    # Missing umu-run with allow_download=False raises cleanly without downloading.
+    with (
+        mock.patch("deckinstall.steam_paths.find_steam_root", return_value=steam_root),
+        pytest.raises(RuntimeError, match="umu-run"),
+    ):
+        rm.run_exe_in_prefix(exe, pfx, allow_download=False)
+
+    # With umu-run present and no UMU-Proton, falls back to official Steam Proton dir.
+    umu_dir = rm.get_umu_dir()
+    umu_dir.mkdir(parents=True)
+    (umu_dir / "umu-run").write_text("#!/bin/sh\n", encoding="utf-8")
+    with (
+        mock.patch("deckinstall.steam_paths.find_steam_root", return_value=steam_root),
+        mock.patch.object(rm.subprocess, "run", return_value=SimpleNamespace(returncode=2)) as m_sub,
+    ):
+        rc = rm.run_exe_in_prefix(exe, pfx, allow_download=False)
+    assert rc == 2
+    assert m_sub.call_args.kwargs["env"]["PROTONPATH"] == str(proton_dir)
+
+    # Worker emits failed on nonzero rc.
+    failures: list[str] = []
+    w = ui_workers.RunExeInPrefixWorker(pfx, exe, proton_dir=proton_dir)
+    w.failed.connect(failures.append)
+    with mock.patch.object(ui_workers, "run_exe_in_prefix", return_value=3):
+        w.run()
+    assert failures and "3" in failures[0]
+
+
+def _make_dummy_pe(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Minimal MZ/PE header so detect_exe_kind recognizes a Windows PE executable
+    data = bytearray(0x100)
+    data[0:2] = b"MZ"
+    data[0x3C:0x40] = (0x80).to_bytes(4, "little")
+    data[0x80:0x84] = b"PE\x00\x00"
+    data[0x84:0x86] = (0x8664).to_bytes(2, "little")
+    path.write_bytes(bytes(data))
+
+
+class TestRuntimeRegressions(unittest.TestCase):
+    def test_is_win32_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            win32_pfx = root / "win32_pfx"
+            win32_pfx.mkdir()
+            (win32_pfx / "system.reg").write_text(
+                "WINE REGISTRY Version 2\n#arch=win32\n",
+                encoding="utf-8",
+            )
+
+            win64_pfx = root / "win64_pfx"
+            win64_pfx.mkdir()
+            (win64_pfx / "system.reg").write_text(
+                "WINE REGISTRY Version 2\n#arch=win64\n",
+                encoding="utf-8",
+            )
+
+            missing_pfx = root / "missing_pfx"
+            missing_pfx.mkdir()
+
+            self.assertTrue(is_win32_prefix(win32_pfx))
+            self.assertFalse(is_win32_prefix(win64_pfx))
+            self.assertFalse(is_win32_prefix(missing_pfx))
+
+    def test_run_exe_in_prefix_invokes_umu_and_subprocess_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game_dir = root / "game"
+            game_dir.mkdir()
+            exe_path = game_dir / "config.exe"
+            _make_dummy_pe(exe_path)
+            prefix_dir = root / "pfx"
+            proton_dir = root / "GE-Proton10-25"
+            proton_dir.mkdir()
+            fake_umu = Path("/usr/bin/umu-run")
+            fake_proc = mock.Mock(returncode=42)
+
+            with (
+                mock.patch("deckinstall.runtime_manager.ensure_umu_run", return_value=fake_umu) as mock_umu,
+                mock.patch("deckinstall.runtime_manager.subprocess.run", return_value=fake_proc) as mock_run,
+            ):
+                rc = run_exe_in_prefix(
+                    exe_path=exe_path,
+                    prefix_dir=prefix_dir,
+                    proton_path=proton_dir,
+                    game_id="umu-1234",
+                    wait=True,
+                )
+
+            self.assertEqual(rc, 42)
+            self.assertTrue(prefix_dir.is_dir())
+            mock_umu.assert_called_once_with()
+            mock_run.assert_called_once()
+            call_args, call_kwargs = mock_run.call_args
+            self.assertEqual(call_args[0], [str(fake_umu), str(exe_path)])
+            self.assertEqual(call_kwargs["cwd"], str(game_dir))
+            self.assertFalse(call_kwargs["check"])
+            self.assertEqual(call_kwargs["env"]["WINEPREFIX"], str(prefix_dir))
+            self.assertEqual(call_kwargs["env"]["PROTONPATH"], str(proton_dir))
+            self.assertEqual(call_kwargs["env"]["GAMEID"], "umu-1234")

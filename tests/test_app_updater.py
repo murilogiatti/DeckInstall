@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from unittest.mock import Mock
 
 import pytest
 
@@ -485,6 +486,69 @@ class AppUpdaterTests(unittest.TestCase):
         self.assertTrue(kwargs["start_new_session"])
         self.assertNotIn("APPDIR", kwargs["env"])
         self.assertEqual(kwargs["env"]["PATH"], "/usr/bin")
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_appimage_resolves_checksum_only_for_selected_release_asset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, valid: bool,
+) -> None:
+    target = tmp_path / "DeckInstall.AppImage"
+    target.touch()
+    monkeypatch.setattr(app_updater, "get_running_appimage", lambda: target)
+    monkeypatch.setattr(app_updater, "_normalize_arch", lambda *_: "x86_64")
+    monkeypatch.setattr(app_updater, "_verify_sha256sums_signature", lambda *_: "")
+    name = "DeckInstall-99.0.0-x86_64.AppImage"
+    base_url = f"https://github.com/{app_updater.GITHUB_REPO}/releases/download/99.0.0/"
+    release = Mock()
+    release.json.return_value = {
+        "tag_name": "v99.0.0",
+        "assets": [{"name": n, "browser_download_url": base_url + n} for n in (name, "SHA256SUMS", "SHA256SUMS.sig")],
+    }
+    checksum = Mock()
+    session = Mock()
+    session.__enter__ = Mock(return_value=checksum)
+    session.__exit__ = Mock(return_value=False)
+    checksum.iter_content.return_value = [
+        f"{'a' * 64}  unrelated.AppImage\n{'b' * 64}  {name if valid else name + '.old'}\n".encode()
+    ]
+    sig = Mock()
+    sig_session = Mock()
+    sig_session.__enter__ = Mock(return_value=sig)
+    sig_session.__exit__ = Mock(return_value=False)
+    sig.iter_content.return_value = [b"sig"]
+    monkeypatch.setattr(
+        app_updater, "_request_github_with_validated_redirects", Mock(side_effect=[release, session, sig_session])
+    )
+    info = app_updater.check_app_update()
+    assert info.can_self_update == valid
+    assert info.expected_sha256 == ("b" * 64 if valid else "")
+    assert info.cannot_update_reason == ("" if valid else "no_checksum")
+
+
+class TestAppUpdaterRegressions(unittest.TestCase):
+    def test_redirect_validation_blocks_non_github_host(self) -> None:
+        from deckinstall import app_updater, runtime_manager
+
+        redir_resp = mock.Mock()
+        redir_resp.status_code = 302
+        redir_resp.is_redirect = True
+        redir_resp.headers = {"Location": "https://evil.example.com/payload.AppImage"}
+
+        with mock.patch("deckinstall.app_updater.requests.get", return_value=redir_resp):
+            with self.assertRaises(ValueError):
+                app_updater._request_github_with_validated_redirects(
+                    "https://github.com/owner/repo/releases/download/v1/app.AppImage",
+                    headers={},
+                    timeout=5,
+                )
+
+        with mock.patch("deckinstall.runtime_manager.requests.get", return_value=redir_resp):
+            with self.assertRaises(ValueError):
+                runtime_manager._request_github_with_validated_redirects(
+                    "https://github.com/owner/repo/releases/latest",
+                    headers={},
+                    timeout=5,
+                )
 
 
 if __name__ == "__main__":

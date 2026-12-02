@@ -8,12 +8,14 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QEvent, QSettings
 from PySide6.QtWidgets import QApplication
 
+from deckinstall import adopt, library, standalone, steam_vdf, ui, ui_workers_adopt
 from deckinstall import adopt as ad
-from deckinstall import library, standalone, ui_workers_adopt
 from deckinstall.i18n import tr
+from deckinstall.steam_paths import SteamPaths
+from deckinstall.ui_dialogs import adopt_wizard, save_sync_dialog
 from deckinstall.ui_dialogs import adopt_wizard as aw
 
 EXE = b"MZ" + b"\0" * 128
@@ -288,4 +290,205 @@ def test_main_window_has_one_adopt_entry(app: QApplication, tmp_path: Path) -> N
                     break
                 for w in list(win._active_workers):
                     w.wait(20)
+            win.close()
+
+
+def _make_home_p3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    h = tmp_path / "home"
+    h.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("XDG_DATA_HOME", str(h / ".local" / "share"))
+    return h
+
+
+def _steam_paths_p3(root: Path, user_id: str = "42", other_users: tuple[str, ...] = ()) -> SteamPaths:
+    for uid in (user_id, *other_users):
+        (root / "userdata" / uid / "config" / "grid").mkdir(parents=True, exist_ok=True)
+    (root / "config").mkdir(parents=True, exist_ok=True)
+    (root / "steamapps" / "compatdata").mkdir(parents=True, exist_ok=True)
+    userdata = root / "userdata" / user_id
+    return SteamPaths(
+        steam_root=root,
+        user_id=user_id,
+        userdata_dir=userdata,
+        shortcuts_vdf=userdata / "config" / "shortcuts.vdf",
+        grid_dir=userdata / "config" / "grid",
+        config_vdf=root / "config" / "config.vdf",
+        compatdata_dir=root / "steamapps" / "compatdata",
+    )
+
+
+def _make_game_p3(folder: Path, exe_name: str = "game.exe") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    exe = folder / exe_name
+    exe.write_bytes(EXE)
+    (folder / "data.pak").write_bytes(b"data" * 100)
+    return exe
+
+
+def test_adopt_wizard_merged_hydra_shows_steam_controls_and_pill_avoids_replan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make_home_p3(tmp_path, monkeypatch)
+    app = QApplication.instance() or QApplication([])
+    paths = _steam_paths_p3(tmp_path / "steam")
+    src_dir = tmp_path / "External" / "WizardGame"
+    exe = _make_game_p3(src_dir)
+    cand = adopt.AdoptionCandidate(
+        kind=adopt.HYDRA,
+        name="WizardGame",
+        exe=exe,
+        game_dir=src_dir,
+        prefix_dir=None,
+        shortcut_appid=3444444444,
+    )
+    lib_root = library.internal_library_root()
+
+    with mock.patch.object(ui_workers_adopt, "find_adoption_candidates", return_value=[cand]):
+        dlg = adopt_wizard.AdoptWizard(paths, [("Internal", lib_root)])
+        try:
+            for _ in range(200):
+                app.processEvents()
+                if not dlg.busy() and dlg.tree.topLevelItemCount() > 0:
+                    break
+                time.sleep(0.01)
+            assert dlg.tree.topLevelItemCount() == 1
+            item = adopt_wizard._Item(cand=cand, opts=adopt.AdoptOptions(), library_root=lib_root)
+            item.plan = adopt.plan_adoption(cand, lib_root, item.opts)
+            dlg.items = [item]
+            dlg._current = 0
+            dlg._show_item(0)
+
+            assert not dlg.steam_box.isHidden()
+            assert not dlg.btn_shortcut_steam.isEnabled()
+
+            dlg.rb_steam_remove.setChecked(True)
+            app.processEvents()
+            assert dlg.btn_shortcut_steam.isEnabled()
+
+            with mock.patch.object(dlg, "_replan") as m_replan:
+                dlg.btn_shortcut_menu.toggle()
+                app.processEvents()
+                m_replan.assert_not_called()
+        finally:
+            dlg.reject()
+            for _ in range(50):
+                app.processEvents()
+
+
+def _home_pa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    h = tmp_path / "home"
+    h.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("XDG_DATA_HOME", str(h / ".local" / "share"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(h / ".cache"))
+    monkeypatch.setenv("STEAM_EXTRA_COMPAT_TOOLS_PATHS", "")
+    return h
+
+
+def _write_pe_pa(exe: Path) -> Path:
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_bytes(EXE)
+    return exe
+
+
+def test_open_adopt_wizard_single_confirm_and_unified_mixed_batch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _home_pa(tmp_path, monkeypatch)
+    app = QApplication.instance() or QApplication([])
+    paths = _steam_paths_p3(tmp_path / "steam")
+    appid_a = 3100000010
+    lib = library.ensure_library(library.internal_library_root(), internal=True)
+    exe_a = _write_pe_pa(lib.games_dir / "Repointed" / "a.exe")
+    exe_b = _write_pe_pa(lib.games_dir / "Added" / "b.exe")
+    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+        game_a = standalone.install_standalone_game(
+            "Repointed",
+            exe_a,
+            game_dir=exe_a.parent,
+            create_desktop_shortcut=False,
+            create_menu_shortcut=False,
+            library=lib,
+            uid="ua",
+        )
+        game_b = standalone.install_standalone_game(
+            "Added",
+            exe_b,
+            game_dir=exe_b.parent,
+            create_desktop_shortcut=False,
+            create_menu_shortcut=False,
+            library=lib,
+            uid="ub",
+        )
+    shortcut_a = steam_vdf.ShortcutEntry(
+        index=0, appid_u32=appid_a, app_name="Repointed",
+        exe='"/old/path/a.exe"', start_dir='"/old/path"', icon="", launch_options="",
+    )
+
+    with (
+        mock.patch.object(
+            ui, "QSettings", return_value=QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
+        ),
+        mock.patch.object(save_sync_dialog, "list_save_archives", return_value=[]),
+        mock.patch.object(ui, "resolve_steam_paths", return_value=paths),
+        mock.patch.object(ui, "find_steam_root", return_value=paths.steam_root),
+        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
+        mock.patch.object(ui, "is_gamescope_session", return_value=False),
+        mock.patch.object(ui.MainWindow, "_refresh_games"),
+        mock.patch.object(ui.MainWindow, "_refresh_shortcuts"),
+    ):
+        win = ui.MainWindow(app)
+        try:
+            win.paths = paths
+            win._steam_shortcuts = [shortcut_a]
+            confirm_calls: list[object] = []
+
+            def _fake_check(cb, *args, **kwargs):
+                cb(False)
+
+            def _fake_confirm(cb, *args, **kwargs):
+                confirm_calls.append(cb)
+
+            res_repoint = adopt.AdoptionResult(
+                game=game_a,
+                shortcut_appid=appid_a,
+                shortcut_needs_repoint=True,
+                removed_from_steam=False,
+                remove_shortcut_deferred=False,
+                add_to_steam=False,
+            )
+            res_add = adopt.AdoptionResult(
+                game=game_b,
+                add_to_steam=True,
+            )
+
+            with (
+                mock.patch.object(win, "_check_steam_running_async", side_effect=_fake_check),
+                mock.patch.object(win, "_confirm_close_steam_async", side_effect=_fake_confirm),
+                mock.patch.object(ui, "open_adopt_wizard", return_value=[res_repoint]),
+            ):
+                win._open_adopt_wizard()
+            # Repoint-only invokes _confirm_close_steam_async ONCE (no double confirmation).
+            assert len(confirm_calls) == 1
+            assert win._vdf_queue.pending_count() == 1
+
+            win._vdf_queue.clear()
+            confirm_calls.clear()
+            with (
+                mock.patch.object(win, "_check_steam_running_async", side_effect=_fake_check),
+                mock.patch.object(win, "_confirm_close_steam_async", side_effect=_fake_confirm),
+                mock.patch.object(ui, "open_adopt_wizard", return_value=[res_repoint, res_add]),
+            ):
+                win._open_adopt_wizard()
+            # Mixed repoint + add_to_steam goes through ONE unified queue & ONE confirm.
+            assert len(confirm_calls) == 1
+            ops = {e.op for e in win._vdf_queue.list_pending()}
+            assert ops == {"update_shortcut_paths", "add_installed_game"}
+        finally:
+            win._vdf_queue.clear()
+            win._skip_vdf_close_prompt = True
+            for w in list(win._active_workers):
+                w.wait(100)
             win.close()

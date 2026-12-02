@@ -9,8 +9,9 @@ import pytest
 import vdf
 
 from deckinstall import optiscaler as opti
-from deckinstall import steam_vdf
+from deckinstall import standalone, steam_vdf
 from deckinstall.steam_paths import SteamPaths
+from deckinstall.ui_dialogs import optiscaler_bulk_dialog
 from deckinstall.ui_dialogs import optiscaler_bulk_dialog as bulk
 from deckinstall.vdf_queue import QueuedVdfEdit, VdfEditQueue
 
@@ -218,3 +219,54 @@ def test_start_steam_ignores_bootstrap_that_dies() -> None:
         mock.patch.object(steam_vdf.time, "monotonic", side_effect=lambda: next(clock, 99.0)),
     ):
         assert steam_vdf.start_steam() is False
+
+
+def _steam_paths(tmp_path: Path) -> SteamPaths:
+    root = tmp_path / "steam"
+    user = root / "userdata" / "1"
+    (user / "config").mkdir(parents=True)
+    (root / "config").mkdir(parents=True)
+    (root / "steamapps" / "compatdata").mkdir(parents=True)
+    paths = SteamPaths(
+        steam_root=root,
+        user_id="1",
+        userdata_dir=user,
+        shortcuts_vdf=user / "config" / "shortcuts.vdf",
+        grid_dir=user / "config" / "grid",
+        config_vdf=root / "config" / "config.vdf",
+        compatdata_dir=root / "steamapps" / "compatdata",
+    )
+    paths.shortcuts_vdf.write_bytes(vdf.binary_dumps({"shortcuts": {}}))
+    return paths
+
+
+def test_optiscaler_bulk_attaches_owned_shortcut_to_managed_game(tmp_path: Path) -> None:
+    paths = _steam_paths(tmp_path)
+    sa_dir = tmp_path / "src_opti"
+    sa_dir.mkdir(parents=True)
+    exe = sa_dir / "game.exe"
+    exe.write_bytes(PE)
+    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+        sa = standalone.install_standalone_game("OptiGame", exe, sa_dir)
+    appid = steam_vdf.add_or_update_shortcut(
+        paths, "OptiGame", sa.exe_path, sa.game_dir, launch_options="gamemoderun %command%"
+    )
+
+    with mock.patch.object(optiscaler_bulk_dialog, "list_standalone_games", return_value=[sa]):
+        targets = optiscaler_bulk_dialog._collect_targets(paths)
+    assert len(targets) == 1
+    assert targets[0].source == "deckinstall"
+    assert targets[0].steam_shortcut is not None and targets[0].steam_shortcut.appid_u32 == appid
+
+    payload = tmp_path / "opti_payload"
+    (payload / "D3D12_Optiscaler").mkdir(parents=True)
+    (payload / "OptiScaler.dll").write_bytes(b"OPTI")
+    (payload / "OptiScaler.ini").write_text("[Upscalers]\n", encoding="utf-8")
+    (payload / "nvngx.dll").write_bytes(b"NV")
+    (payload / "D3D12_Optiscaler" / "D3D12Core.dll").write_bytes(b"D3D")
+
+    with mock.patch.object(opti, "ensure_optiscaler", return_value=payload):
+        outcomes, writes = optiscaler_bulk_dialog._install_files(targets, remove=False, backend="auto")
+    assert len(outcomes) == 1 and outcomes[0].status == "installed"
+    assert len(writes) == 1 and writes[0][0] == "shortcut" and writes[0][1] == appid
+    assert "dxgi=n,b" in writes[0][3] and "gamemoderun" in writes[0][3]

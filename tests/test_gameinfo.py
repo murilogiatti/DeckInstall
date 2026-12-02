@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import Mock
 
+import pytest
+
+from deckinstall import gameinfo
 from deckinstall.gameinfo import detect_game_tech
+
+PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
 
 
 def test_unity_version_and_default_api(tmp_path: Path) -> None:
@@ -248,3 +254,33 @@ def test_optiscaler_agility_sdk_is_not_the_games_api(tmp_path: Path) -> None:
     (tmp_path / "dxgi.dll").write_bytes(b"MZ")
     (tmp_path / "game.exe").write_bytes(b"MZ d3d11.dll")
     assert detect_game_tech(tmp_path / "game.exe", tmp_path)[0] == "DirectX 11"
+
+
+def test_technology_scan_maps_one_binary_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    exe = tmp_path / "game.exe"
+    exe.write_bytes(b"MZ v4.2.1.stable.official D3D11.DLL\x00\x00" + "vulkan-1.dll".encode("utf-16-le"))
+    mapped = Mock(wraps=gameinfo.mmap.mmap)
+    monkeypatch.setattr(gameinfo.mmap, "mmap", mapped)
+
+    gfx, _ = gameinfo.detect_game_tech(exe)
+    assert gfx == "DirectX 11 + Vulkan"
+    mapped.assert_called_once()
+
+
+def test_gameinfo_cache_key_includes_root_and_detects_utf16_dlls(tmp_path: Path) -> None:
+    gameinfo._cache.clear()
+    root_a = tmp_path / "GameRootA"
+    sub = root_a / "bin"
+    sub.mkdir(parents=True)
+    exe = sub / "game.exe"
+    exe.write_bytes(PE + "d3d12.dll\x00".encode("utf-16-le"))
+
+    # Detection under sub alone finds DirectX 12 from UTF-16LE DLL reference.
+    gfx1, eng1 = gameinfo.detect_game_tech(exe, sub)
+    assert gfx1 == "DirectX 12" and eng1 == "Other"
+
+    # Adding Unity marker in root_a (above sub) produces a distinct cache entry when scanned with root_a.
+    (root_a / "UnityPlayer.dll").write_bytes(b"2022.3.1f1")
+    gfx2, eng2 = gameinfo.detect_game_tech(exe, root_a)
+    assert eng2.startswith("Unity")
+    assert (gfx1, eng1) != (gfx2, eng2)

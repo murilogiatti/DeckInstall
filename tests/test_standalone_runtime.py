@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import errno
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
 import types
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import mock
+from unittest.mock import patch
 
 try:
     import vdf  # type: ignore  # noqa: F401
@@ -21,12 +25,23 @@ except ImportError:
     fake_vdf.dumps = lambda d, pretty=True: "{}"
     sys.modules["vdf"] = fake_vdf
 
+import pytest
+import vdf as real_vdf
 from launcher_fixtures import PE, fake_umu_run
 
-from deckinstall import runtime_manager, standalone
+from deckinstall import runtime_manager, standalone, steam_vdf
+from deckinstall import runtime_manager as rm
 from deckinstall.cleanup import find_cleanup_candidates
 from deckinstall.fsutil import copy_or_move_dir_contents
 from deckinstall.scanner import detect_exe_kind, detect_steam_appid
+from deckinstall.standalone import (
+    StandaloneGame,
+    _resolve_proton_path,
+    find_orphan_shader_caches,
+    install_standalone_game,
+    remove_standalone_game,
+    resolve_standalone_proton_fallback,
+)
 from deckinstall.steam_paths import SteamPaths
 from deckinstall.steam_vdf import (
     apply_launch_presets,
@@ -702,3 +717,642 @@ def test_winetricks_runs_only_through_umu_run(tmp_path, monkeypatch) -> None:
     steam_pfx.mkdir(parents=True)
     runtime_manager.run_winetricks_verbs(steam_pfx, ["d3dx9"], proton_dir=proton, snapshot_before=False)
     assert calls[1][1]["WINEPREFIX"] == str(steam_pfx.parent)
+
+
+def test_launch_script_round_trips_quoted_arguments_and_merges_dll_overrides(tmp_path: Path) -> None:
+    launch = tmp_path / "launch.sh"
+    options = "DXVK_CONFIG='custom config' WINEDLLOVERRIDES='dxgi,d3d11=n,b' %command% 'some arg' ';'"
+    standalone._write_launch_script(
+        launch, tmp_path / "Game.exe", tmp_path / "prefix", "", "dxgi=b", options,
+    )
+    script = launch.read_text(encoding="utf-8").splitlines()
+    assert "export DXVK_CONFIG='custom config'" in script
+    assert "export WINEDLLOVERRIDES='dxgi=b;d3d11=n,b'" in script
+    runs = [line for line in script if line.strip().endswith("|| rc=$?")]
+    assert len(runs) == 3  # under systemd-inhibit, its fallback, and without it
+    for line in runs:
+        assert shlex.split(line.strip().removesuffix("|| rc=$?"))[-2:] == ["some arg", ";"]
+    assert script[-1] == 'exit "$rc"'
+    assert os.access(launch, os.X_OK)
+
+
+def test_refresh_launcher_ignores_valid_subfolder_exe_and_rewrites_stale(tmp_path: Path) -> None:
+    gdir = tmp_path / "new_mount" / "Games" / "G"
+    sub = gdir / "Binaries" / "Win64"
+    pdir = tmp_path / "new_mount" / "Prefixes" / "G"
+    sub.mkdir(parents=True)
+    pdir.mkdir(parents=True)
+    exe = sub / "game.exe"
+    exe.write_bytes(b"MZ")
+    script = gdir / "launch.sh"
+    # Valid launcher for subfolder exe must NOT be treated as stale
+    script.write_text(
+        f"#!/usr/bin/env bash\n{standalone.LAUNCHER_MARKER}\n{standalone._LAUNCHER_FORMAT_LINE}\n"
+        f"cd {sub}\nexport WINEPREFIX={pdir}\n",
+        encoding="utf-8",
+    )
+    os.chmod(script, 0o755)
+    game = standalone.StandaloneGame(
+        name="G",
+        game_dir=gdir,
+        exe_path=exe,
+        prefix_dir=pdir,
+        proton_name="UMU-Proton-11.0-2e",
+        steam_appid=None,
+        winedlloverrides="",
+        launch_options="",
+        launch_script=script,
+        desktop_file=None,
+        uid="g1",
+    )
+    assert standalone.refresh_launcher_if_outdated(game) is False
+
+    # Stale mountpoint path MUST trigger rewrite
+    script.write_text(
+        f"#!/usr/bin/env bash\n{standalone.LAUNCHER_MARKER}\n{standalone._LAUNCHER_FORMAT_LINE}\n"
+        "cd /run/media/deck/OLD/Games/G/Binaries/Win64\nexport WINEPREFIX=/run/media/deck/OLD/Prefixes/G\n",
+        encoding="utf-8",
+    )
+    with mock.patch.object(standalone, "_write_game_launcher") as m_write, mock.patch.object(
+        standalone, "_write_manifest"
+    ):
+        assert standalone.refresh_launcher_if_outdated(game) is True
+        m_write.assert_called_once()
+
+
+def _legacy_game_and_steam(base: Path) -> tuple[standalone.StandaloneGame, SteamPaths]:
+    game_dir = base / "game"
+    game_dir.mkdir()
+    exe = game_dir / "game.exe"
+    exe.write_bytes(b"MZ")
+    prefix = base / "legacy-prefix"
+    (prefix / "drive_c").mkdir(parents=True)
+    (prefix / "drive_c" / "save").write_bytes(b"standalone")
+    game = standalone.StandaloneGame(
+        name="Legacy Game", game_dir=game_dir, exe_path=exe, prefix_dir=prefix,
+        proton_name="GE-Proton11-1", steam_appid=None, winedlloverrides="",
+        launch_options="", launch_script=game_dir / "launch.sh", desktop_file=game_dir / "game.desktop",
+        schema=1,
+    )
+    root = base / "Steam"
+    userdata = root / "userdata" / "42"
+    cfg = userdata / "config"
+    cfg.mkdir(parents=True)
+    (root / "config").mkdir()
+    (root / "config" / "config.vdf").write_text('"InstallConfigStore" {}\n', encoding="utf-8")
+    paths = SteamPaths(
+        steam_root=root, user_id="42", userdata_dir=userdata, shortcuts_vdf=cfg / "shortcuts.vdf",
+        config_vdf=root / "config" / "config.vdf", grid_dir=cfg / "grid",
+        compatdata_dir=root / "steamapps" / "compatdata",
+    )
+    return game, paths
+
+
+@pytest.mark.parametrize("stage", ["copy", "publish"])
+def test_legacy_import_rolls_back_steam_files_and_keeps_both_prefixes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str,
+) -> None:
+    game, paths = _legacy_game_and_steam(tmp_path)
+    old_exe = tmp_path / "former-location" / game.exe_path.name
+    appid = steam_vdf.add_or_update_shortcut(paths, game.name, old_exe)
+    compat = paths.compatdata_dir / str(appid)
+    old_file = compat / "pfx" / "drive_c" / "save"
+    old_file.parent.mkdir(parents=True)
+    old_file.write_bytes(b"steam")
+    saved = {p: p.read_bytes() for p in (paths.shortcuts_vdf, paths.config_vdf)}
+    replace = os.replace
+
+    def fail_publish(src: Path, dst: Path) -> None:
+        if dst == compat and Path(src).parent.name.startswith(".deckinstall-import-"):
+            raise OSError(errno.ENOSPC, "publish failed")
+        replace(src, dst)
+
+    def fail_copy(_source: Path, dest: Path, *, move: bool) -> None:
+        assert not move
+        (dest / "drive_c" / "save").write_bytes(b"partial")
+        raise OSError(errno.ENOSPC, "copy failed")
+
+    if stage == "copy":
+        monkeypatch.setattr(standalone, "copy_or_move_dir_contents", fail_copy)
+    else:
+        monkeypatch.setattr(standalone.os, "replace", fail_publish)
+    with pytest.raises(OSError, match=f"{stage} failed"):
+        standalone.import_standalone_to_steam(paths, game)
+    assert all(path.read_bytes() == data for path, data in saved.items())
+    assert old_file.read_bytes() == b"steam"
+    assert (game.prefix_dir / "drive_c" / "save").read_bytes() == b"standalone"
+    assert list(paths.compatdata_dir.iterdir()) == [compat]
+
+
+def test_legacy_import_reuses_original_appid(tmp_path: Path) -> None:
+    game, paths = _legacy_game_and_steam(tmp_path)
+    appid = steam_vdf.add_or_update_shortcut(paths, game.name, tmp_path / "moved" / "game.exe")
+    assert standalone.import_standalone_to_steam(paths, game) == appid
+    assert steam_vdf.load_shortcuts(paths.shortcuts_vdf, strict=True)[0].exe == f'"{game.exe_path}"'
+    assert (paths.compatdata_dir / str(appid) / "pfx" / "drive_c" / "save").read_bytes() == b"standalone"
+    # The shader cache is on by default (launch.sh adds it): Steam's Proton gets it written out.
+    assert "PROTON_LOCAL_SHADER_CACHE=1" in steam_vdf.load_shortcuts(paths.shortcuts_vdf, strict=True)[0].launch_options
+
+
+def test_standalone_quote_game_arg_quotes_shell_operators() -> None:
+    for op in (";", "&&", "||", "|", ">", ">>", "<", "2>&1"):
+        quoted = standalone._quote_game_arg(op)
+        assert quoted != op
+        assert shlex.split(quoted) == [op]
+
+
+def test_single_run_lines_uses_private_mktemp_dir() -> None:
+    lines = standalone._single_run_lines("echo hi", "Test Game is running")
+    script = "\n".join(lines)
+    assert "mktemp -d " in script
+    assert "$0.rc" not in script
+
+
+def test_import_standalone_to_steam_preserves_dri_prime_not_nvidia(tmp_path: Path) -> None:
+    from deckinstall import steam_paths as sp
+
+    gdir = tmp_path / "Games" / "G"
+    pdir = tmp_path / "Prefixes" / "G"
+    gdir.mkdir(parents=True)
+    pdir.mkdir(parents=True)
+    exe = gdir / "game.exe"
+    exe.write_bytes(b"MZ")
+    game = standalone.StandaloneGame(
+        name="G",
+        game_dir=gdir,
+        exe_path=exe,
+        prefix_dir=pdir,
+        proton_name="UMU-Proton-11.0-2e",
+        steam_appid=None,
+        winedlloverrides="",
+        launch_options="DRI_PRIME=1 %command%",
+        launch_script=gdir / "launch.sh",
+        desktop_file=None,
+        uid="g-prime",
+    )
+    paths = sp.SteamPaths(
+        steam_root=tmp_path / "steam",
+        user_id="1",
+        userdata_dir=tmp_path / "steam" / "userdata" / "1",
+        shortcuts_vdf=tmp_path / "steam" / "shortcuts.vdf",
+        config_vdf=tmp_path / "steam" / "config.vdf",
+        compatdata_dir=tmp_path / "steam" / "compatdata",
+        grid_dir=tmp_path / "steam" / "grid",
+    )
+    captured: dict[str, str] = {}
+
+    def fake_add(_vdf, *, launch_options="", **_kw):
+        captured["launch_options"] = launch_options
+        return 12345
+
+    with (
+        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone, "add_or_update_shortcut", side_effect=fake_add),
+        mock.patch.object(standalone, "set_shortcut_proton"),
+    ):
+        standalone.import_standalone_to_steam(paths, game)
+    assert "DRI_PRIME=1" in captured["launch_options"]
+    assert "__NV_PRIME_RENDER_OFFLOAD" not in captured["launch_options"]
+
+
+def test_list_standalone_games_does_not_reparse_library_json_per_game(tmp_path: Path) -> None:
+    import json
+
+    from deckinstall import library as lib_mod
+
+    lib_root = tmp_path / "DeckInstall"
+    games_dir = lib_root / "Games"
+    prefixes_dir = lib_root / "Prefixes"
+    caches_dir = lib_root / "Caches"
+    games_dir.mkdir(parents=True)
+    prefixes_dir.mkdir(parents=True)
+    caches_dir.mkdir(parents=True)
+    entries = []
+    for i in range(25):
+        gdir = games_dir / f"Game_{i:02d}"
+        pdir = prefixes_dir / f"Game_{i:02d}"
+        cdir = caches_dir / f"Game_{i:02d}"
+        gdir.mkdir()
+        pdir.mkdir()
+        cdir.mkdir()
+        (gdir / "game.exe").write_bytes(b"MZ" + b"\x00" * 64)
+        (gdir / "launch.sh").write_text("#!/usr/bin/env bash\nexit 0\n")
+        (gdir / ".deckinstall.json").write_text(json.dumps({
+            "schema": 2,
+            "id": f"g-{i:02d}",
+            "name": f"Game {i:02d}",
+            "mode": "standalone",
+            "game": {"dir": f"Games/Game_{i:02d}", "exe": "game.exe"},
+            "prefix": {"path": f"Prefixes/Game_{i:02d}", "shared": False},
+            "cache": {"path": f"Caches/Game_{i:02d}"},
+            "launch": {"script": "launch.sh", "proton": "UMU-Proton-11.0-2e"},
+        }))
+        entries.append({"id": f"g-{i:02d}", "name": f"Game {i:02d}", "dir": f"Games/Game_{i:02d}"})
+    (lib_root / "library.json").write_text(json.dumps({"schema": 1, "id": "lib-1", "games": entries}))
+
+    calls = 0
+    orig_read = lib_mod.read_library_file
+
+    def counting_read(root: Path) -> dict | None:
+        nonlocal calls
+        calls += 1
+        return orig_read(root)
+
+    with (
+        mock.patch.object(lib_mod, "read_library_file", side_effect=counting_read),
+        mock.patch.object(standalone, "read_library_file", side_effect=counting_read),
+        mock.patch.object(standalone, "_library_roots_on_disks", return_value=[lib_root]),
+    ):
+        loaded = standalone.list_standalone_games(games_dir=games_dir)
+    assert len(loaded) == 25
+    assert calls <= 2
+
+
+class TestStandaloneNewFeatures(unittest.TestCase):
+    # 9. standalone cache_dir + orphan shader caches cleaned by the Maintenance rule
+    def test_standalone_cache_dir_and_orphan_shader_caches(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            games_dir = tmp_path / "Games"
+            games_dir.mkdir()
+            app_dir = tmp_path / "applications"
+            app_dir.mkdir()
+
+            game_src = games_dir / "src_game"
+            game_src.mkdir()
+            exe_path = game_src / "game.exe"
+            exe_path.write_bytes(b"MZ-exe")
+
+            with (
+                patch("deckinstall.standalone.get_games_dir", return_value=games_dir),
+                patch("deckinstall.standalone.get_applications_dir", return_value=app_dir),
+            ):
+                game = install_standalone_game(
+                    game_name="My Standalone",
+                    exe_path=exe_path,
+                    game_dir=game_src,
+                    create_menu_shortcut=False,
+                    create_desktop_shortcut=False,
+                    keep_in_place=True,
+                )
+
+                self.assertIsNotNone(game.cache_dir)
+                assert game.cache_dir is not None
+                self.assertTrue(game.cache_dir.is_dir())
+                self.assertTrue((game.cache_dir / "dxvk").is_dir())
+                self.assertTrue((game.cache_dir / "mesa").is_dir())
+
+                # Create an orphaned shader cache under games_dir/.caches
+                orphan_dir = games_dir / ".caches" / "dead-game-cache"
+                orphan_dir.mkdir(parents=True)
+                (orphan_dir / "dxvk.cache").write_bytes(b"abcdef")
+
+                orphans = find_orphan_shader_caches(games_dir=games_dir)
+                self.assertEqual([o.name for o in orphans], ["dead-game-cache"])
+                self.assertEqual(orphans[0].size_bytes, 6)
+
+                from deckinstall import cleanup
+
+                cands = [
+                    c for c in cleanup.find_cleanup_candidates(home_dir=tmp_path)
+                    if c.category == "Orphan Game Cache"
+                ]
+                self.assertEqual([c.path for c in cands], [orphan_dir])
+                self.assertTrue(cleanup.is_default_checked(cands[0]))  # caches come back by themselves
+                deleted, freed, errors = cleanup.delete_cleanup_candidates_checked(
+                    candidates=cands, home_dir=tmp_path
+                )
+                self.assertEqual((deleted, freed, errors), (1, 6, []))
+                self.assertFalse(orphan_dir.exists())
+                self.assertTrue(game.cache_dir.is_dir())
+
+
+def _make_home_p3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    h = tmp_path / "home"
+    h.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("XDG_DATA_HOME", str(h / ".local" / "share"))
+    return h
+
+
+def _steam_paths_p3(root: Path, user_id: str = "42", other_users: tuple[str, ...] = ()) -> SteamPaths:
+    for uid in (user_id, *other_users):
+        (root / "userdata" / uid / "config" / "grid").mkdir(parents=True, exist_ok=True)
+    (root / "config").mkdir(parents=True, exist_ok=True)
+    (root / "steamapps" / "compatdata").mkdir(parents=True, exist_ok=True)
+    userdata = root / "userdata" / user_id
+    return SteamPaths(
+        steam_root=root,
+        user_id=user_id,
+        userdata_dir=userdata,
+        shortcuts_vdf=userdata / "config" / "shortcuts.vdf",
+        grid_dir=userdata / "config" / "grid",
+        config_vdf=root / "config" / "config.vdf",
+        compatdata_dir=root / "steamapps" / "compatdata",
+    )
+
+
+def _write_shortcuts_p3(sv: Path, entries: list[tuple[int, str, Path, Path]]) -> None:
+    payload: dict[str, dict[str, object]] = {}
+    for idx, (appid_u32, name, exe, start_dir) in enumerate(entries):
+        payload[str(idx)] = {
+            "appid": appid_u32 - (1 << 32),
+            "AppName": name,
+            "Exe": f'"{exe}"',
+            "StartDir": f'"{start_dir}"',
+            "LaunchOptions": "",
+        }
+    sv.write_bytes(real_vdf.binary_dumps({"shortcuts": payload}))
+
+
+def _make_game_p3(folder: Path, exe_name: str = "game.exe") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    exe = folder / exe_name
+    exe.write_bytes(PE)
+    (folder / "data.pak").write_bytes(b"data" * 100)
+    return exe
+
+
+def test_add_installed_game_to_steam_links_existing_and_cleans_pfx_on_rollback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make_home_p3(tmp_path, monkeypatch)
+    src_dir = tmp_path / "Downloads" / "LinkRollbackGame"
+    exe = _make_game_p3(src_dir, "LinkGame.exe")
+    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+        game = standalone.install_standalone_game("LinkRollbackGame", exe, src_dir)
+
+    paths = _steam_paths_p3(tmp_path / "steam")
+    appid, _ = steam_vdf.compute_shortcut_appid(f'"{game.exe_path}"', game.name)
+    _write_shortcuts_p3(paths.shortcuts_vdf, [(appid, game.name, game.exe_path, game.exe_path.parent)])
+    # Case 1: existing shortcut with missing compatdata -> links compatdata and updates manifest.
+    assert standalone.add_installed_game_to_steam(paths, game.game_dir, game.uid) == appid
+    compat = paths.compatdata_dir / str(appid)
+    assert compat.is_symlink() and compat.resolve() == game.prefix_dir.resolve()
+    reloaded = standalone.list_standalone_games()[0]
+    assert reloaded.meta["steam"]["shortcut_appid"] == appid
+
+    # Case 2: fresh game where import fails after creating compatdata & pfx -> rollback cleans both.
+    src2 = tmp_path / "Downloads" / "RollbackFresh"
+    exe2 = _make_game_p3(src2, "Fresh.exe")
+    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+        game2 = standalone.install_standalone_game("RollbackFresh", exe2, src2)
+    paths2 = _steam_paths_p3(tmp_path / "steam2")
+    with (
+        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone, "_write_manifest", side_effect=OSError("manifest write failed")),
+        pytest.raises(OSError, match="manifest write failed"),
+    ):
+        standalone.add_installed_game_to_steam(paths2, game2.game_dir, game2.uid)
+
+    appid2, _ = steam_vdf.compute_shortcut_appid(f'"{game2.exe_path}"', game2.name)
+    assert not (paths2.compatdata_dir / str(appid2)).exists()
+    assert not (paths2.compatdata_dir / str(appid2)).is_symlink()
+    assert not (game2.prefix_dir / "pfx").exists()
+    assert not (game2.prefix_dir / "pfx").is_symlink()
+
+
+class StandaloneDesktopWMClassTests(unittest.TestCase):
+    def _install_and_read_desktop(
+        self,
+        tmp_path: Path,
+        app_name: str,
+        exe_name: str,
+        steam_appid: int | None,
+    ) -> str:
+        games_dir = tmp_path / "Games"
+        prefixes_dir = tmp_path / "Prefixes"
+        apps_dir = tmp_path / "applications"
+        desktop_dir = tmp_path / "Desktop"
+        src_dir = tmp_path / f"src_{app_name}"
+        src_dir.mkdir(parents=True, exist_ok=True)
+        exe_path = src_dir / exe_name
+        exe_path.write_bytes(b"MZ")
+
+        with (
+            patch("deckinstall.standalone.get_games_dir", return_value=games_dir),
+            patch("deckinstall.standalone.get_prefixes_dir", return_value=prefixes_dir),
+            patch("deckinstall.standalone.APPLICATIONS_DIR", apps_dir),
+            patch("deckinstall.standalone.get_desktop_dir", return_value=desktop_dir),
+            patch("deckinstall.scanner.detect_exe_kind", return_value="windows_pe"),
+            patch("deckinstall.standalone.resolve_game_icon", return_value=None),
+            patch("deckinstall.standalone.detect_steam_appid", return_value=steam_appid),
+            patch("deckinstall.standalone.check_disk_space", return_value=None),
+        ):
+            game = install_standalone_game(
+                game_name=app_name,
+                game_dir=src_dir,
+                exe_path=exe_path,
+                steam_appid=steam_appid,
+                create_menu_shortcut=True,
+                create_desktop_shortcut=False,
+                keep_in_place=True,
+            )
+            return game.desktop_file.read_text(encoding="utf-8")
+
+    def test_startup_wm_class_variants(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            txt_steam = self._install_and_read_desktop(root, "AppID Game", "game.exe", 1145360)
+            self.assertIn("StartupWMClass=steam_app_1145360\n", txt_steam)
+
+            txt_zero = self._install_and_read_desktop(root, "NoAppID Game", "win.exe", None)
+            self.assertIn("StartupWMClass=steam_app_0\n", txt_zero)
+
+
+def _home_p4(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    h = tmp_path / "home"
+    h.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("XDG_DATA_HOME", str(h / ".local" / "share"))
+    return h
+
+
+def _install_game_p4(tmp_path: Path, name: str, proton_name: str = "") -> standalone.StandaloneGame:
+    src = tmp_path / "Downloads" / name
+    src.mkdir(parents=True, exist_ok=True)
+    exe = src / "Game.exe"
+    exe.write_bytes(PE)
+    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+        return standalone.install_standalone_game(name, exe, src, proton_name=proton_name)
+
+
+def _make_tool_p4(name: str, *, managed: bool = True) -> Path:
+    tool = rm.get_compat_tools_dir() / name
+    tool.mkdir(parents=True, exist_ok=True)
+    (tool / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
+    (tool / "compatibilitytool.vdf").write_text(
+        f'"compatibilitytools"\n{{\n  "compat_tools"\n  {{\n    "{name}"\n    {{\n      "install_path" "."\n    }}\n  }}\n}}\n',
+        encoding="utf-8",
+    )
+    if managed:
+        (tool / ".deckinstall-managed").write_text(f"{name}\n", encoding="utf-8")
+    return tool
+
+
+def test_resolve_standalone_proton_fallback_does_not_pin_default_games(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _home_p4(tmp_path, monkeypatch)
+    umu = _make_tool_p4("UMU-Proton-11.0-5")
+    default_game = _install_game_p4(tmp_path, "DefGame", proton_name="")
+    resolved_dir, fallback_pin = standalone.resolve_standalone_proton_fallback(default_game)
+    assert resolved_dir == umu
+    assert fallback_pin is None
+
+    pinned_missing = _install_game_p4(tmp_path, "PinGame", proton_name="GE-Proton9-99")
+    resolved_dir2, fallback_pin2 = standalone.resolve_standalone_proton_fallback(pinned_missing)
+    assert resolved_dir2 == umu
+    assert fallback_pin2 == umu.name
+
+
+def _make_dummy_pe(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Minimal MZ/PE header so detect_exe_kind recognizes a Windows PE executable
+    data = bytearray(0x100)
+    data[0:2] = b"MZ"
+    data[0x3C:0x40] = (0x80).to_bytes(4, "little")
+    data[0x80:0x84] = b"PE\x00\x00"
+    data[0x84:0x86] = (0x8664).to_bytes(2, "little")
+    path.write_bytes(bytes(data))
+
+
+class TestStandaloneRegressions(unittest.TestCase):
+    def test_install_standalone_rejects_protected_dirs_and_stfolder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp) / "home"
+            games_dir = fake_home / "Games"
+            prefixes_dir = games_dir / ".prefixes"
+            desktop_dir = fake_home / "Desktop"
+            desktop_dir.mkdir(parents=True)
+            desktop_exe = desktop_dir / "game.exe"
+            _make_dummy_pe(desktop_exe)
+
+            sync_dir = fake_home / "MySync"
+            (sync_dir / ".stfolder").mkdir(parents=True)
+            sync_exe = sync_dir / "game.exe"
+            _make_dummy_pe(sync_exe)
+
+            with (
+                mock.patch("pathlib.Path.home", return_value=fake_home),
+                mock.patch("deckinstall.standalone.get_games_dir", return_value=games_dir),
+                mock.patch("deckinstall.standalone.get_prefixes_dir", return_value=prefixes_dir),
+            ):
+                with self.assertRaises(ValueError):
+                    install_standalone_game("BadDesktop", desktop_exe, desktop_dir, keep_in_place=False)
+                with self.assertRaises(ValueError):
+                    install_standalone_game("BadSync", sync_exe, sync_dir, keep_in_place=False)
+
+    def test_remove_standalone_rejects_out_of_bounds_manifest_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            apps_dir = root / "apps"
+            apps_dir.mkdir()
+            desktop_dir = root / "Desktop"
+            desktop_dir.mkdir()
+            game_dir = root / "Games" / "LegitGame"
+            game_dir.mkdir(parents=True)
+
+            outside_desktop = root / "outside.desktop"
+            outside_launch = root / "outside_launch.sh"
+            outside_shortcut = root / "outside_shortcut.desktop"
+            outside_desktop.write_text("keep", encoding="utf-8")
+            outside_launch.write_text("keep", encoding="utf-8")
+            outside_shortcut.write_text("keep", encoding="utf-8")
+
+            game = StandaloneGame(
+                name="LegitGame",
+                game_dir=game_dir,
+                exe_path=game_dir / "game.exe",
+                prefix_dir=root / "Games" / ".prefixes" / "LegitGame",
+                proton_name="Proton",
+                steam_appid=None,
+                winedlloverrides="",
+                launch_options="",
+                launch_script=outside_launch,
+                desktop_file=outside_desktop,
+                desktop_shortcut=outside_shortcut,
+            )
+
+            with (
+                mock.patch("deckinstall.standalone.APPLICATIONS_DIR", apps_dir),
+                mock.patch("deckinstall.standalone.get_desktop_dir", return_value=desktop_dir),
+            ):
+                remove_standalone_game(game, delete_files=False, delete_prefix=False)
+
+            self.assertTrue(outside_desktop.exists())
+            self.assertTrue(outside_launch.exists())
+            self.assertTrue(outside_shortcut.exists())
+
+    def test_resolve_standalone_proton_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            compat = root / "compatibilitytools.d"
+            for name in ("GE-Proton11-1", "GE-Proton10-25"):
+                tool = compat / name
+                tool.mkdir(parents=True)
+                (tool / "proton").touch()
+            umu = compat / "UMU-Proton-11.0-2"
+
+            game = StandaloneGame(
+                name="TestGame",
+                game_dir=root / "Games" / "TestGame",
+                exe_path=root / "Games" / "TestGame" / "Game.exe",
+                prefix_dir=root / "Games" / ".prefixes" / "testgame",
+                proton_name="GE-Proton9-99",
+                steam_appid=None,
+                winedlloverrides="",
+                launch_options="",
+                launch_script=root / "launch.sh",
+                desktop_file=root / "testgame.desktop",
+            )
+
+            with (
+                mock.patch("deckinstall.runtime_manager.get_compat_tools_dir", return_value=compat),
+                mock.patch("deckinstall.standalone.find_steam_root", return_value=root),
+            ):
+                self.assertEqual(resolve_standalone_proton_fallback(game), (None, None))
+                self.assertEqual(_resolve_proton_path(""), "UMU-Proton")
+                umu.mkdir()
+                (umu / "proton").touch()
+                self.assertEqual(resolve_standalone_proton_fallback(game), (umu, umu.name))
+
+    def test_import_standalone_to_steam_passes_correct_resolve_icon_arg_order(self) -> None:
+        from deckinstall.standalone import StandaloneGame, import_standalone_to_steam
+        from deckinstall.steam_paths import SteamPaths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game_dir = root / "MyGame"
+            game_dir.mkdir()
+            exe_path = game_dir / "game.exe"
+            exe_path.write_bytes(b"MZ")
+            game = StandaloneGame(
+                name="MyGame",
+                game_dir=game_dir,
+                exe_path=exe_path,
+                prefix_dir=root / "pfx",
+
+                proton_name="GE-Proton11-1",
+                steam_appid=None,
+                winedlloverrides="",
+                launch_options="",
+                launch_script=game_dir / "launch.sh",
+                desktop_file=root / "mygame.desktop",
+            )
+            paths = SteamPaths(
+                steam_root=root,
+                user_id="123",
+                userdata_dir=root,
+                shortcuts_vdf=root / "shortcuts.vdf",
+                config_vdf=root / "config.vdf",
+                grid_dir=root / "grid",
+                compatdata_dir=root / "compatdata",
+            )
+            with (
+                mock.patch("deckinstall.standalone.resolve_game_icon", return_value=None) as m_icon,
+                mock.patch("deckinstall.standalone.add_or_update_shortcut", return_value=999),
+                mock.patch("deckinstall.standalone.set_shortcut_proton"),
+            ):
+                import_standalone_to_steam(paths, game)
+            m_icon.assert_called_once_with(exe_path, game_dir, steam_appid=None)

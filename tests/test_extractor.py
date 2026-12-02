@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from deckinstall import extractor
+from deckinstall.extractor import _is_non_game_helper_exe
 
 
 def _completed(stdout: str = "", stderr: str = "", returncode: int = 0) -> subprocess.CompletedProcess[str]:
@@ -264,4 +265,28 @@ class TestPrecheckSizeAndEntryLimits(unittest.TestCase):
             with mock.patch.object(extractor.subprocess, "run", return_value=_completed(stdout=too_big_total)):
                 with self.assertRaisesRegex(RuntimeError, "maximum allowed total"):
                     extractor._precheck_7z_archive("7z", archive)
+
+
+class TestExtractorRegressions(unittest.TestCase):
+    def test_is_non_game_helper_exe_filtering(self) -> None:
+        self.assertTrue(_is_non_game_helper_exe(Path("unins000.exe")))
+        self.assertTrue(_is_non_game_helper_exe(Path("vcredist_x64.exe")))
+        self.assertTrue(_is_non_game_helper_exe(Path("dxsetup.exe")))
+        self.assertFalse(_is_non_game_helper_exe(Path("Game.exe")))
+
+    def test_extractor_zip_entry_limit_and_staging_cleanup(self) -> None:
+        import zipfile
+
+        from deckinstall import extractor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            zpath = root / "many.zip"
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("a.txt", "1")
+                zf.writestr("b.txt", "2")
+            dest = root / "out"
+            with mock.patch.object(extractor, "_MAX_ARCHIVE_ENTRIES", 1):
+                with self.assertRaises(RuntimeError):
+                    extractor._extract_zip_safe(zpath, dest)
 

@@ -6,13 +6,19 @@ import errno
 import json
 import os
 import sqlite3
+import stat
+import time
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+from unittest.mock import Mock
 
 import pytest
+import vdf
 from conftest import pe_exe_bytes
 
 from deckinstall import adopt, launcher_scan, library, standalone, steam_vdf
-from deckinstall.manifest import MANIFEST_V2
+from deckinstall.manifest import MANIFEST_V2, find_manifest
 from deckinstall.steam_paths import SteamPaths
 
 EXE = pe_exe_bytes(extra=b"\0" * 64)
@@ -537,3 +543,372 @@ def test_adopt_rollback_restores_game_launch_sh(home: Path, monkeypatch: pytest.
         adopt.adopt(plan)
     assert (exe.parent / "launch.sh").read_bytes() == own
     assert not (exe.parent / "launch.sh.orig").exists()
+
+
+def test_adopt_infers_game_root_above_launcher_binary_subdirectories() -> None:
+    home = Path.home()
+    root = home / "Games" / "RPG"
+    exe = root / "RPGProject" / "Binaries" / "Win64" / "game.exe"
+    exe.parent.mkdir(parents=True)
+    (root / "Engine").mkdir()
+    exe.write_bytes(b"MZ")
+    config = home / ".config" / "lutris" / "games" / "rpg.yml"
+    config.parent.mkdir(parents=True)
+    config.write_text(f"game:\n  exe: {exe}\n", encoding="utf-8")
+    games = adopt.find_adoption_candidates(home=home, kinds=[adopt.LUTRIS])
+    assert [game.game_dir for game in games] == [root]
+
+
+def test_adoption_restores_files_when_registration_fails_after_writing_manifest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = Path.home() / "Downloads" / "RPG"
+    root.mkdir(parents=True)
+    exe = root / "Game.exe"
+    exe.write_bytes(b"MZ")
+    launch = root / "launch.sh"
+    launch.write_bytes(b"#!/bin/sh\necho original\n")
+    launch.chmod(0o751)
+    candidate = adopt.AdoptionCandidate(kind=adopt.FOLDER, name="RPG", exe=exe, game_dir=root, prefix_dir=None)
+    plan = adopt.plan_adoption(candidate)
+
+    def fail_registration(game: standalone.StandaloneGame, manifest_path: Path) -> None:
+        assert manifest_path.exists()
+        assert game.launch_script.is_file()
+        raise OSError("disk full")
+
+    monkeypatch.setattr(standalone, "_register_standalone_game", fail_registration)
+    with pytest.raises(adopt.AdoptionError) as exc:
+        adopt.adopt(plan)
+    assert exc.value.rolled_back and exe.exists()
+    assert launch.read_bytes() == b"#!/bin/sh\necho original\n"
+    assert stat.S_IMODE(launch.stat().st_mode) == 0o751
+    assert find_manifest(root) is None and not (root / "launch.sh.orig").exists()
+    assert not standalone._resolve_desktop_file_path("RPG", plan.game_dir).exists()
+    assert plan.prefix_dir is not None and not plan.prefix_dir.exists()
+
+
+def test_batch_adoption_checks_combined_space_on_one_filesystem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    destinations = [tmp_path / "lib1", tmp_path / "lib2"]
+    for dest in destinations:
+        dest.mkdir()
+    disk_usage = Mock(return_value=SimpleNamespace(free=50))
+    monkeypatch.setattr(adopt.shutil, "disk_usage", disk_usage)
+    moves = [
+        adopt.PlannedMove("game", tmp_path / f"source-{idx}", dest / "Game", 40, False)
+        for idx, dest in enumerate(destinations)
+    ]
+
+    assert adopt._adoption_space(moves[:1])[1]
+    disk_usage.reset_mock()
+    assert not adopt._adoption_space(moves)[1]
+    disk_usage.assert_called_once()
+
+
+def _make_home_p3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    h = tmp_path / "home"
+    h.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("XDG_DATA_HOME", str(h / ".local" / "share"))
+    return h
+
+
+def _steam_paths_p3(root: Path, user_id: str = "42", other_users: tuple[str, ...] = ()) -> SteamPaths:
+    for uid in (user_id, *other_users):
+        (root / "userdata" / uid / "config" / "grid").mkdir(parents=True, exist_ok=True)
+    (root / "config").mkdir(parents=True, exist_ok=True)
+    (root / "steamapps" / "compatdata").mkdir(parents=True, exist_ok=True)
+    userdata = root / "userdata" / user_id
+    return SteamPaths(
+        steam_root=root,
+        user_id=user_id,
+        userdata_dir=userdata,
+        shortcuts_vdf=userdata / "config" / "shortcuts.vdf",
+        grid_dir=userdata / "config" / "grid",
+        config_vdf=root / "config" / "config.vdf",
+        compatdata_dir=root / "steamapps" / "compatdata",
+    )
+
+
+def _write_shortcuts_p3(sv: Path, entries: list[tuple[int, str, Path, Path]]) -> None:
+    payload: dict[str, dict[str, object]] = {}
+    for idx, (appid_u32, name, exe, start_dir) in enumerate(entries):
+        payload[str(idx)] = {
+            "appid": appid_u32 - (1 << 32),
+            "AppName": name,
+            "Exe": f'"{exe}"',
+            "StartDir": f'"{start_dir}"',
+            "LaunchOptions": "",
+        }
+    sv.write_bytes(vdf.binary_dumps({"shortcuts": payload}))
+
+
+def _make_game_p3(folder: Path, exe_name: str = "game.exe") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    exe = folder / exe_name
+    exe.write_bytes(EXE)
+    (folder / "data.pak").write_bytes(b"data" * 100)
+    return exe
+
+
+def _make_prefix_p3(prefix: Path, *, steam_layout: bool = False, save_text: str | None = None) -> Path | None:
+    root = prefix / "pfx" if steam_layout else prefix
+    (root / "drive_c" / "users" / "steamuser" / "Saved Games").mkdir(parents=True, exist_ok=True)
+    (root / "system.reg").write_text("WINE REGISTRY", encoding="utf-8")
+    (root / "dosdevices").mkdir(parents=True, exist_ok=True)
+    c_link = root / "dosdevices" / "c:"
+    if not c_link.exists() and not c_link.is_symlink():
+        c_link.symlink_to("../drive_c")
+    if steam_layout:
+        (prefix / "version").write_text("10.0-1\n", encoding="utf-8")
+    if save_text is None:
+        return None
+    save_file = root / "drive_c" / "users" / "steamuser" / "Saved Games" / "slot1.sav"
+    save_file.write_text(save_text, encoding="utf-8")
+    return save_file
+
+
+def _write_hydra_db_p3(home: Path, rows: list[tuple[str, str, str, Path, Path | None]]) -> None:
+    db_dir = home / ".config" / "hydralauncher" / "hydra-db"
+    db_dir.mkdir(parents=True, exist_ok=True)
+    chunks: list[bytes] = []
+    for oid, title, shop, exe, pfx in rows:
+        rec = {
+            "objectId": oid,
+            "title": title,
+            "shop": shop,
+            "executablePath": str(exe),
+            "winePrefixPath": str(pfx) if pfx is not None else "",
+        }
+        chunks.append(f"!games!{shop}:{oid}{json.dumps(rec)}".encode())
+    (db_dir / "000001.log").write_bytes(b"\n".join(chunks))
+
+
+def test_hydra_and_steam_merge_selects_newer_saves_and_imports_secondary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _make_home_p3(tmp_path, monkeypatch)
+    src_dir = home / "Games" / "CyberGame"
+    exe = _make_game_p3(src_dir, "CyberGame.exe")
+
+    hydra_pfx = home / ".config" / "hydralauncher" / "wine-prefixes" / "1091500"
+    hydra_save = _make_prefix_p3(hydra_pfx, save_text="older-hydra")
+    assert hydra_save is not None
+    secondary_only = hydra_pfx / "drive_c" / "users" / "steamuser" / "Saved Games" / "extra.sav"
+    secondary_only.write_text("extra-from-hydra", encoding="utf-8")
+    old_ts = time.time() - 3600
+    os.utime(hydra_save, (old_ts, old_ts))
+    os.utime(secondary_only, (old_ts, old_ts))
+
+    _write_hydra_db_p3(home, [("1091500", "CyberGame", "steam", exe, hydra_pfx)])
+
+    paths = _steam_paths_p3(tmp_path / "steam")
+    appid = 3111111111
+    _write_shortcuts_p3(paths.shortcuts_vdf, [(appid, "CyberGame", exe, src_dir)])
+    steam_compat = paths.compatdata_dir / str(appid)
+    steam_save = _make_prefix_p3(steam_compat, steam_layout=True, save_text="newer-steam")
+    assert steam_save is not None
+
+    with mock.patch.object(adopt, "is_steam_running", return_value=False):
+        cands = adopt.find_adoption_candidates(home=home, paths=paths)
+
+    assert len(cands) == 1
+    cand = cands[0]
+    assert cand.kind == adopt.HYDRA
+    assert cand.shortcut_appid == appid
+    assert cand.steam_compat_dir == steam_compat
+    assert cand.prefix_dir == steam_compat
+    assert cand.extra_save_prefixes == (hydra_pfx,)
+
+    opts = adopt.AdoptOptions(move_game=True, move_prefix=True, remove_from_steam=False)
+    plan = adopt.plan_adoption(cand, library.internal_library_root(), opts)
+    assert plan.ok
+    assert adopt.W_STEAM_SHORTCUT_BREAKS in plan.warnings
+
+    with (
+        mock.patch.object(adopt, "is_steam_running", return_value=False),
+        mock.patch.object(adopt, "is_gamescope_session", return_value=False),
+        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+    ):
+        res = adopt.adopt(plan, snapshot_fn=lambda *a: None, paths=paths)
+
+    assert res.shortcut_needs_repoint is True
+    assert res.shortcut_appid == appid
+    # Primary newer Steam save stays intact; secondary-only Hydra save was also imported.
+    user_saves = res.game.prefix_dir / "drive_c" / "users" / "steamuser" / "Saved Games"
+    assert (user_saves / "slot1.sav").read_text(encoding="utf-8") == "newer-steam"
+    assert (user_saves / "extra.sav").read_text(encoding="utf-8") == "extra-from-hydra"
+    assert (paths.compatdata_dir / str(appid)).is_symlink()
+    assert (paths.compatdata_dir / str(appid)).resolve() == res.game.prefix_dir.resolve()
+    assert res.game.meta["steam"]["shortcut_appid"] == appid
+    # Rebuilt manifest still links back to the original Steam AppID.
+    assert standalone.owned_shortcut_appids(res.game) == {appid}
+
+
+def test_hydra_exact_object_id_does_not_match_prefix_substring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _make_home_p3(tmp_path, monkeypatch)
+    exe = _make_game_p3(home / "Games" / "ExactId")
+    wrong_pfx = home / ".config" / "hydralauncher" / "wine-prefixes" / "prefix-120"
+    _make_prefix_p3(wrong_pfx, save_text="from-120")
+
+    _write_hydra_db_p3(home, [("12", "ExactId", "steam", exe, None)])
+
+    cands = adopt.find_adoption_candidates(home=home, kinds=(adopt.HYDRA,))
+    exact = [c for c in cands if c.game_id == "12"]
+    assert len(exact) == 1
+    assert exact[0].prefix_dir is None
+
+
+def test_shared_steam_shortcut_other_users_sets_prefix_shared_and_skips_relink(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _make_home_p3(tmp_path, monkeypatch)
+    src_dir = home / "Games" / "SharedGame"
+    exe = _make_game_p3(src_dir)
+    paths = _steam_paths_p3(tmp_path / "steam", user_id="42", other_users=("99",))
+    appid = 3222222222
+    _write_shortcuts_p3(paths.shortcuts_vdf, [(appid, "SharedGame", exe, src_dir)])
+    _write_shortcuts_p3(
+        paths.steam_root / "userdata" / "99" / "config" / "shortcuts.vdf",
+        [(appid, "SharedGame", exe, src_dir)],
+    )
+    steam_compat = paths.compatdata_dir / str(appid)
+    _make_prefix_p3(steam_compat, steam_layout=True, save_text="shared-save")
+
+    cands = adopt.find_adoption_candidates(home=home, paths=paths, kinds=(adopt.STEAM,))
+    assert len(cands) == 1
+    cand = cands[0]
+    assert cand.prefix_shared is True
+    assert adopt.W_STEAM_OTHER_USERS in cand.warnings
+
+    plan = adopt.plan_adoption(
+        cand,
+        library.internal_library_root(),
+        adopt.AdoptOptions(move_game=True, move_prefix=True, remove_from_steam=False),
+    )
+    assert plan.prefix_action == "copy_saves"
+    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+        res = adopt.adopt(plan, snapshot_fn=lambda *a: None, paths=paths)
+    # Shared Steam compatdata remains a real directory untouched, not unlinked/replaced with a symlink.
+    assert steam_compat.is_dir() and not steam_compat.is_symlink()
+    assert res.steam_link is None
+
+
+def test_adopt_remove_from_steam_defers_when_steam_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _make_home_p3(tmp_path, monkeypatch)
+    src_dir = home / "Games" / "DeferredGame"
+    exe = _make_game_p3(src_dir)
+    paths = _steam_paths_p3(tmp_path / "steam")
+    appid = 3333333333
+    _write_shortcuts_p3(paths.shortcuts_vdf, [(appid, "DeferredGame", exe, src_dir)])
+    before_bytes = paths.shortcuts_vdf.read_bytes()
+
+    cands = adopt.find_adoption_candidates(home=home, paths=paths, kinds=(adopt.STEAM,))
+    assert len(cands) == 1
+    plan = adopt.plan_adoption(
+        cands[0],
+        library.internal_library_root(),
+        adopt.AdoptOptions(move_game=False, move_prefix=False, remove_from_steam=True),
+    )
+    with (
+        mock.patch.object(adopt, "is_steam_running", return_value=True),
+        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+    ):
+        res = adopt.adopt(plan, snapshot_fn=lambda *a: None, paths=paths)
+
+    assert res.remove_shortcut_deferred is True
+    assert res.removed_from_steam is False
+    assert paths.shortcuts_vdf.read_bytes() == before_bytes
+
+
+def _write_pe_pa(exe: Path) -> Path:
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_bytes(EXE)
+    return exe
+
+
+def test_adopt_move_prefix_false_and_symlink_compatdata_do_not_clobber_or_crash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _make_home_p3(tmp_path, monkeypatch)
+    paths = _steam_paths_p3(tmp_path / "steam")
+
+    # (a) move_prefix=False preserves original compatdata/<appid> directory and avoids linking over it.
+    src_a = home / "Games" / "KeepPrefixGame"
+    exe_a = _write_pe_pa(src_a / "game.exe")
+    appid_a = 3111000001
+    compat_a = paths.compatdata_dir / str(appid_a)
+    (compat_a / "pfx" / "drive_c" / "users" / "steamuser" / "Saved Games").mkdir(parents=True)
+    (compat_a / "pfx" / "drive_c" / "users" / "steamuser" / "Saved Games" / "save.dat").write_text(
+        "keep-me", encoding="utf-8"
+    )
+    (compat_a / "pfx" / "drive_c" / "marker.txt").write_text("original-prefix", encoding="utf-8")
+    (compat_a / "pfx" / "system.reg").write_text("WINE REGISTRY", encoding="utf-8")
+
+    # (b) Existing compatdata symlink pointing elsewhere avoids step-6 link crash and emits warning.
+    src_b = home / "Games" / "SymlinkCompatGame"
+    exe_b = _write_pe_pa(src_b / "game.exe")
+    appid_b = 3111000002
+    ext_compat = tmp_path / "sd_compat" / str(appid_b)
+    (ext_compat / "pfx" / "drive_c").mkdir(parents=True)
+    compat_b = paths.compatdata_dir / str(appid_b)
+    compat_b.symlink_to(ext_compat)
+
+    paths.shortcuts_vdf.write_bytes(
+        vdf.binary_dumps(
+            {
+                "shortcuts": {
+                    "0": {
+                        "appid": appid_a - (1 << 32),
+                        "AppName": "KeepPrefixGame",
+                        "Exe": f'"{exe_a}"',
+                        "StartDir": f'"{src_a}"',
+                        "LaunchOptions": "",
+                    },
+                    "1": {
+                        "appid": appid_b - (1 << 32),
+                        "AppName": "SymlinkCompatGame",
+                        "Exe": f'"{exe_b}"',
+                        "StartDir": f'"{src_b}"',
+                        "LaunchOptions": "",
+                    },
+                }
+            }
+        )
+    )
+
+    with mock.patch.object(adopt, "is_steam_running", return_value=False):
+        cands = adopt.find_adoption_candidates(home=home, paths=paths, kinds=(adopt.STEAM,))
+    by_name = {c.name: c for c in cands}
+
+    plan_a = adopt.plan_adoption(
+        by_name["KeepPrefixGame"],
+        library.internal_library_root(),
+        adopt.AdoptOptions(move_game=True, move_prefix=False, remove_from_steam=False, link_steam_compatdata=True),
+    )
+    assert plan_a.ok and plan_a.prefix_action == "copy_saves"
+
+    plan_b = adopt.plan_adoption(
+        by_name["SymlinkCompatGame"],
+        library.internal_library_root(),
+        adopt.AdoptOptions(move_game=True, move_prefix=True, remove_from_steam=False, link_steam_compatdata=True),
+    )
+    assert plan_b.ok and adopt.W_SYMLINK_PREFIX in plan_b.warnings
+
+    with (
+        mock.patch.object(adopt, "is_steam_running", return_value=False),
+        mock.patch.object(adopt, "is_gamescope_session", return_value=False),
+        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+    ):
+        res_a = adopt.adopt(plan_a, snapshot_fn=lambda *a: None, paths=paths)
+        res_b = adopt.adopt(plan_b, snapshot_fn=lambda *a: None, paths=paths)
+
+    assert compat_a.is_dir() and not compat_a.is_symlink()
+    assert (compat_a / "pfx" / "drive_c" / "marker.txt").read_text(encoding="utf-8") == "original-prefix"
+    assert res_a.steam_link is None
+    assert compat_b.is_symlink() and compat_b.resolve() == ext_compat.resolve()
+    assert res_b.steam_link is None

@@ -5,12 +5,14 @@ from __future__ import annotations
 import errno
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 
-from deckinstall import library, relocate, standalone
+from deckinstall import fsutil, library, manifest, relocate, standalone, steam_vdf
 from deckinstall.manifest import MANIFEST_V2, encode_path
+from deckinstall.steam_paths import SteamPaths
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 
@@ -231,3 +233,183 @@ def test_plan_summary_mentions_sizes_and_notes(tmp_path: Path, disk: library.Lib
     assert game.name in text and "exFAT" in text or "exfat" in text.lower()
     blocked = plan_summary(relocate.plan_relocation(game, library.Library("x", disk.root, "X", False, False, "ext4")))
     assert blocked.count("\n- ") >= 1
+
+
+def _make_home_p3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    h = tmp_path / "home"
+    h.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("XDG_DATA_HOME", str(h / ".local" / "share"))
+    return h
+
+
+def _steam_paths_p3(root: Path, user_id: str = "42", other_users: tuple[str, ...] = ()) -> SteamPaths:
+    for uid in (user_id, *other_users):
+        (root / "userdata" / uid / "config" / "grid").mkdir(parents=True, exist_ok=True)
+    (root / "config").mkdir(parents=True, exist_ok=True)
+    (root / "steamapps" / "compatdata").mkdir(parents=True, exist_ok=True)
+    userdata = root / "userdata" / user_id
+    return SteamPaths(
+        steam_root=root,
+        user_id=user_id,
+        userdata_dir=userdata,
+        shortcuts_vdf=userdata / "config" / "shortcuts.vdf",
+        grid_dir=userdata / "config" / "grid",
+        config_vdf=root / "config" / "config.vdf",
+        compatdata_dir=root / "steamapps" / "compatdata",
+    )
+
+
+def _make_game_p3(folder: Path, exe_name: str = "game.exe") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    exe = folder / exe_name
+    exe.write_bytes(PE)
+    (folder / "data.pak").write_bytes(b"data" * 100)
+    return exe
+
+
+def test_relocate_game_records_previous_dirs_and_matches_steam_shortcut_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _make_home_p3(tmp_path, monkeypatch)
+    int_root = library.internal_library_root()
+    ext_root = tmp_path / "sd" / "DeckInstall"
+    library.ensure_library(int_root, internal=True)
+    library.ensure_library(ext_root, internal=False)
+
+    src_dir = tmp_path / "Downloads" / "RelocGame"
+    exe = _make_game_p3(src_dir, "Reloc.exe")
+    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+        game = standalone.install_standalone_game("RelocGame", exe, src_dir)
+    old_dir = game.game_dir
+
+    paths = _steam_paths_p3(home / ".local" / "share" / "Steam")
+    with (
+        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+        mock.patch.object(standalone, "find_steam_root", return_value=paths.steam_root),
+    ):
+        appid = standalone.add_installed_game_to_steam(paths, game.game_dir, game.uid)
+    game = standalone.list_standalone_games()[0]
+
+    target_lib = library.ensure_library(ext_root, internal=False)
+    plan = relocate.plan_relocation(game, target_lib)
+    assert plan.can_run
+    moved = relocate.relocate_game(plan, snapshot_fn=lambda *a: None)
+
+    assert moved.meta["prefix_location"] == "library"
+    prev_dirs = moved.meta["source"]["previous_game_dirs"]
+    assert any(Path(d) == old_dir or Path(os.path.expanduser(d)) == old_dir for d in prev_dirs)
+
+    entries = steam_vdf.load_shortcuts(paths.shortcuts_vdf)
+    owned = standalone.match_owned_shortcuts(entries, [moved], paths.user_id)
+    assert appid in owned
+    repairs = standalone.shortcut_path_repairs(entries, [moved], paths.user_id)
+    assert len(repairs) == 1
+    assert steam_vdf.update_shortcut_paths(
+        paths, appid, moved.exe_path, standalone.repaired_shortcut_start_dir(repairs[0][0], moved),
+        expected_exe=repairs[0][0].exe,
+    )
+    updated_entries = steam_vdf.load_shortcuts(paths.shortcuts_vdf)
+    assert len(updated_entries) == 1
+    assert updated_entries[0].appid_u32 == appid
+    assert Path(steam_vdf._strip_vdf_quotes(updated_entries[0].exe)) == moved.exe_path
+    assert (moved.game_dir / MANIFEST_V2).is_file()
+
+
+def _install_v2_game(
+    lib: library.Library,
+    name: str,
+    *,
+    uid: str | None = None,
+    with_prefix: bool = True,
+    with_cache: bool = False,
+) -> standalone.StandaloneGame:
+    slug = fsutil.sanitize_dir_name(name)
+    gdir = lib.games_dir / slug
+    gdir.mkdir(parents=True, exist_ok=True)
+    exe = gdir / f"{slug}.exe"
+    exe.write_bytes(b"MZ" + b"\x00" * 64)
+    uid_val = uid or manifest.new_uid()
+    pfx = (lib.prefixes_dir if lib.unix_fs else library.internal_library_root() / library.PREFIXES) / uid_val
+    if with_prefix:
+        (pfx / "drive_c" / "users" / "steamuser" / "Documents").mkdir(parents=True, exist_ok=True)
+        (pfx / "pfx").symlink_to(".")
+    cache: Path | None = None
+    if with_cache:
+        cache = (lib.caches_dir if lib.unix_fs else library.internal_library_root() / library.CACHES) / uid_val
+        (cache / "shader.bin").parent.mkdir(parents=True, exist_ok=True)
+        (cache / "shader.bin").write_bytes(b"C" * 32)
+    game = standalone.StandaloneGame(
+        name=name,
+        game_dir=gdir,
+        exe_path=exe,
+        prefix_dir=pfx,
+        proton_name="",
+        steam_appid=None,
+        winedlloverrides="",
+        launch_options="",
+        launch_script=gdir / "launch.sh",
+        desktop_file=Path.home() / ".local" / "share" / "applications" / f"deckinstall-{slug}.desktop",
+        desktop_shortcut=None,
+        cache_dir=cache,
+        uid=uid_val,
+        schema=2,
+        meta={
+            "created_at": manifest.now_iso(),
+            "source": {"kind": "installed"},
+            "proton_mode": "default",
+            "prefix_location": "library" if lib.unix_fs else "internal",
+        },
+    )
+    standalone.refresh_integration_files(game)
+    mpath = standalone._write_manifest(game)
+    standalone._register_standalone_game(game, mpath)
+    library.record_game(lib.root, uid_val, name, gdir)
+    return game
+
+
+def test_relocate_ext4_to_exfat_moves_prefix_and_cache_to_internal_and_checks_both_devs(
+    tmp_path: Path,
+) -> None:
+    internal = library.ensure_library(library.internal_library_root(), internal=True)
+    src_root = tmp_path / "ext4_sd" / library.LIBRARY_DIRNAME
+    src_lib = library.ensure_library(src_root, label="Ext4 SD")
+    dst_root = tmp_path / "exfat_sd" / library.LIBRARY_DIRNAME
+    (dst_root / library.GAMES).mkdir(parents=True)
+    exfat_lib = library.Library("exfat-id", dst_root, "exFAT SD", False, True, "exfat")
+
+    game = _install_v2_game(src_lib, "Removable Game", with_prefix=True, with_cache=True)
+    plan = relocate.plan_relocation(game, exfat_lib)
+    assert plan.can_run
+    assert relocate.W_PREFIX_STAYS in plan.warnings
+    assert plan.new_prefix_dir == internal.prefixes_dir / game.uid
+    assert plan.new_cache_dir == internal.caches_dir / game.uid
+
+    moved = relocate.relocate_game(plan)
+    assert moved.game_dir.parent == exfat_lib.games_dir
+    assert moved.prefix_dir == internal.prefixes_dir / game.uid
+    assert moved.cache_dir == internal.caches_dir / game.uid
+    assert moved.meta.get("prefix_location") == "internal"
+    assert (moved.prefix_dir / "drive_c").is_dir()
+
+    # Cross-device space shortage on internal root for prefix blocks relocation even if exfat has space.
+    game2 = _install_v2_game(src_lib, "Big Prefix Game", with_prefix=True, with_cache=False)
+    (game2.prefix_dir / "drive_c" / "big.bin").write_bytes(b"P" * 4096)
+
+    def _fake_dev(p: Path) -> int | None:
+        s = str(p)
+        if str(src_lib.root) in s:
+            return 10
+        if str(exfat_lib.root) in s:
+            return 20
+        return 30
+
+    def _fake_usage(p: Path) -> object:
+        return SimpleNamespace(free=100 if str(internal.root) in str(p) else 10**12)
+
+    with (
+        mock.patch.object(relocate, "_dev", side_effect=_fake_dev),
+        mock.patch.object(relocate.shutil, "disk_usage", side_effect=_fake_usage),
+    ):
+        plan_low = relocate.plan_relocation(game2, exfat_lib)
+    assert relocate.B_NO_SPACE in plan_low.blockers

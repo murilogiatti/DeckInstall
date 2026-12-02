@@ -209,3 +209,45 @@ def test_local_snapshot_never_writes_game_or_registry_entries(tmp_path: Path) ->
 )
 def test_restore_entry_blocked_unit(name: str, expected: bool) -> None:
     assert restore_entry_blocked(("users", "steamuser", "Documents", name), 0) is expected
+
+
+def _make_game(tmp_path: Path) -> tuple[Path, Path]:
+    game = tmp_path / "game"
+    (game / "saves").mkdir(parents=True)
+    (game / "Game.exe").write_bytes(b"orig")
+    pfx = tmp_path / "pfx"
+    (pfx / "drive_c" / "users" / "steamuser").mkdir(parents=True)
+    return game, pfx
+
+
+def test_restore_never_writes_executables(tmp_path: Path) -> None:
+    game, pfx = _make_game(tmp_path)
+    z_bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(z_bad, "w") as f:
+        f.writestr("game/Game.exe", b"PWNED")
+        f.writestr("game/saves/slot1.sav", b"SAVE")
+    with pytest.raises(RuntimeError, match="outside known save roots"):
+        save_sync._restore_saves_archive(z_bad, pfx, game, game_name="G")
+    assert (game / "Game.exe").read_bytes() == b"orig"
+    assert not (game / "saves" / "slot1.sav").exists()
+
+    z = tmp_path / "a.zip"
+    startup = "users/steamuser/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/x.exe"
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr("users/steamuser/Documents/My Games/G/evil.exe", b"X")
+        f.writestr("users/steamuser/Documents/My Games/G/helper.dll", b"X")
+        f.writestr(startup, b"X")
+        f.writestr("users/steamuser/Documents/My Games/G/slot1.sav", b"SAVE")
+        f.writestr("users/steamuser/Documents/My Games/G/s.dat", b"S")
+        info = zipfile.ZipInfo("users/steamuser/Documents/My Games/G/tool")
+        info.external_attr = 0o755 << 16
+        f.writestr(info, b"#!/bin/sh")
+    save_sync._restore_saves_archive(z, pfx, game, game_name="G")
+    assert (game / "Game.exe").read_bytes() == b"orig"
+    docs = pfx / "drive_c" / "users" / "steamuser" / "Documents" / "My Games" / "G"
+    assert not (docs / "evil.exe").exists()
+    assert not (docs / "helper.dll").exists()
+    assert not (docs / "tool").exists()
+    assert not list((pfx / "drive_c").rglob("x.exe"))
+    assert (docs / "slot1.sav").read_bytes() == b"SAVE"
+    assert (docs / "s.dat").read_bytes() == b"S"

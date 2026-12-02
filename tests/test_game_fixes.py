@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import shlex
 import tarfile
 import urllib.error
 from pathlib import Path
@@ -251,3 +252,32 @@ def test_fixes_keep_the_games_own_arguments_after_the_command(opts: str) -> None
     assert ("BAR", "2") in env
     assert wrappers == (["gamemoderun"] if "gamemoderun" in opts else [])
     assert _parse_launch_tokens(opts)[2] == ["-dx11", "-windowed"]  # same reading before the fixes
+
+
+def test_game_fixes_quotes_external_tokens_and_rejects_shell_ops() -> None:
+    fixes = [
+        game_fixes.Fix("env", 'BAD_VAR="$(id)"', "umu"),
+        game_fixes.Fix("arg", "|", "umu"),
+        game_fixes.Fix("arg", "&&", "umu"),
+        game_fixes.Fix("arg", ";", "umu"),
+        game_fixes.Fix("arg", ">/tmp/pwn", "umu"),
+        game_fixes.Fix("arg", '"$(whoami)"', "umu"),
+        game_fixes.Fix("arg", "-windowed", "umu"),
+    ]
+    opts, _ = game_fixes.apply_fixes("", "", fixes)
+    tokens = shlex.split(opts)
+    assert "|" not in tokens
+    assert "&&" not in tokens
+    assert ";" not in tokens
+    assert ">/tmp/pwn" not in tokens
+    assert "-windowed" in tokens
+    # External env value is single-quoted as a literal, never expanded
+    assert 'BAD_VAR=\'"$(id)"\'' in opts
+    assert '\'"$(whoami)"\'' in opts
+
+
+def test_protonfixes_host_allowlist_includes_codeload() -> None:
+    from urllib.parse import urlparse
+
+    host = (urlparse(game_fixes.PROTONFIXES_URL).hostname or "").lower()
+    assert host in game_fixes._ALLOWED_PROTONFIXES_HOSTS

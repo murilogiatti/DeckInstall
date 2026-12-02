@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from unittest import mock
 
+import pytest
 from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication
 
-from deckinstall import standalone
+from deckinstall import fsutil, library, manifest, standalone, uninstall
 from deckinstall import uninstall as un
 from deckinstall.manifest import encode_path
 
@@ -275,3 +277,160 @@ def test_prefix_shared_after_the_plan_is_still_kept(tmp_path: Path) -> None:
     standalone._write_manifest(other)
     un.execute_uninstall(plan, {un.PREFIX})
     assert (game.prefix_dir / "drive_c" / "users" / "steamuser" / "Saved Games" / "slot1.sav").is_file()
+
+
+def _make_home_p3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    h = tmp_path / "home"
+    h.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("XDG_DATA_HOME", str(h / ".local" / "share"))
+    return h
+
+
+def _make_game_p3(folder: Path, exe_name: str = "game.exe") -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    exe = folder / exe_name
+    exe.write_bytes(PE)
+    (folder / "data.pak").write_bytes(b"data" * 100)
+    return exe
+
+
+def _make_prefix_p3(prefix: Path, *, steam_layout: bool = False, save_text: str | None = None) -> Path | None:
+    root = prefix / "pfx" if steam_layout else prefix
+    (root / "drive_c" / "users" / "steamuser" / "Saved Games").mkdir(parents=True, exist_ok=True)
+    (root / "system.reg").write_text("WINE REGISTRY", encoding="utf-8")
+    (root / "dosdevices").mkdir(parents=True, exist_ok=True)
+    c_link = root / "dosdevices" / "c:"
+    if not c_link.exists() and not c_link.is_symlink():
+        c_link.symlink_to("../drive_c")
+    if steam_layout:
+        (prefix / "version").write_text("10.0-1\n", encoding="utf-8")
+    if save_text is None:
+        return None
+    save_file = root / "drive_c" / "users" / "steamuser" / "Saved Games" / "slot1.sav"
+    save_file.write_text(save_text, encoding="utf-8")
+    return save_file
+
+
+def test_execute_uninstall_uses_default_snapshot_and_removes_external_library_dirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make_home_p3(tmp_path, monkeypatch)
+    ext_lib = library.ensure_library(tmp_path / "sd" / "DeckInstall", internal=False)
+    src_dir = tmp_path / "Downloads" / "ExtUninstallGame"
+    exe = _make_game_p3(src_dir)
+    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+        game = standalone.install_standalone_game("ExtUninstallGame", exe, src_dir, library=ext_lib)
+    game.cache_dir.mkdir(parents=True, exist_ok=True)
+    (game.cache_dir / "shader.bin").write_bytes(b"cache")
+    _make_prefix_p3(game.prefix_dir, save_text="important-save")
+
+    plan = uninstall.plan_uninstall(game)
+    snap_out = tmp_path / "snap.zip"
+    snap_out.write_bytes(b"PK")
+    with mock.patch.object(uninstall.save_sync, "auto_snapshot", return_value=snap_out) as m_snap:
+        res = uninstall.execute_uninstall(
+            plan,
+            [uninstall.SAVES, uninstall.PREFIX, uninstall.CACHE, uninstall.GAME_FILES, uninstall.SHORTCUTS],
+            snapshot_fn=None,
+        )
+
+    m_snap.assert_called_once()
+    assert res.snapshot == snap_out
+    assert not game.prefix_dir.exists()
+    assert not game.cache_dir.exists()
+    assert not game.game_dir.exists()
+
+
+def _install_v2_game_pc(
+    lib: library.Library,
+    name: str,
+    *,
+    uid: str | None = None,
+    with_prefix: bool = True,
+    with_cache: bool = False,
+) -> standalone.StandaloneGame:
+    slug = fsutil.sanitize_dir_name(name)
+    gdir = lib.games_dir / slug
+    gdir.mkdir(parents=True, exist_ok=True)
+    exe = gdir / f"{slug}.exe"
+    exe.write_bytes(b"MZ" + b"\x00" * 64)
+    uid_val = uid or manifest.new_uid()
+    pfx = (lib.prefixes_dir if lib.unix_fs else library.internal_library_root() / library.PREFIXES) / uid_val
+    if with_prefix:
+        (pfx / "drive_c" / "users" / "steamuser" / "Documents").mkdir(parents=True, exist_ok=True)
+        (pfx / "pfx").symlink_to(".")
+    cache: Path | None = None
+    if with_cache:
+        cache = (lib.caches_dir if lib.unix_fs else library.internal_library_root() / library.CACHES) / uid_val
+        (cache / "shader.bin").parent.mkdir(parents=True, exist_ok=True)
+        (cache / "shader.bin").write_bytes(b"C" * 32)
+    game = standalone.StandaloneGame(
+        name=name,
+        game_dir=gdir,
+        exe_path=exe,
+        prefix_dir=pfx,
+        proton_name="",
+        steam_appid=None,
+        winedlloverrides="",
+        launch_options="",
+        launch_script=gdir / "launch.sh",
+        desktop_file=Path.home() / ".local" / "share" / "applications" / f"deckinstall-{slug}.desktop",
+        desktop_shortcut=None,
+        cache_dir=cache,
+        uid=uid_val,
+        schema=2,
+        meta={
+            "created_at": manifest.now_iso(),
+            "source": {"kind": "installed"},
+            "proton_mode": "default",
+            "prefix_location": "library" if lib.unix_fs else "internal",
+        },
+    )
+    standalone.refresh_integration_files(game)
+    mpath = standalone._write_manifest(game)
+    standalone._register_standalone_game(game, mpath)
+    library.record_game(lib.root, uid_val, name, gdir)
+    return game
+
+
+def test_uninstall_snapshot_icon_errors_covered_and_steam_restore_status(tmp_path: Path) -> None:
+    lib = library.ensure_library(library.internal_library_root(), internal=True)
+    game = _install_v2_game_pc(lib, "Shot Game", with_prefix=True)
+    game.meta["steam"] = {"shortcut_appid": 424242}
+    icon_dir = game.game_dir / "bad_icon_dir"
+    icon_dir.mkdir()
+    game.meta["icons"] = [icon_dir]
+    standalone._write_manifest(game)
+
+    with mock.patch.object(uninstall.save_sync, "auto_snapshot", return_value=tmp_path / "snap.zip") as snap_mock:
+        plan = uninstall.plan_uninstall(game)
+        res = uninstall.execute_uninstall(plan, {uninstall.ICONS, uninstall.SAVES, uninstall.PREFIX})
+    snap_mock.assert_called_once()
+    assert snap_mock.call_args.kwargs["game_dir"] == game.game_dir
+    assert snap_mock.call_args.kwargs["steam_appid"] == 424242
+    assert uninstall.ICONS in res.skipped and any(uninstall.ICONS in e for e in res.errors)
+
+    # STEAM restore failure marks STEAM failed, not removed
+    game2 = _install_v2_game_pc(lib, "SteamRestoreFail", with_prefix=True)
+    steam_dir = tmp_path / "steam" / "steamapps" / "compatdata"
+    steam_dir.mkdir(parents=True)
+    link = steam_dir / "55555"
+    backup = steam_dir / "55555.bak"
+    backup.mkdir()
+    link.symlink_to(game2.prefix_dir)
+    game2.meta["steam"] = {"compatdata_link": str(link), "compatdata_backup": str(backup), "shortcut_appid": 55555}
+    standalone._write_manifest(game2)
+
+    plan2 = uninstall.plan_uninstall(game2)
+    replace = os.replace
+
+    def fail_restore(src, dst):
+        if src == backup and dst == link:
+            raise OSError("busy")
+        return replace(src, dst)
+
+    with mock.patch.object(uninstall.os, "replace", side_effect=fail_restore):
+        res2 = uninstall.execute_uninstall(plan2, {uninstall.SHORTCUTS, uninstall.STEAM})
+    assert uninstall.STEAM in res2.skipped and uninstall.STEAM not in res2.removed
+    assert backup.is_dir()
