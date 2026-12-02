@@ -121,11 +121,11 @@ def test_unreal_fixed_file_version(tmp_path: Path) -> None:
 
 
 def test_modular_unreal_test_config_and_opengl_only(tmp_path: Path) -> None:
-    bins = tmp_path / "G" / "Binaries" / "Linux"
+    bins = tmp_path / "G" / "Binaries" / "Win64"
     bins.mkdir(parents=True)
-    exe = bins / "G-Linux-Shipping"
-    exe.write_bytes(b"\x7fELF")
-    (bins / "libG-OpenGLDrv-Linux-Shipping.so").write_bytes(b"\x7fELF")
+    exe = bins / "G-Win64-Test.exe"
+    exe.write_bytes(b"MZ")
+    (bins / "G-OpenGLDrv-Win64-Test.dll").write_bytes(b"MZ")
     assert detect_game_tech(exe, tmp_path) == ("OpenGL", "Unreal Engine")
 
 

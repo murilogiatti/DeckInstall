@@ -115,7 +115,6 @@ def _prefix_action_text(action: str) -> str:
         "move": tr("adopt.prefix_move"),
         "copy_saves": tr("adopt.prefix_copy_saves"),
         "new": tr("adopt.prefix_new"),
-        "none": tr("adopt.prefix_none"),
     }.get(action, action)
 
 
@@ -597,9 +596,7 @@ class AdoptWizard(QDialog):
         self.cmb_library.setCurrentIndex(max(lib_idx, 0))
         self.chk_move_game.setChecked(it.opts.move_game or c.in_drive_c)
         self.chk_move_game.setEnabled(not c.in_drive_c)
-        native = c.native_linux
         self.chk_move_prefix.setChecked(it.opts.move_prefix)
-        self.chk_move_prefix.setVisible(not native)
         self.cmb_proton.clear()
         if c.proton_hint:
             self.cmb_proton.addItem(tr("adopt.proton_source", name=c.proton_hint), "source")
@@ -607,7 +604,6 @@ class AdoptWizard(QDialog):
         self.cmb_proton.setCurrentIndex(
             0 if (it.opts.proton_name is None or it.opts.proton_name) and c.proton_hint else self.cmb_proton.count() - 1
         )
-        self.cmb_proton.setEnabled(not native)
         self.btn_shortcut_menu.setChecked(it.opts.create_menu_shortcut)
         self.btn_shortcut_desktop.setChecked(it.opts.create_desktop_shortcut)
         has_steam = c.shortcut_appid is not None
@@ -649,8 +645,7 @@ class AdoptWizard(QDialog):
         if not any(mv.what == "game" for mv in plan.moves):
             lines.append(tr("adopt.plan_game_stays"))
         lines.append(_prefix_action_text(plan.prefix_action))
-        if plan.prefix_dir is not None:
-            lines.append(tr("adopt.plan_prefix_at", path=str(plan.prefix_dir)))
+        lines.append(tr("adopt.plan_prefix_at", path=str(plan.prefix_dir)))
         lines.append(tr("adopt.plan_proton", name=plan.proton_name or tr("adopt.proton_default")))
         if (
             self._steam_add_allowed and plan.candidate.shortcut_appid is not None

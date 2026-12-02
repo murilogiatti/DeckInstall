@@ -65,7 +65,7 @@ VdfWrite = tuple[str, int, str, str]
 
 
 def _collect_targets(paths: SteamPaths | None) -> list[BulkTarget]:
-    games = [g for g in list_standalone_games() if not g.native_linux]
+    games = list_standalone_games()
     if paths is None:
         return [standalone_bulk_target(g) for g in games]
     try:

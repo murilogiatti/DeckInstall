@@ -45,7 +45,6 @@ from .cleanup import CleanupCandidate, is_default_checked
 from .extractor import InsufficientSpaceError
 from .i18n import tr
 from .launch_presets import parse_presets
-from .scanner import is_native_linux_exe
 from .steam_paths import is_gamescope_session
 from .steam_vdf import _strip_vdf_quotes
 
@@ -657,16 +656,6 @@ def _resolve_game_exe_path(kind: str, obj: object) -> Path | None:
         return exe if isinstance(exe, Path) else (Path(str(exe)) if exe else None)
     raw_exe = _strip_vdf_quotes(str(getattr(obj, "exe", "") or ""))
     return Path(raw_exe) if raw_exe else None
-
-
-def _is_native_linux_game(kind: str, obj: object) -> bool:
-    """Return True if a game targets a native Linux ELF binary."""
-    if kind == "standalone" and bool(getattr(obj, "native_linux", False)):
-        return True
-    if kind == "external" and str(getattr(obj, "runner", "")) == "linux":
-        return True
-    exe_path = _resolve_game_exe_path(kind, obj)
-    return exe_path is not None and exe_path.is_file() and is_native_linux_exe(exe_path)
 
 
 def _setting_bool(settings: QSettings, key: str, default: bool = False) -> bool:

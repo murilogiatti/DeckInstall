@@ -57,7 +57,7 @@ def test_install_writes_v2_with_relative_paths(tmp_path: Path) -> None:
         assert not (game.game_dir / MANIFEST_V1).exists()
         data = json.loads(manifest.read_text(encoding="utf-8"))
         assert data["schema"] == 2
-        assert data["game"] == {"dir": "My Game", "exe": "game.exe", "native_linux": False}
+        assert data["game"] == {"dir": "My Game", "exe": "game.exe"}
         assert data["prefix"]["path"] == ".prefixes/My Game"
         assert data["created"]["launch_script"] == "My Game/launch.sh"
         assert data["runtime"]["proton"] == {"mode": "pinned", "name": "GE-Proton11-1"}
@@ -77,6 +77,30 @@ def test_install_writes_v2_with_relative_paths(tmp_path: Path) -> None:
         assert again["id"] == data["id"]
         assert again["created_at"] == data["created_at"]
         assert again["runtime"]["launch_options"] == "gamemoderun %command%"
+
+
+@pytest.mark.parametrize("filename", [MANIFEST_V1, MANIFEST_V2])
+def test_list_ignores_legacy_native_linux_manifest(tmp_path: Path, caplog: pytest.LogCaptureFixture, filename: str) -> None:
+    games_dir = tmp_path / "Games"
+    src = _make_source_game(tmp_path)
+    with _library(games_dir, tmp_path / "applications"):
+        game = standalone.install_standalone_game("My Game", src / "game.exe", src)
+        current = game.game_dir / MANIFEST_V2
+        manifest = game.game_dir / filename
+        assert [g.uid for g in standalone.list_standalone_games()] == [game.uid]
+        if filename == MANIFEST_V1:
+            current.unlink()
+            data = {"name": game.name, "exe_path": str(game.exe_path), "prefix_dir": str(game.prefix_dir)}
+            data["native_linux"] = True
+        else:
+            data = json.loads(current.read_text(encoding="utf-8"))
+            data["game"]["native_linux"] = True
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        assert standalone.list_standalone_games() == []
+        assert any(
+            record.levelname == "WARNING" and str(manifest) in record.getMessage()
+            for record in caplog.records
+        )
 
 
 def test_v2_library_survives_new_mount_point(tmp_path: Path) -> None:

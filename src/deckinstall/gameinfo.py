@@ -37,8 +37,6 @@ _GFX_DLLS = {
     "glide2x.dll": "glide",
     "glide3x.dll": "glide",
 }
-# Linux libraries (ELF needs are plain strings) -> API key.
-_GFX_SO = {b"libvulkan.so": "vulkan", b"libGL.so": "opengl", b"libGLX.so": "opengl", b"libOpenGL.so": "opengl"}
 
 _DLL_STEM_RE = re.compile(rb"[A-Za-z0-9_\-]+$")
 _MAX_DLL_STRINGS = 200_000
@@ -48,12 +46,12 @@ _BACKEND_MODULES: tuple[tuple[re.Pattern[str], dict[str, str]], ...] = (
     (re.compile(r"^cryrender(d3d9|d3d10|d3d11|d3d12|vulkan|gl)\.dll$"),
      {"d3d9": "dx9", "d3d10": "dx10", "d3d11": "dx11", "d3d12": "dx12", "vulkan": "vulkan", "gl": "opengl"}),
     # Source 1: shaderapidx9.dll; Source 2: rendersystemdx11.dll / rendersystemvulkan.dll
-    (re.compile(r"^shaderapi(dx9|dx10|dx11|vulkan)\.(?:dll|so)$"),
+    (re.compile(r"^shaderapi(dx9|dx10|dx11|vulkan)\.dll$"),
      {"dx9": "dx9", "dx10": "dx10", "dx11": "dx11", "vulkan": "vulkan"}),
-    (re.compile(r"^(?:lib)?rendersystem(dx11|dx12|vulkan|gl)\.(?:dll|so)$"),
+    (re.compile(r"^(?:lib)?rendersystem(dx11|dx12|vulkan|gl)\.dll$"),
      {"dx11": "dx11", "dx12": "dx12", "vulkan": "vulkan", "gl": "opengl"}),
     # OGRE: RenderSystem_Direct3D11.dll, RenderSystem_GL3Plus.dll, RenderSystem_Vulkan.dll
-    (re.compile(r"^rendersystem_(direct3d9|direct3d11|gl|gl3plus|glsupport|vulkan)(?:_d)?\.(?:dll|so)$"),
+    (re.compile(r"^rendersystem_(direct3d9|direct3d11|gl|gl3plus|glsupport|vulkan)(?:_d)?\.dll$"),
      {"direct3d9": "dx9", "direct3d11": "dx11", "gl": "opengl", "gl3plus": "opengl", "glsupport": "opengl",
       "vulkan": "vulkan"}),
 )
@@ -73,13 +71,12 @@ _UE_MAJOR_RE = re.compile(rb"U\x00E\x00([45])\x00-\x00C\x00L\x00")
 # Crash client tag in Core of modular UE4 builds without a version string ("UE4CC-Windows-...").
 _UE_CC_RE = re.compile(rb"U\x00E\x00([45])\x00C\x00C\x00-\x00")
 # Unreal binaries: <Game>-Win64-Shipping.exe, Game Pass <Game>-WinGDK-Shipping.exe, Test builds,
-# 32-bit builds and the Linux ones (no extension). Development builds are just <Game>.exe.
+# 32-bit builds. Development builds are just <Game>.exe.
 _UE_EXE_RE = re.compile(r"-(?:win64|win32|wingdk|winarm64)-(?:shipping|test|debuggame)\.exe$")
-_UE_ELF_RE = re.compile(r"-(?:linux|linuxarm64)-(?:shipping|test|debuggame)$")
-_UE_MODULE_SUFFIX = r"(?:-(?:win64|win32|wingdk|winarm64|linux|linuxarm64)-(?:shipping|test|debuggame))?"
+_UE_MODULE_SUFFIX = r"(?:-(?:win64|win32|wingdk|winarm64)-(?:shipping|test|debuggame))?"
 # Modular Unreal builds keep each graphics backend in its own module: <Game>-D3D12RHI-Win64-Shipping.dll.
-_UE_RHI_RE = re.compile(rf"(?:^|-)(d3d11|d3d12|vulkan)rhi{_UE_MODULE_SUFFIX}\.(?:dll|so)$")
-_UE_OPENGL_RE = re.compile(rf"(?:^|-)opengldrv{_UE_MODULE_SUFFIX}\.(?:dll|so)$")
+_UE_RHI_RE = re.compile(rf"(?:^|-)(d3d11|d3d12|vulkan)rhi{_UE_MODULE_SUFFIX}\.dll$")
+_UE_OPENGL_RE = re.compile(rf"(?:^|-)opengldrv{_UE_MODULE_SUFFIX}\.dll$")
 _UE_CORE_RE = re.compile(r"-core-(?:win64|win32|wingdk|winarm64)-(?:shipping|test|debuggame)\.dll$")
 _GODOT_VERSION_RE = re.compile(rb"Godot Engine v(\d+\.\d+(?:\.\d+)?)")
 _RENPY_VERSION_RE = re.compile(rb"""version\s*=\s*u?['"](\d+\.\d+(?:\.\d+)?)""")
@@ -96,7 +93,7 @@ _CONTAINER_NAMES = frozenset(
 _TOOL_DIRS = frozenset({"d3d12_optiscaler"})
 # Folders where engines keep their binaries and backend modules.
 _CODE_DIRS = frozenset(
-    {"engine", "binaries", "bin", "bin64", "bin32", "win64", "win32", "wingdk", "winarm64", "linux", "x64",
+    {"engine", "binaries", "bin", "bin64", "bin32", "win64", "win32", "wingdk", "winarm64", "x64",
      "x86", "plugins", "d3d12", "system", "game"}
 )
 
@@ -106,9 +103,8 @@ _cache: dict[tuple[str, str, int, int], tuple[str, str]] = {}
 
 
 def is_unreal_binary_name(name: str) -> bool:
-    """True for an Unreal game binary name: <Game>-Win64-Shipping.exe, -WinGDK-, -Test, Linux..."""
-    low = name.lower()
-    return bool(_UE_EXE_RE.search(low) or _UE_ELF_RE.search(low))
+    """True for a Windows Unreal game binary name such as <Game>-Win64-Shipping.exe."""
+    return bool(_UE_EXE_RE.search(name.lower()))
 
 
 def _pe_imports(mm: mmap.mmap) -> set[str]:
@@ -170,7 +166,7 @@ def _pe_imports(mm: mmap.mmap) -> set[str]:
 
 
 def _scan_mmap_gfx(mm: mmap.mmap) -> set[str]:
-    """Extract graphics APIs from an already-opened PE/ELF mmap (imports, ASCII & UTF-16LE DLLs, .so)."""
+    """Extract graphics APIs from an already-opened binary (PE imports, ASCII and UTF-16LE DLL names)."""
     found: set[str] = {api for dll in _pe_imports(mm) if (api := _GFX_DLLS.get(dll))}
     for idx, ext in enumerate(_DLL_EXT_RE.finditer(mm)):
         if idx >= _MAX_DLL_STRINGS:
@@ -185,10 +181,6 @@ def _scan_mmap_gfx(mm: mmap.mmap) -> set[str]:
             encoding = "utf-16-le" if wide else "ascii"
             api = _GFX_DLLS.get(stem.group(0).decode(encoding, "ignore").lower() + ".dll")
             if api:
-                found.add(api)
-    if mm[:4] == b"\x7fELF":
-        for lib, api in _GFX_SO.items():
-            if api not in found and mm.find(lib) != -1:
                 found.add(api)
     return found
 
@@ -298,7 +290,7 @@ class _Tree:
 
 def _unity(tree: _Tree) -> str | None:
     """Unity version like '2021.3.5f1', '' when it is Unity of unknown version, None when not Unity."""
-    marker = tree.files.get("unityplayer.dll") or tree.files.get("unityplayer.so")
+    marker = tree.files.get("unityplayer.dll")
     # globalgamemanagers (5.x+), data.unity3d (compressed build), mainData (4.x and older).
     managers = [tree.files.get(n) for n in ("globalgamemanagers", "data.unity3d", "maindata")]
     if marker is None and not any(managers):
@@ -314,7 +306,7 @@ def _unity(tree: _Tree) -> str | None:
 
 def _unreal(tree: _Tree, exe: Path, map_binary: _MapBinary) -> tuple[str, Path | None] | None:
     """('UE4 4.27'/'UE5'/'UE3'..., the binary that carries the graphics imports); None when not Unreal."""
-    shipping_bins = [p for _, p in tree.matching(_UE_EXE_RE)] or [p for _, p in tree.matching(_UE_ELF_RE)]
+    shipping_bins = [p for _, p in tree.matching(_UE_EXE_RE)]
     if is_unreal_binary_name(exe.name):
         shipping: Path | None = exe
     elif shipping_bins:
@@ -423,7 +415,7 @@ def _engine(tree: _Tree, exe: Path, map_binary: _MapBinary) -> tuple[str, Path |
         return (f"Ren'Py {ver}" if ver else "Ren'Py"), None
     if "crysystem.dll" in f:
         return "CryEngine", None
-    if "engine2.dll" in f or "libengine2.so" in f:
+    if "engine2.dll" in f:
         return "Source 2", None
     if "tier0.dll" in f and "vstdlib.dll" in f:
         return "Source", None
@@ -441,13 +433,13 @@ def _engine(tree: _Tree, exe: Path, map_binary: _MapBinary) -> tuple[str, Path |
         return "id Tech", None
     if "packed_dx12" in d:
         return "Decima", None
-    if "ogremain.dll" in f or "libogremain.so" in f:
+    if "ogremain.dll" in f:
         return "OGRE", None
     if "flaxengine.dll" in f:
         return "Flax", None
     if "stride.engine.dll" in f or "xenko.engine.dll" in f:
         return "Stride", None
-    if any(n.startswith("unigine") and n.endswith((".dll", ".so")) for n in f):
+    if any(n.startswith("unigine") and n.endswith(".dll") for n in f):
         return "UNIGINE", None
     if "monogame.framework.dll" in f:
         return "MonoGame", None
@@ -457,7 +449,7 @@ def _engine(tree: _Tree, exe: Path, map_binary: _MapBinary) -> tuple[str, Path |
         return "XNA", None
     if "libcocos2d.dll" in f or "cocos2d.dll" in f:
         return "Cocos2d-x", None
-    if "love.dll" in f or "liblove.so" in f:
+    if "love.dll" in f:
         return "LÖVE", None
     if "libhl.dll" in f or "hlboot.dat" in f:
         return "HashLink", None
@@ -465,7 +457,7 @@ def _engine(tree: _Tree, exe: Path, map_binary: _MapBinary) -> tuple[str, Path |
         return "KiriKiri", None
     if tree.any_suffix(".wolf"):
         return "WOLF RPG Editor", None
-    if "lwjgl.dll" in f or "lwjgl64.dll" in f or "liblwjgl.so" in f or (tree.any_suffix(".jar") and "jre" in d):
+    if "lwjgl.dll" in f or "lwjgl64.dll" in f or (tree.any_suffix(".jar") and "jre" in d):
         return "Java", None
     if "nw.dll" in f or "package.nw" in f:
         return "NW.js", None
@@ -590,10 +582,6 @@ def _detect_game_tech(exe_path: Path, root: Path, map_binary: _MapBinary) -> tup
     elif tree.matching(_UE_OPENGL_RE):
         apis.add("opengl")
     if engine.startswith("Unity"):
-        native = tree.files.get("unityplayer.so")
-        if native is not None and "unityplayer.dll" not in tree.files:
-            if (mm := map_binary(native)) is not None:
-                apis |= _scan_mmap_gfx(mm)  # Linux player: Vulkan/OpenGL as built
         # Unity's Windows player carries every backend, so only the default (Direct3D 11) is claimed.
         apis = apis or {"dx11"}
     elif engine.startswith("Ren'Py"):

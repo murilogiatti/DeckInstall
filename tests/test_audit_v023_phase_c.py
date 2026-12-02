@@ -92,7 +92,6 @@ def _install_v2_game(
         launch_script=gdir / "launch.sh",
         desktop_file=Path.home() / ".local" / "share" / "applications" / f"deckinstall-{slug}.desktop",
         desktop_shortcut=None,
-        native_linux=False,
         cache_dir=cache,
         uid=uid_val,
         schema=2,

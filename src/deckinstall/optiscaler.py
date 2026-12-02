@@ -1201,7 +1201,6 @@ class BulkTarget:
     winedll: str
     source: str
     ref: Any = None
-    native_linux: bool = False
     steam_shortcut: Any = None
 
 
@@ -1241,7 +1240,7 @@ def bulk_optiscaler_targets(
 
             target_exe = optiscaler_executable(t.exe_path)
             arch = detect_pe_arch(target_exe)
-            if t.native_linux or arch in ("linux_elf", "x86", "arm64") or detect_exe_kind(target_exe) != "windows_pe":
+            if arch in ("linux_elf", "x86", "arm64") or detect_exe_kind(target_exe) != "windows_pe":
                 out.append((BulkOutcome(t.name, "skipped", arch), None))
                 continue
             prev = inspect_optiscaler_state(t.exe_path)
@@ -1287,6 +1286,5 @@ def standalone_bulk_target(game: Any) -> BulkTarget:
         winedll=game.winedlloverrides,
         source="deckinstall",
         ref=game,
-        native_linux=bool(game.native_linux),
     )
 

@@ -185,7 +185,8 @@ def test_runtime_uninstall_lists_and_removes(tmp_path: Path) -> None:
     game = _game(tmp_path, "Alpha")
     items = {i.name: i for i in ru.list_runtimes(None)}
     assert items["umu-run"].size_bytes == 10
-    assert items["GE-Proton11-3"].users == (game.name,)  # Default mode runs the newest GE-Proton
+    assert items["umu-run"].users == (game.name,)
+    assert items["GE-Proton11-3"].users == ()
     removed, errors = ru.uninstall([items["umu-run"], items["GE-Proton11-3"]])
     assert sorted(removed) == ["GE-Proton11-3", "umu-run"] and errors == []
     assert not rm.get_umu_dir().exists() and not ge.exists()

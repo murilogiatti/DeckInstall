@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from launcher_fixtures import PE, fake_umu_run
 
 from deckinstall import fsutil, standalone
 
@@ -25,25 +26,30 @@ FAKE_INHIBIT = {
 CODES = [0, 1, 7, 42]
 
 
-def _game(tmp_path: Path, hooks: tuple[str, str] = ("", "")) -> standalone.StandaloneGame:
-    src = tmp_path / "Games" / "Counter"
+def _install(
+    tmp_path: Path, name: str, runner_body: str, hooks: tuple[str, str] = ("", ""),
+) -> standalone.StandaloneGame:
+    src = tmp_path / "Games" / name
     src.mkdir(parents=True)
-    exe = src / "start.sh"
-    # Counts its runs, then exits with $GAME_RC (or kills itself with $GAME_SIG).
-    exe.write_text(
-        "#!/bin/sh\n"
+    exe = src / "Game.exe"
+    exe.write_bytes(PE)
+    with (
+        fake_umu_run(tmp_path, runner_body),
+        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+    ):
+        game = standalone.install_standalone_game(name, exe, src)
+        return standalone.set_launch_hooks(game, *hooks) if any(hooks) else game
+
+
+def _game(tmp_path: Path, hooks: tuple[str, str] = ("", "")) -> standalone.StandaloneGame:
+    return _install(
+        tmp_path, "Counter",
         'echo run >> "$COUNTER"\n'
         'echo "game stderr line" >&2\n'
         'if [ -n "$GAME_SIG" ]; then kill -s "$GAME_SIG" $$; fi\n'
         'exit "${GAME_RC:-0}"\n',
-        encoding="utf-8",
+        hooks=hooks,
     )
-    exe.chmod(0o755)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
-        game = standalone.install_standalone_game("Counter", exe, src, native_linux=True)
-    if any(hooks):
-        game = standalone.set_launch_hooks(game, *hooks)
-    return game
 
 
 def _run(game: standalone.StandaloneGame, tmp_path: Path, case: str, **env: str) -> tuple[int, int, str]:
@@ -148,16 +154,10 @@ def test_sleep_inhibit_problem_reports_the_reason(tmp_path: Path, monkeypatch: p
 
 def test_run_log_is_capped_without_blocking_the_game(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(standalone, "LOG_MAX_BYTES", 64 * 1024)
-    src = tmp_path / "Games" / "Chatty"
-    src.mkdir(parents=True)
-    exe = src / "start.sh"
-    exe.write_text(
-        '#!/bin/sh\necho run >> "$COUNTER"\nhead -c 3000000 /dev/zero | tr "\\\\0" x\necho done-writing >&2\nexit 5\n',
-        encoding="utf-8",
+    game = _install(
+        tmp_path, "Chatty",
+        'echo run >> "$COUNTER"\nhead -c 3000000 /dev/zero | tr "\\0" x\necho done-writing >&2\nexit 5\n',
     )
-    exe.chmod(0o755)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
-        game = standalone.install_standalone_game("Chatty", exe, src, native_linux=True)
     rc, runs, log = _run(game, tmp_path, "works")
     assert (rc, runs) == (5, 1)  # the game was never blocked or killed by a full pipe
     size = standalone.game_run_logs(game)[0].stat().st_size
@@ -182,13 +182,7 @@ def test_launcher_exits_even_when_a_helper_keeps_the_log_pipe_open(tmp_path: Pat
     """wineserver and friends may outlive the game with its stdout: launch.sh must not wait for them."""
     import time as _time
 
-    src = tmp_path / "Games" / "Helper"
-    src.mkdir(parents=True)
-    exe = src / "start.sh"
-    exe.write_text('#!/bin/sh\necho run >> "$COUNTER"\n(sleep 30; echo late) &\nexit 3\n', encoding="utf-8")
-    exe.chmod(0o755)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
-        game = standalone.install_standalone_game("Helper", exe, src, native_linux=True)
+    game = _install(tmp_path, "Helper", 'echo run >> "$COUNTER"\n(sleep 30; echo late) &\nexit 3\n')
     counter = tmp_path / "count-helper"
     runtime = tmp_path / "runtime-helper"
     runtime.mkdir()

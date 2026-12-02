@@ -107,7 +107,6 @@ class MaintenanceTests(unittest.TestCase):
 
             with (
                 mock.patch.object(cleanup, "external_prefix_roots", return_value=[]),
-                mock.patch.object(runtime_manager, "list_ge_proton11_dirs", return_value=[]),
             ):
                 candidates = find_cleanup_candidates(
                     None,

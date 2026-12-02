@@ -494,8 +494,9 @@ def find_default_proton_name(steam_root: Path) -> str:
     return "proton_experimental"
 
 
-def find_proton_binary(steam_root: Path) -> Path | None:
-    """Locate an installed stable Proton executable for running Windows setup.exe installers."""
+def find_proton_binary(steam_root: Path, *, include_custom: bool = True) -> Path | None:
+    """Locate an installed Steam Proton executable; include_custom=False skips compatibilitytools.d
+    (so a Default game never falls back to a leftover GE-Proton)."""
     libs = _list_steam_library_roots(steam_root)
     for name in ("Proton 11.0", "Proton 10.0", "Proton 9.0", "Proton - Experimental"):
         for lib in libs:
@@ -509,6 +510,8 @@ def find_proton_binary(steam_root: Path) -> Path | None:
                 proton = entry / "proton"
                 if proton.is_file():
                     return proton
+    if not include_custom:
+        return None
     for compat_tools in _iter_compat_tool_dirs(steam_root):
         for entry in sorted(_safe_iterdir(compat_tools), key=_proton_version_key, reverse=True):
             proton = entry / "proton"

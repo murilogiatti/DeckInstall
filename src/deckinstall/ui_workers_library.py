@@ -124,10 +124,7 @@ def compute_library_runner_labels(
         labels[("steam", str(entry.appid_u32))] = runner
 
     for game in standalone_games:
-        if game.native_linux:
-            runner = native_lbl
-        else:
-            runner = (game.proton_name or default_lbl) + _opti_tag(game.exe_path)
+        runner = (game.proton_name or default_lbl) + _opti_tag(game.exe_path)
         labels[("standalone", str(game.game_dir))] = runner
 
     for ext in external_games:
@@ -382,9 +379,6 @@ class LaunchPrepWorker(QThread):
             if self._kind == "standalone":
                 obj = self._obj
                 assert isinstance(obj, StandaloneGame)
-                if obj.native_linux:
-                    self.ready.emit("warn", tr("library.native_not_supported", name=obj.name), [], None, None)
-                    return
                 fallback_name = ""
                 try:
                     refresh_launcher_if_outdated(obj)

@@ -36,7 +36,6 @@ from ..launch_presets import (
     apply_presets,
     availability,
     parse_presets,
-    proton_kind,
 )
 from ..launcher_scan import ExternalLauncherGame
 from ..modes import feature_note, mode_of_kind
@@ -49,7 +48,6 @@ from ..runtime_manager import (
 from ..standalone import StandaloneGame, merge_dll_overrides, update_standalone_launch_options
 from ..steam_vdf import (
     ShortcutEntry,
-    get_shortcut_proton,
     merge_winedlloverride,
     remove_winedlloverride,
     update_shortcut_launch_options,
@@ -57,7 +55,6 @@ from ..steam_vdf import (
 from ..ui_cards import (
     _dialog_guard,
     _dialog_parent,
-    _is_native_linux_game,
     _parse_launch_preset_state,
     _resolve_game_exe_path,
     note_label,
@@ -68,24 +65,6 @@ from ..vdf_queue import QueuedVdfEdit
 
 if TYPE_CHECKING:
     from ..ui import MainWindow
-
-
-def game_proton(win: MainWindow, kind: str, obj: object | None) -> str:
-    """The Proton kind a game runs on ("umu", "ge", "cachyos", "valve" or "" when unknown)."""
-    if isinstance(obj, StandaloneGame):
-        return proton_kind(obj.proton_name or "UMU-Proton")  # default: the newest UMU-Proton
-    if isinstance(obj, ExternalLauncherGame):
-        return proton_kind(obj.runtime)
-    if isinstance(obj, ShortcutEntry) and win.paths is not None:
-        try:
-            tool = get_shortcut_proton(win.paths.config_vdf, obj.appid_u32)
-        except Exception:  # an unreadable config.vdf only means "unknown"
-            tool = ""
-        if isinstance(tool, str) and tool:
-            return proton_kind(tool)
-        managed = win._managed_library_game(obj)
-        return proton_kind(managed.proton_name) if isinstance(managed, StandaloneGame) else ""
-    return "umu" if kind == "standalone" else ""
 
 
 def _gpu_label(gpu: Gpu) -> str:
@@ -100,7 +79,7 @@ class LaunchOptions:
     raw: QLineEdit
     dll: QLineEdit
     set_options: Callable[[str, str], None]
-    set_proton: Callable[[str], None]
+    refresh_recommendations: Callable[[], None]
 
     def values(self) -> tuple[str, str]:
         return self.raw.text().strip(), self.dll.text().strip()
@@ -113,9 +92,7 @@ def build_launch_options(
     initial_opts: str,
     initial_winedll: str,
     game_obj: object | None = None,
-    is_native_linux: bool = False,
     mode: str | None = None,
-    proton: str = "",
     *,
     proton_control: QWidget | None = None,
     extra_options: QWidget | None = None,
@@ -123,14 +100,11 @@ def build_launch_options(
 ) -> LaunchOptions:
     """Shared launch controls for a new or installed game."""
     mangohud_note = feature_note("mangohud", mode or mode_of_kind(kind))
-    is_native_linux = bool(
-        is_native_linux or (game_obj is not None and _is_native_linux_game(kind, game_obj))
-    )
     opts_now = initial_opts or ""
     winedll_now = initial_winedll or ""
     # Steam and external games keep WINEDLLOVERRIDES in the launch line; Standalone in its own field,
     # so a token found in a Standalone line moves to the field (the launcher would merge it anyway).
-    dll_in_line = kind in ("steam", "external") and not is_native_linux
+    dll_in_line = kind in ("steam", "external")
     dll_arg = None if dll_in_line else ""
     st = _parse_launch_preset_state(opts_now)
     extracted_dll = str(st.get("winedll") or "").strip()
@@ -138,12 +112,12 @@ def build_launch_options(
         winedll_now = merge_dll_overrides(winedll_now, extracted_dll) if winedll_now.strip() else extracted_dll
     if not dll_in_line:
         try:
-            opts_now = apply_presets(opts_now, winedlloverrides="", native_linux=is_native_linux)
+            opts_now = apply_presets(opts_now, winedlloverrides="")
         except ValueError:
             pass
     if mangohud_note and st["mangohud"]:  # a Steam-mode game keeps MangoHud from an older version
         try:
-            opts_now = apply_presets(opts_now, mangohud=False, winedlloverrides=dll_arg, native_linux=is_native_linux)
+            opts_now = apply_presets(opts_now, mangohud=False, winedlloverrides=dll_arg)
         except ValueError:
             pass
 
@@ -274,7 +248,7 @@ def build_launch_options(
     syncing = {"active": False}
 
     def _update_wined3d_warning() -> None:
-        if is_native_linux or not chk_w3d.isChecked():
+        if not chk_w3d.isChecked():
             wined3d_warn.setVisible(False)
             return
         wined3d_warn.setVisible(chk_dxgi.isChecked())  # DXGI/OptiScaler need DXVK, which wined3d turns off
@@ -291,7 +265,7 @@ def build_launch_options(
             chk_dxgi.setToolTip("")
 
     def _update_optiscaler_dxgi_guard() -> None:
-        if is_native_linux or game_obj is None:
+        if game_obj is None:
             return
         exe_p = _resolve_game_exe_path(kind, game_obj)
 
@@ -339,7 +313,7 @@ def build_launch_options(
             if mangohud_note:
                 changes["mangohud"] = False
             raw_edit.setText(apply_presets(
-                opts, {**parse_presets(opts), **changes}, winedlloverrides=dll_arg, native_linux=is_native_linux,
+                opts, {**parse_presets(opts), **changes}, winedlloverrides=dll_arg,
             ))
         except ValueError:
             return
@@ -479,8 +453,6 @@ def build_launch_options(
             _add(build_optiscaler_panel(win, dlg, kind, game_obj, on_saved=_on_opti_saved))
         else:
             _add(note_label(tr("launch.optiscaler_after_install")))
-        if proton == "cachyos":
-            _add(note_label(tr("launch.optiscaler_cachyos")))
 
     gpu_choice = QComboBox()
     gpu_choice.setObjectName("gameGpu")
@@ -532,7 +504,7 @@ def build_launch_options(
     def _refresh_rules() -> None:
         game_gpu = profile.game_gpu(chk_prime.isChecked())
         for key, (chk, hint, normal) in ruled.items():
-            state, reason = availability(key, game_gpu, profile, proton)
+            state, reason = availability(key, game_gpu, profile)
             on = chk.isChecked()  # an option already on stays usable, so it can be turned off
             chk.setVisible(state != HIDE or on)
             hint.setVisible(state != HIDE or on)
@@ -551,49 +523,37 @@ def build_launch_options(
         _refresh_rules()
 
     chk_prime.toggled.connect(_gpu_changed)
-    if not is_native_linux:
-        _add_toggles("performance")  # still in Performance
+    _add_toggles("performance")  # still in Performance
 
-        _section(tr("launch.section_gpu"))
-        _add_toggles("gpu")
+    _section(tr("launch.section_gpu"))
+    _add_toggles("gpu")
 
-        _add_optiscaler_card()
+    _add_optiscaler_card()
 
-        _section(tr("launch.section_compat"))
-        for chk, hint in (
-            (chk_w3d, tr("opt.wined3d_hint")),
-            (chk_fsync, tr("opt.no_fsync_hint")),
-        ):
-            chk.toggled.connect(_sync_preview)
-            _add(chk)
-            _add(_muted_hint(hint))
-        _add_toggles("compat")
-        chk_dxgi.toggled.connect(_on_dxgi_toggled)
-        _add(chk_dxgi)
-        _add(_muted_hint(tr("opt.dxgi_hint")))
-        _add(wined3d_warn)
-    else:
-        for chk in (chk_w3d, chk_fsync, chk_dxgi, *toggle_checks.values()):
-            chk.setVisible(False)
-            chk.setEnabled(False)
+    _section(tr("launch.section_compat"))
+    for chk, hint in (
+        (chk_w3d, tr("opt.wined3d_hint")),
+        (chk_fsync, tr("opt.no_fsync_hint")),
+    ):
+        chk.toggled.connect(_sync_preview)
+        _add(chk)
+        _add(_muted_hint(hint))
+    _add_toggles("compat")
+    chk_dxgi.toggled.connect(_on_dxgi_toggled)
+    _add(chk_dxgi)
+    _add(_muted_hint(tr("opt.dxgi_hint")))
+    _add(wined3d_warn)
 
     # Advanced: the debug log and the raw DLL overrides (Wine games only).
-    if not is_native_linux:
-        _section(tr("launch.section_advanced"))
-        chk_debug.toggled.connect(_sync_preview)
-        _add(chk_debug)
-        _add(_muted_hint(tr("opt.debug_log_hint")))
-        _add(winedll_lbl)
-        _add(winedll_edit)
-        _add(_muted_hint(tr("launch.dll_hint")))
-        if kind == "standalone":
-            _add(note_label(tr("launch.winedll_standalone_note")))
-    else:
-        chk_debug.setVisible(False)
-        chk_debug.setEnabled(False)
-        winedll_lbl.setVisible(False)
-        winedll_edit.setVisible(False)
-        winedll_edit.setEnabled(False)
+    _section(tr("launch.section_advanced"))
+    chk_debug.toggled.connect(_sync_preview)
+    _add(chk_debug)
+    _add(_muted_hint(tr("opt.debug_log_hint")))
+    _add(winedll_lbl)
+    _add(winedll_edit)
+    _add(_muted_hint(tr("launch.dll_hint")))
+    if kind == "standalone":
+        _add(note_label(tr("launch.winedll_standalone_note")))
     winedll_edit.textChanged.connect(_on_winedll_text_changed)
     raw_edit.textChanged.connect(_on_raw_text_changed)
     _update_optiscaler_dxgi_guard()
@@ -636,10 +596,8 @@ def build_launch_options(
 
     suggestions: QWidget | None = None
 
-    def set_proton(new_proton: str) -> None:
-        nonlocal proton, suggestions
-        proton = new_proton
-        _refresh_rules()
+    def refresh_recommendations() -> None:
+        nonlocal suggestions
         if more_button.isChecked():
             _load_recommendations()
         elif suggestions is not None:
@@ -658,13 +616,13 @@ def build_launch_options(
             if typed_dll:
                 dll = merge_dll_overrides(dll, typed_dll) if dll else typed_dll
                 try:
-                    opts = apply_presets(opts, winedlloverrides="", native_linux=is_native_linux)
+                    opts = apply_presets(opts, winedlloverrides="")
                 except ValueError:
                     pass
         set_options(opts, dll)
 
     raw_edit.editingFinished.connect(read_raw_edit)
-    editor = LaunchOptions(pane, raw_edit, winedll_edit, set_options, set_proton)
+    editor = LaunchOptions(pane, raw_edit, winedll_edit, set_options, refresh_recommendations)
 
     def _load_recommendations() -> None:
         nonlocal suggestions

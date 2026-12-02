@@ -21,12 +21,10 @@ from PySide6.QtWidgets import (
 
 from deckinstall import __app_name__
 from deckinstall.i18n import tr
-from deckinstall.launch_presets import proton_kind
 from deckinstall.steam_vdf import ShortcutEntry
 from deckinstall.ui_cards import (
     _BusyGuardedDialog,
     _dialog_parent,
-    _is_native_linux_game,
     _resolve_game_exe_path,
     dialog_footer,
     section_card,
@@ -44,10 +42,8 @@ def open_launch_presets_dialog(
     initial_opts: str,
     initial_winedll: str,
     game_obj: object | None = None,
-    is_native_linux: bool = False,
     parent: QWidget | None = None,
     mode: str | None = None,
-    proton: str = "",
     *,
     proton_picker: QComboBox | None = None,
     more: Callable[[QWidget, QVBoxLayout, LaunchOptions], None] | None = None,
@@ -64,7 +60,7 @@ def open_launch_presets_dialog(
     body = QWidget(scroll)
     layout = QVBoxLayout(body)
     editor = build_launch_options(
-        win, dlg, kind, initial_opts, initial_winedll, game_obj, is_native_linux, mode, proton,
+        win, dlg, kind, initial_opts, initial_winedll, game_obj, mode,
         proton_control=proton_picker, more=more,
     )
     layout.addWidget(editor.widget)
@@ -72,9 +68,7 @@ def open_launch_presets_dialog(
     scroll.setWidget(body)
     dlg_lay.addWidget(scroll, 1)
     if proton_picker is not None:
-        proton_picker.currentIndexChanged.connect(
-            lambda: editor.set_proton(proton_kind(str(proton_picker.currentData() or "")) or proton)
-        )
+        proton_picker.currentIndexChanged.connect(editor.refresh_recommendations)
 
     btns = QDialogButtonBox(
         QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Cancel
@@ -118,7 +112,7 @@ def open_optiscaler_dialog(
         if not sel:
             return
         kind, obj = sel
-    if _is_native_linux_game(kind, obj) or (kind == "steam" and not win.paths):
+    if kind == "steam" and not win.paths:
         return
     if optiscaler_exe(win, kind, obj) is None:
         exe_path = _resolve_game_exe_path(kind, obj)

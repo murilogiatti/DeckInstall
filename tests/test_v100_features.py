@@ -356,7 +356,6 @@ class StandaloneDesktopWMClassTests(unittest.TestCase):
         app_name: str,
         exe_name: str,
         steam_appid: int | None,
-        native_linux: bool,
     ) -> str:
         games_dir = tmp_path / "Games"
         prefixes_dir = tmp_path / "Prefixes"
@@ -365,14 +364,14 @@ class StandaloneDesktopWMClassTests(unittest.TestCase):
         src_dir = tmp_path / f"src_{app_name}"
         src_dir.mkdir(parents=True, exist_ok=True)
         exe_path = src_dir / exe_name
-        exe_path.write_bytes(b"\x7fELF" if native_linux else b"MZ")
+        exe_path.write_bytes(b"MZ")
 
         with (
             patch("deckinstall.standalone.get_games_dir", return_value=games_dir),
             patch("deckinstall.standalone.get_prefixes_dir", return_value=prefixes_dir),
             patch("deckinstall.standalone.APPLICATIONS_DIR", apps_dir),
             patch("deckinstall.standalone.get_desktop_dir", return_value=desktop_dir),
-            patch("deckinstall.scanner.detect_exe_kind", return_value="linux_elf" if native_linux else "windows_pe"),
+            patch("deckinstall.scanner.detect_exe_kind", return_value="windows_pe"),
             patch("deckinstall.standalone.resolve_game_icon", return_value=None),
             patch("deckinstall.standalone.detect_steam_appid", return_value=steam_appid),
             patch("deckinstall.standalone.check_disk_space", return_value=None),
@@ -385,21 +384,17 @@ class StandaloneDesktopWMClassTests(unittest.TestCase):
                 create_menu_shortcut=True,
                 create_desktop_shortcut=False,
                 keep_in_place=True,
-                native_linux=native_linux,
             )
             return game.desktop_file.read_text(encoding="utf-8")
 
     def test_startup_wm_class_variants(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            txt_steam = self._install_and_read_desktop(root, "AppID Game", "game.exe", 1145360, False)
+            txt_steam = self._install_and_read_desktop(root, "AppID Game", "game.exe", 1145360)
             self.assertIn("StartupWMClass=steam_app_1145360\n", txt_steam)
 
-            txt_zero = self._install_and_read_desktop(root, "NoAppID Game", "win.exe", None, False)
+            txt_zero = self._install_and_read_desktop(root, "NoAppID Game", "win.exe", None)
             self.assertIn("StartupWMClass=steam_app_0\n", txt_zero)
-
-            txt_native = self._install_and_read_desktop(root, "Native Game", "native_bin.x86_64", None, True)
-            self.assertIn("StartupWMClass=native_bin.x86_64\n", txt_native)
 
 
 if __name__ == "__main__":

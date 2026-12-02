@@ -92,8 +92,6 @@ def test_system_proton_and_runtime_handling(tmp_path: Path, monkeypatch: pytest.
 
     monkeypatch.setattr(runtime_manager, "get_compat_tools_dir", lambda: user_compat)
     monkeypatch.setattr(runtime_manager, "_all_compat_tool_dirs", lambda steam_root=None: [user_compat, sys_compat])
-    monkeypatch.setattr(runtime_manager, "list_ge_proton11_dirs", lambda: [])
-    monkeypatch.setattr(runtime_manager, "list_ge_proton10_dirs", lambda: [])
 
     assert runtime_manager.list_umu_proton_dirs() == [cachy_dir]
     assert proton_policy.newest_default_proton() == cachy_dir
@@ -143,11 +141,11 @@ def test_stale_default_launcher_is_retargeted(tmp_path: Path, monkeypatch) -> No
 
     from deckinstall import proton_policy
 
-    newest = tmp_path / "proton-cachyos-new"
+    newest = tmp_path / "UMU-Proton-11.0-2"
     newest.mkdir()
     script = tmp_path / "launch.sh"
-    script.write_text(f"export PROTONPATH={tmp_path / 'proton-cachyos-old'}\n", encoding="utf-8")
-    game = SimpleNamespace(native_linux=False, proton_name="", launch_script=script, name="G", meta={})
+    script.write_text(f"export PROTONPATH={tmp_path / 'GE-Proton11-14'}\n", encoding="utf-8")
+    game = SimpleNamespace(proton_name="", launch_script=script, name="G", meta={})
     monkeypatch.setattr(proton_policy, "newest_default_proton", lambda: newest)
     calls: list[object] = []
     monkeypatch.setattr(proton_policy, "refresh_integration_files", calls.append)

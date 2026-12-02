@@ -158,7 +158,6 @@ from .ui_cards import (  # noqa: F401
     FlowLayout,
     MessageBar,
     _dialog_parent,
-    _is_native_linux_game,
     _is_wine_game_running,
     _make_card,
     _pick_dir_async,
@@ -1219,7 +1218,7 @@ class MainWindow(QMainWindow):
 
     def _runtime_components_for_update_all(self) -> tuple[str, ...]:
         """What "Update all" touches: what is already installed, plus umu-run and UMU-Proton when only
-        Standalone mode exists (a legacy GE-Proton counts as installed: updating brings UMU-Proton).
+        Standalone mode exists.
         Never what the system does not use (SteamOS)."""
         env = self.mode_env
         wanted: list[str] = []
@@ -1729,17 +1728,9 @@ class MainWindow(QMainWindow):
         active += [turned_off[k] for k in turned_off_defaults(self._add_launch_options) if k in turned_off]
         self.lbl_add_presets.setText(tr("add.presets_after", opts=", ".join(active) if active else tr("presets.none")))
 
-    def _is_add_exe_native(self) -> bool:
-        exe_text = self.add_exe_combo.currentText().strip()
-        if not exe_text:
-            return False
-        exe_path = Path(exe_text)
-        return exe_path.is_file() and is_native_linux_exe(exe_path)
-
     def _resolve_add_launch_options(self) -> str:
-        is_native = self._is_add_exe_native()
         try:
-            return apply_presets(self._add_launch_options, winedlloverrides="", native_linux=is_native)
+            return apply_presets(self._add_launch_options, winedlloverrides="")
         except ValueError:
             return self._add_launch_options.strip()
 
@@ -2039,7 +2030,6 @@ class MainWindow(QMainWindow):
             has_proton = bool(list_umu_proton_dirs())
             if (
                 not steam_only
-                and not is_native_linux_exe(exe_path)
                 and (self.paths is not None or self._steam_root_found)
                 and (not has_umu or not has_proton)
             ):
@@ -2935,6 +2925,9 @@ class MainWindow(QMainWindow):
         if not self.paths or self._vdf_corrupt:
             return
         ext = sel[1]
+        if ext.runner == "linux":
+            QMessageBox.warning(_dialog_parent(self), __app_name__, tr("install.native_not_supported"))
+            return
         paths = self.paths
         launch_opts = load_external_launch_presets(ext)
         existing = shortcuts_for_exe(list(getattr(self, "_steam_shortcuts", []) or []), ext.exe_path)
@@ -3020,8 +3013,7 @@ class MainWindow(QMainWindow):
             for sc in self._steam_shortcuts:
                 targets.append((f"[Steam] {sc.app_name}", self.paths.compatdata_dir / str(sc.appid_u32) / "pfx"))
         for sg in self._standalone_games:
-            if not sg.native_linux:
-                targets.append((f"{tr('library.tag_standalone')} {sg.name}", sg.prefix_dir))
+            targets.append((f"{tr('library.tag_standalone')} {sg.name}", sg.prefix_dir))
 
         if not targets:
             self.notify(tr("library.ext_no_import_targets"), "info")
@@ -3868,7 +3860,7 @@ class MainWindow(QMainWindow):
         if _is_wine_game_running() or self._play.state(self._play_key("standalone", game)) in (LOADING, RUNNING):
             QMessageBox.warning(parent, __app_name__, tr("cleanup.wine_running"))
             return
-        if target == STEAM and not game.native_linux and self._warn_if_win32_prefix(game.prefix_dir):
+        if target == STEAM and self._warn_if_win32_prefix(game.prefix_dir):
             return
         question = (
             tr("mode.switch_confirm_steam", name=game.name)
@@ -3888,7 +3880,7 @@ class MainWindow(QMainWindow):
             else:
                 from .runtime_manager import find_system_umu_run
 
-                needs_runtime = not game.native_linux and (
+                needs_runtime = (
                     (find_system_umu_run() is None and not get_umu_run_path().is_file())
                     or not list_umu_proton_dirs()
                 )

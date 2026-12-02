@@ -155,7 +155,6 @@ class AdoptionCandidate:
     runner: str = "wine"  # "wine" or "linux"
     runtime: str = ""  # runner version as the source names it
     proton_hint: str = ""  # Proton name derived from runtime ("" when unknown)
-    native_linux: bool = False
     store: str = ""  # "steam", "epic", "gog", "amazon", ...
     game_id: str = ""  # Heroic app name, Lutris id, Hydra objectId, umu GAMEID
     steam_appid: int | None = None
@@ -212,11 +211,10 @@ class AdoptionPlan:
     prefix_location: str  # "library" or "internal"
     game_dir: Path  # final game folder
     exe: Path  # final exe path
-    prefix_dir: Path | None  # final prefix (None for native Linux games)
-    prefix_action: str  # "move", "copy_saves", "new" or "none"
+    prefix_dir: Path  # final prefix
+    prefix_action: str  # "move", "copy_saves" or "new"
     prefix_layout: str = ""  # "umu" (drive_c at the top) or "steam" (pfx/drive_c)
     proton_name: str = ""
-    native_linux: bool = False
     moves: list[PlannedMove] = field(default_factory=list)
     bytes_to_copy: int = 0  # bytes crossing filesystems
     free_bytes: dict[str, int] = field(default_factory=dict)  # target folder -> free bytes
@@ -380,7 +378,6 @@ def _game_exe_for_folder(folder: Path) -> Path | None:
 
 
 def _from_external(ext: ExternalLauncherGame) -> AdoptionCandidate:
-    native = ext.runner == "linux"
     return AdoptionCandidate(
         kind=ext.source,
         name=ext.name,
@@ -389,7 +386,6 @@ def _from_external(ext: ExternalLauncherGame) -> AdoptionCandidate:
         prefix_dir=ext.prefix_dir,
         runner=ext.runner,
         runtime=ext.runtime,
-        native_linux=native,
         store=ext.store,
         game_id=ext.game_id,
     )
@@ -609,7 +605,6 @@ def _scan_steam(paths: SteamPaths) -> list[AdoptionCandidate]:
                 prefix_dir=prefix,
                 runner="linux" if native else "wine",
                 runtime=runtime,
-                native_linux=native,
                 shortcut_appid=entry.appid_u32,
                 launch_options=launch_options,
                 winedlloverrides=dll,
@@ -659,9 +654,7 @@ def _finish(c: AdoptionCandidate, prefix_users: dict[Path, int], managed_prefixe
         except ValueError:
             c.game_dir = c.exe.parent
             _add(c.warnings, W_GAME_ROOT_GUESSED)
-    if c.exe is not None and not c.native_linux and c.runner == "linux":
-        c.native_linux = True
-    if c.prefix_dir is not None and not c.native_linux:
+    if c.prefix_dir is not None and c.runner != "linux":
         if W_STEAM_OTHER_USERS in c.warnings:
             c.prefix_shared = True
         key = _resolved(c.prefix_dir)
@@ -676,7 +669,7 @@ def _finish(c: AdoptionCandidate, prefix_users: dict[Path, int], managed_prefixe
             _add(c.warnings, W_SHARED_PREFIX)
         if not _has_drive_c(c.prefix_dir):
             _add(c.warnings, W_NO_PREFIX)
-    elif not c.native_linux:
+    elif c.runner != "linux":
         _add(c.warnings, W_NO_PREFIX)
     if not c.proton_hint:
         c.proton_hint = _proton_hint(c.runtime)
@@ -727,7 +720,7 @@ def _merge_steam_into_candidate(primary: AdoptionCandidate, steam_cand: Adoption
         _add(primary.warnings, W_STEAM_OTHER_USERS)
 
     steam_pfx = steam_cand.prefix_dir
-    if steam_pfx is None or primary.native_linux:
+    if steam_pfx is None or primary.runner == "linux":
         return
     prim_pfx = primary.prefix_dir
     prim_valid = prim_pfx is not None and _is_real_dir(prim_pfx) and _has_drive_c(prim_pfx)
@@ -861,7 +854,6 @@ def candidate_from_folder(
         game_dir=folder,
         prefix_dir=prefix_dir,
         runner="linux" if native else "wine",
-        native_linux=native,
     )
     if chosen is None:
         c.warnings.append(W_NEEDS_GAME_FOLDER)
@@ -965,8 +957,7 @@ def plan_adoption(
         if is_within(root, game_src) or is_within(game_src, root / _lib.PREFIXES):
             blockers.append(B_OVERLAPS_LIBRARY)
 
-    native = c.native_linux or (exe.is_file() and exe.suffix.lower() != ".exe" and is_native_linux_exe(exe))
-    if native:
+    if c.runner == "linux" or (exe.is_file() and is_native_linux_exe(exe)):
         blockers.append(B_NATIVE_NOT_SUPPORTED)
     games_root = root / _lib.GAMES
     move_game = (opts.move_game or c.in_drive_c) and not is_within(game_src, games_root, strict=True)
@@ -984,9 +975,7 @@ def plan_adoption(
         _add(warnings, W_SYMLINK_PREFIX)
     src_prefix = c.prefix_dir
     prefix_layout = ""
-    if native:
-        prefix_action = "none"
-    elif src_prefix is None or src_prefix.is_symlink() or not src_prefix.is_dir() or not _has_drive_c(src_prefix):
+    if src_prefix is None or src_prefix.is_symlink() or not src_prefix.is_dir() or not _has_drive_c(src_prefix):
         prefix_action = "new"
         _add(warnings, W_SYMLINK_PREFIX if src_prefix is not None and src_prefix.is_symlink() else W_NO_PREFIX)
     elif has_game and not c.in_drive_c and is_within(src_prefix, game_src):
@@ -1004,14 +993,14 @@ def plan_adoption(
         prefix_layout = "steam" if _steam_layout(src_prefix) else "umu"
         if prefix_layout == "steam" and _layout_conflicts(src_prefix):
             blockers.append(B_PREFIX_LAYOUT_CONFLICT)
-    prefix_dst = None if native else prefixes_root / uid
+    prefix_dst = prefixes_root / uid
 
     moves: list[PlannedMove] = []
     game_size = 0
     if move_game and has_game and not blockers:
         game_size = dir_size_bytes(game_src)
         moves.append(PlannedMove("game", game_src, game_dst, game_size, _dev(game_src) == _dev(game_dst)))
-    if prefix_action == "move" and src_prefix is not None and prefix_dst is not None:
+    if prefix_action == "move" and src_prefix is not None:
         size = dir_size_bytes(src_prefix) - (game_size if c.in_drive_c else 0)
         moves.append(PlannedMove("prefix", src_prefix, prefix_dst, max(size, 0), _dev(src_prefix) == _dev(prefix_dst)))
 
@@ -1025,8 +1014,8 @@ def plan_adoption(
         _add(warnings, W_LAUNCHER_ENTRY_BREAKS)
 
     if opts.proton_name is not None:
-        proton = "" if native else opts.proton_name.strip()
-    elif native or not c.proton_hint:
+        proton = opts.proton_name.strip()
+    elif not c.proton_hint:
         proton = ""
     elif _proton_installed(c.proton_hint):
         proton = c.proton_hint
@@ -1048,7 +1037,6 @@ def plan_adoption(
         prefix_action=prefix_action,
         prefix_layout=prefix_layout,
         proton_name=proton,
-        native_linux=native,
         moves=moves,
         bytes_to_copy=sum(m.size_bytes for m in moves if not m.same_fs),
         free_bytes=free,
@@ -1320,7 +1308,7 @@ def adopt(
         "library_root": str(plan.library_root),
         "game_dir": str(plan.game_dir),
         "prefix_action": plan.prefix_action,
-        "prefix_dir": str(plan.prefix_dir) if plan.prefix_dir is not None else "",
+        "prefix_dir": str(plan.prefix_dir),
         "snapshot": str(snapshot) if snapshot is not None else "",
         "step": "started",
         "moves": [{"what": m.what, "src": str(m.src), "dst": str(m.dst)} for m in plan.moves],
@@ -1351,7 +1339,7 @@ def adopt(
             undo.push(f"move {game_move.dst} back", _move_back(game_move.src, game_move.dst))
 
         # 3. Prefix: moved (never copied) to Prefixes/<uid>.
-        if plan.prefix_action == "move" and src_prefix is not None and plan.prefix_dir is not None:
+        if plan.prefix_action == "move" and src_prefix is not None:
             _step(STEP_MOVE_PREFIX)
             _move_prefix(plan, src_prefix, plan.prefix_dir, undo)
 
@@ -1384,7 +1372,7 @@ def adopt(
             _track_install_file(undo, plan.game_dir / f".deckinstall_icon{ext}")
         cache_root = lib.caches_dir if lib.unix_fs else _lib.internal_library_root() / _lib.CACHES
         for folder, root in ((plan.prefix_dir, plan.prefixes_root), (cache_root / plan.uid, cache_root)):
-            if folder is not None and not folder.exists() and is_within(folder, root, strict=True):
+            if not folder.exists() and is_within(folder, root, strict=True):
                 undo.push(f"remove {folder}", partial(remove_path_or_tree, folder))
         if (game_library_root := _lib.find_library_root(plan.game_dir)) is not None:
             undo.push(f"forget {plan.uid}", lambda: _lib.forget_game(game_library_root, plan.uid))
@@ -1401,13 +1389,12 @@ def adopt(
             create_menu_shortcut=opts.create_menu_shortcut,
             create_desktop_shortcut=opts.create_desktop_shortcut,
             keep_in_place=game_move is None,
-            native_linux=plan.native_linux,
             source=_source_meta(plan),
             library=lib,
             uid=plan.uid,
         )
 
-        if plan.prefix_dir is not None and game.prefix_dir != plan.prefix_dir:
+        if game.prefix_dir != plan.prefix_dir:
             raise RuntimeError(f"Unexpected prefix {game.prefix_dir} (planned {plan.prefix_dir})")
 
         # 5. Saves from prefixes that stay where they are (including secondary merged prefixes).
@@ -1417,16 +1404,15 @@ def adopt(
             progress(STEP_SAVES)
             seen_save_srcs.add(_resolved(src_prefix))
             saves_copied += import_prefix_saves(src_prefix, game.prefix_dir, game.name)
-        if not plan.native_linux and game.prefix_dir is not None:
-            for extra_pfx in c.extra_save_prefixes:
-                if not _is_real_dir(extra_pfx) or not _has_drive_c(extra_pfx):
-                    continue
-                res_extra = _resolved(extra_pfx)
-                if res_extra in seen_save_srcs or res_extra == _resolved(game.prefix_dir):
-                    continue
-                seen_save_srcs.add(res_extra)
-                progress(STEP_SAVES)
-                saves_copied += import_prefix_saves(extra_pfx, game.prefix_dir, game.name)
+        for extra_pfx in c.extra_save_prefixes:
+            if not _is_real_dir(extra_pfx) or not _has_drive_c(extra_pfx):
+                continue
+            res_extra = _resolved(extra_pfx)
+            if res_extra in seen_save_srcs or res_extra == _resolved(game.prefix_dir):
+                continue
+            seen_save_srcs.add(res_extra)
+            progress(STEP_SAVES)
+            saves_copied += import_prefix_saves(extra_pfx, game.prefix_dir, game.name)
 
         # 6. Steam: keep the shortcut on the same prefix, or remove it (last step, never undone).
         steam_link: Path | None = None
@@ -1452,7 +1438,6 @@ def adopt(
                     and opts.move_prefix
                     and plan.prefix_action in ("move", "new")
                     and not c.prefix_shared
-                    and not plan.native_linux
                     and not compat_points_elsewhere
                     and not (
                         plan.prefix_action == "new"

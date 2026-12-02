@@ -21,6 +21,8 @@ except ImportError:
     fake_vdf.dumps = lambda d, pretty=True: "{}"
     sys.modules["vdf"] = fake_vdf
 
+from launcher_fixtures import PE, fake_umu_run
+
 from deckinstall import runtime_manager, standalone
 from deckinstall.cleanup import find_cleanup_candidates
 from deckinstall.fsutil import copy_or_move_dir_contents
@@ -51,13 +53,13 @@ def _make_steam_paths(root: Path, user_id: str = "123456") -> SteamPaths:
 
 
 class RuntimeManagerTests(unittest.TestCase):
-    """Tests for GE-Proton11+ parsing, steamrt4 integrity, umu env, and bwrap checks."""
+    """Tests for legacy GE-Proton parsing, steamrt4 integrity, umu env, and bwrap checks."""
 
     def test_parse_ge_proton_version(self) -> None:
         self.assertEqual(runtime_manager._parse_ge_proton_version("GE-Proton11-12"), (11, 12))
         self.assertEqual(runtime_manager._parse_ge_proton_version("GE-Proton12-1"), (12, 1))
-        self.assertEqual(runtime_manager._parse_ge_proton_version("GE-Proton10-34"), None)
-        self.assertIsNone(runtime_manager._parse_ge_proton_version("GE-Proton9-27"))
+        self.assertEqual(runtime_manager._parse_ge_proton_version("GE-Proton10-34"), (10, 34))
+        self.assertIsNone(runtime_manager._parse_ge_proton_version("Proton Experimental"))
 
     def test_safe_extract_tar_allows_internal_relative_symlinks_and_blocks_escapes(self) -> None:
         import io
@@ -532,7 +534,7 @@ class StandaloneAndVdfTests(unittest.TestCase):
                 standalone.remove_standalone_game(installed, delete_files=False)
                 self.assertFalse(installed.desktop_shortcut.exists())
 
-    def test_standalone_keep_in_place_native_linux_nested_icon_and_prefix_only_remove(self) -> None:
+    def test_standalone_keep_in_place_nested_icon_and_prefix_only_remove(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             games_dir = root / "Games"
@@ -570,26 +572,29 @@ class StandaloneAndVdfTests(unittest.TestCase):
                 self.assertFalse(kept.prefix_dir.exists())
                 self.assertTrue(sd_exe.is_file())
 
-                # 2) Native Linux + single_exe_only from Downloads
+                # 2) Move only the Windows executable out of Downloads and run its launcher.
                 dl_dir = root / "Downloads"
                 dl_dir.mkdir(parents=True)
-                elf_bin = dl_dir / "CelesteNative"
-                elf_bin.write_bytes(b"\x7fELF\x02\x01\x01\x00")
-                native = standalone.install_standalone_game(
-                    game_name="CelesteNative",
-                    exe_path=elf_bin,
-                    game_dir=dl_dir,
-                    native_linux=True,
-                    single_exe_only=True,
-                )
-                self.assertEqual(native.game_dir, games_dir / "CelesteNative")
-                self.assertTrue(native.exe_path.is_file())
-                self.assertFalse(elf_bin.exists())
-                self.assertTrue(native.native_linux)
-                launch_sh = native.launch_script.read_text(encoding="utf-8")
-                self.assertNotIn("umu-run", launch_sh)
-                self.assertNotIn("WINEPREFIX", launch_sh)
-                self.assertIn(str(native.exe_path), launch_sh)
+                exe = dl_dir / "Celeste.exe"
+                exe.write_bytes(PE)
+                unrelated = dl_dir / "other.txt"
+                unrelated.touch()
+                with fake_umu_run(root, 'echo "launched $1"\n'):
+                    game = standalone.install_standalone_game(
+                        game_name="Celeste",
+                        exe_path=exe,
+                        game_dir=dl_dir,
+                        single_exe_only=True,
+                    )
+                self.assertEqual(game.game_dir, games_dir / "Celeste")
+                self.assertEqual(game.exe_path.read_bytes(), PE)
+                self.assertFalse(exe.exists())
+                self.assertTrue(unrelated.is_file())
+                result = subprocess.run(["bash", str(game.launch_script)], capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, 0)
+                run_log = standalone.game_run_logs(game)[0].read_text(encoding="utf-8")
+                self.assertIn(f"launched {game.exe_path}", run_log)
+                self.assertIn("exit code 0", run_log)
 
     def test_v090_gpu_profile_umu_gameid_winetricks_and_disk_space(self) -> None:
         from deckinstall import extractor

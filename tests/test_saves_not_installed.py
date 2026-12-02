@@ -306,7 +306,7 @@ def test_existing_snapshots_match_the_installed_game_by_name(tmp_path: Path) -> 
 
 
 def test_offer_existing_saves_restores_the_newest_when_accepted(tmp_path: Path) -> None:
-    game = mock.Mock(native_linux=False, prefix_dir=tmp_path / "pfx", game_dir=tmp_path / "g", steam_appid=None)
+    game = mock.Mock(prefix_dir=tmp_path / "pfx", game_dir=tmp_path / "g", steam_appid=None)
     game.name = "My Game"
     win = mock.Mock(_steam_busy=False, _closing_pending=False)
     old = save_sync.SaveArchiveEntry(tmp_path / "a.zip", "save_snapshot", "", "my-game", 1.0, 1)
@@ -330,7 +330,7 @@ def test_offer_existing_saves_restores_the_newest_when_accepted(tmp_path: Path) 
 def test_restore_offer_shows_origin_size_file_and_defaults_to_no(tmp_path: Path) -> None:
     from deckinstall.i18n import tr
 
-    game = mock.Mock(native_linux=False, prefix_dir=tmp_path / "pfx", game_dir=tmp_path / "g", steam_appid=1245620)
+    game = mock.Mock(prefix_dir=tmp_path / "pfx", game_dir=tmp_path / "g", steam_appid=1245620)
     game.name = "Elden Ring"
     win = mock.Mock(_steam_busy=False, _closing_pending=False)
     snap = tmp_path / "elden-ring" / "20261126-221500-remove-game.zip"

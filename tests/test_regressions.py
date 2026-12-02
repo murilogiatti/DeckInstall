@@ -23,13 +23,13 @@ from deckinstall.optiscaler import (
 )
 from deckinstall.runtime_manager import (
     is_win32_prefix,
-    list_ge_proton10_dirs,
     run_exe_in_prefix,
 )
 from deckinstall.save_sync import pull_game_saves, push_game_saves
 from deckinstall.scanner import default_scan_roots, scan_all_games
 from deckinstall.standalone import (
     StandaloneGame,
+    _resolve_proton_path,
     install_standalone_game,
     remove_standalone_game,
     resolve_standalone_proton_fallback,
@@ -332,22 +332,6 @@ class Fase4RegressionTests(unittest.TestCase):
             else:
                 self.assertEqual(shlex.split(formatted), [tok])
 
-    def test_list_ge_proton10_dirs(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            compat_root = Path(tmp) / "compatibilitytools.d"
-            for name in ("GE-Proton9-20", "GE-Proton10-5", "GE-Proton10-20", "GE-Proton11-1"):
-                d = compat_root / name
-                d.mkdir(parents=True)
-                (d / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
-
-            with (
-                mock.patch("deckinstall.runtime_manager.get_compat_tools_dir", return_value=compat_root),
-                mock.patch("deckinstall.steam_paths.find_steam_root", return_value=None),
-                mock.patch("deckinstall.runtime_manager._iter_extra_compat_tool_dirs", return_value=[]),
-            ):
-                dirs = list_ge_proton10_dirs()
-                self.assertEqual([p.name for p in dirs], ["GE-Proton10-20", "GE-Proton10-5"])
-
     def test_scan_all_games_empty_roots_and_run_media_discovery(self) -> None:
         self.assertEqual(scan_all_games(roots=[]), [])
 
@@ -453,10 +437,12 @@ class Fase4RegressionTests(unittest.TestCase):
     def test_resolve_standalone_proton_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            ge11_dir = root / "GE-Proton11-1"
-            ge10_dir = root / "GE-Proton10-25"
-            ge11_dir.mkdir()
-            ge10_dir.mkdir()
+            compat = root / "compatibilitytools.d"
+            for name in ("GE-Proton11-1", "GE-Proton10-25"):
+                tool = compat / name
+                tool.mkdir(parents=True)
+                (tool / "proton").touch()
+            umu = compat / "UMU-Proton-11.0-2"
 
             game = StandaloneGame(
                 name="TestGame",
@@ -472,31 +458,14 @@ class Fase4RegressionTests(unittest.TestCase):
             )
 
             with (
-                mock.patch("deckinstall.standalone._resolve_proton_path", return_value="GE-Proton9-99"),
-                mock.patch("deckinstall.runtime_manager.list_ge_proton11_dirs", return_value=[ge11_dir]),
-                mock.patch("deckinstall.runtime_manager.list_ge_proton10_dirs", return_value=[ge10_dir]),
+                mock.patch("deckinstall.runtime_manager.get_compat_tools_dir", return_value=compat),
+                mock.patch("deckinstall.standalone.find_steam_root", return_value=root),
             ):
-                resolved_path, fallback_name = resolve_standalone_proton_fallback(game)
-            self.assertEqual(resolved_path, ge11_dir)
-            self.assertEqual(fallback_name, "GE-Proton11-1")
-
-            with (
-                mock.patch("deckinstall.standalone._resolve_proton_path", return_value="GE-Proton9-99"),
-                mock.patch("deckinstall.runtime_manager.list_ge_proton11_dirs", return_value=[]),
-                mock.patch("deckinstall.runtime_manager.list_ge_proton10_dirs", return_value=[ge10_dir]),
-            ):
-                resolved_path, fallback_name = resolve_standalone_proton_fallback(game)
-            self.assertEqual(resolved_path, ge10_dir)
-            self.assertEqual(fallback_name, "GE-Proton10-25")
-
-            with (
-                mock.patch("deckinstall.standalone._resolve_proton_path", return_value="GE-Proton9-99"),
-                mock.patch("deckinstall.runtime_manager.list_ge_proton11_dirs", return_value=[]),
-                mock.patch("deckinstall.runtime_manager.list_ge_proton10_dirs", return_value=[]),
-            ):
-                resolved_path, fallback_name = resolve_standalone_proton_fallback(game)
-            self.assertIsNone(resolved_path)
-            self.assertIsNone(fallback_name)
+                self.assertEqual(resolve_standalone_proton_fallback(game), (None, None))
+                self.assertEqual(_resolve_proton_path(""), "UMU-Proton")
+                umu.mkdir()
+                (umu / "proton").touch()
+                self.assertEqual(resolve_standalone_proton_fallback(game), (umu, umu.name))
 
 
 class Phase1SecurityAndCoreTests(unittest.TestCase):
@@ -555,7 +524,7 @@ class Phase1SecurityAndCoreTests(unittest.TestCase):
                 game_dir=game_dir,
                 exe_path=exe_path,
                 prefix_dir=root / "pfx",
-                native_linux=False,
+
                 proton_name="GE-Proton11-1",
                 steam_appid=None,
                 winedlloverrides="",

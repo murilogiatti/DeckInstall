@@ -33,19 +33,17 @@ DEFAULT_PROTON_ID = "__default__"
 
 
 def newest_default_proton() -> Path | None:
-    """The Proton "Default" games use: the newest UMU-Proton (else a legacy GE/CachyOS on disk), or None."""
+    """The newest installed UMU-Proton, or None when it is unavailable."""
     found = _rm.list_default_proton_dirs()
     return found[0] if found else None
 
 
 def is_default(game: StandaloneGame) -> bool:
-    return not game.native_linux and not game.proton_name.strip()
+    return not game.proton_name.strip()
 
 
 def effective_proton_name(game: StandaloneGame) -> str:
-    """The Proton the game's launcher uses now ("" for native games or when nothing is installed)."""
-    if game.native_linux:
-        return ""
+    """The Proton the game's launcher uses now ("" when nothing is installed)."""
     if game.proton_name.strip():
         return game.proton_name.strip()
     newest = newest_default_proton()
@@ -65,8 +63,6 @@ def _load(game_dir: Path) -> StandaloneGame:
         raise ValueError(
             f"Game {game.name} uses a newer manifest schema; update DeckInstall before modifying it"
         )
-    if game.native_linux:
-        raise ValueError(f"{game.name} is a native Linux game and does not use Proton.")
     return game
 
 
@@ -147,12 +143,11 @@ def retarget_default_games(previous_name: str, games: Iterable[StandaloneGame] |
 
 def retarget_stale_default_games(games: Iterable[StandaloneGame] | None = None) -> int:
     """Rewrite "Default" launchers whose baked PROTONPATH no longer exists (e.g. a system package upgrade),
-    or that still bake a legacy GE-Proton/CachyOS once a UMU-Proton is installed (it is the default now).
+    or that still bake a legacy compatibility tool once a UMU-Proton is installed (it is the default now).
     The legacy one is kept as the game's previous version, so going back is one click."""
     newest = newest_default_proton()
     if newest is None:
         return 0
-    umu_default = _rm._parse_umu_proton_version(newest.name) is not None
     moved = 0
     for game in games if games is not None else list_standalone_games():
         if not is_default(game) or game.meta.get("read_only_future"):
@@ -168,7 +163,7 @@ def retarget_stale_default_games(games: Iterable[StandaloneGame] | None = None) 
             baked = shlex.split(match.group(1))[0]
         except (ValueError, IndexError):
             continue
-        legacy = umu_default and _rm._parse_umu_proton_version(Path(baked).name) is None
+        legacy = _rm._parse_umu_proton_version(Path(baked).name) is None
         if baked == str(newest) or (Path(baked).is_dir() and not legacy):
             continue
         try:
