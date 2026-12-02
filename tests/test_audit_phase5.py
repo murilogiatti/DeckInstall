@@ -33,17 +33,19 @@ def test_home_blocked_roots_and_zip_total_size_guard(tmp_path: Path) -> None:
     zpath = tmp_path / "big.zip"
     with zipfile.ZipFile(zpath, "w") as zf:
         zf.writestr("users/steamuser/Saved Games/a.sav", b"x")
-    fake_info = mock.Mock(
-        filename="users/steamuser/Saved Games/a.sav",
-        file_size=save_sync._RESTORE_MAX_TOTAL_BYTES + 1,
-        external_attr=0,
-        is_dir=lambda: False,
-    )
+    # Two entries, each under the per-file limit, together over the total one.
+    half = save_sync._RESTORE_MAX_TOTAL_BYTES // 2 + 1
+    fake_infos = [
+        mock.Mock(filename=f"users/steamuser/Saved Games/{n}.sav", file_size=half, external_attr=0,
+                  is_dir=lambda: False)
+        for n in "ab"
+    ]
     fake_zf = mock.MagicMock()
     fake_zf.__enter__.return_value = fake_zf
-    fake_zf.infolist.return_value = [fake_info]
+    fake_zf.infolist.return_value = fake_infos
     with (
         mock.patch.object(save_sync.zipfile, "ZipFile", return_value=fake_zf),
+        mock.patch.object(save_sync, "_RESTORE_MAX_FILE_BYTES", half),
         pytest.raises(RuntimeError, match="maximum uncompressed size"),
     ):
         save_sync._restore_saves_archive(zpath, tmp_path / "pfx", None)

@@ -2056,15 +2056,10 @@ def _validate_open_zip(
     """Validate archive limits and fail-closed game/ save-root restrictions on an open ZipFile."""
     del steam_appid
     infolist = zf.infolist()
-    payload_infos = [i for i in infolist if i.filename != repo.REV_MANIFEST]
-    if len(payload_infos) > _RESTORE_MAX_ENTRIES:
-        raise RuntimeError(
-            f"Sync archive exceeds maximum entry count ({_RESTORE_MAX_ENTRIES})"
-        )
-    if sum(max(0, info.file_size) for info in payload_infos) > _RESTORE_MAX_TOTAL_BYTES:
-        raise RuntimeError(
-            f"Sync archive exceeds maximum uncompressed size ({_RESTORE_MAX_TOTAL_BYTES})"
-        )
+    repo._check_zip_limits(  # RevisionInvalid is a RuntimeError, like the checks below
+        zf, max_entries=_RESTORE_MAX_ENTRIES, max_file_bytes=_RESTORE_MAX_FILE_BYTES,
+        max_total_bytes=_RESTORE_MAX_TOTAL_BYTES,
+    )
     for info in infolist:
         if info.is_dir():
             continue

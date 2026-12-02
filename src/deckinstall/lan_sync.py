@@ -300,26 +300,24 @@ def is_safe_id(value: str) -> bool:
 
 def validate_zip_bytes(data: bytes) -> bool:
     """Reject corrupt ZIPs, ZIP bombs, and zip-slip entries (absolute paths or '..' segments)."""
+    from .save_sync_repo import _check_zip_limits
+
     if not data or len(data) > MAX_REV_BYTES:
         return False
     try:
         with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
-            infos = zf.infolist()
-            if len(infos) > MAX_ZIP_ENTRIES:
-                return False
-            total_uncompressed = 0
-            for info in infos:
+            for info in zf.infolist():
                 name = info.filename
                 if name.startswith("/") or name.startswith("\\") or ".." in Path(name).parts:
                     return False
-                if info.file_size < 0:
-                    return False
-                total_uncompressed += info.file_size
-                if total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
-                    return False
+            # The same budget check as the folder sync, with the tighter LAN limits.
+            _check_zip_limits(
+                zf, max_entries=MAX_ZIP_ENTRIES, max_file_bytes=MAX_ZIP_UNCOMPRESSED_BYTES,
+                max_total_bytes=MAX_ZIP_UNCOMPRESSED_BYTES,
+            )
             if zf.testzip() is not None:
                 return False
-    except (zipfile.BadZipFile, OSError, ValueError):
+    except (zipfile.BadZipFile, OSError, ValueError, RuntimeError):
         return False
     return True
 
