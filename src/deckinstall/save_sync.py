@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import logging
@@ -10,17 +9,15 @@ import os
 import re
 import stat
 import tempfile
-import threading
 import time
 import zipfile
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
 
 from . import save_sync_repo as repo
-from .fsutil import atomic_write_bytes, file_identity, is_within, needs_zip64, open_regular_fd
+from .fsutil import atomic_write_bytes, file_identity, file_lock, is_within, needs_zip64, open_regular_fd
 from .steam_vdf import (
     _RESTORE_MAX_ENTRIES,
     _RESTORE_MAX_FILE_BYTES,
@@ -644,60 +641,12 @@ def _write_saves_zip_atomic(
             tmp_zip.unlink(missing_ok=True)
 
 
-@dataclass
-class _DirLockEntry:
-    lock: threading.RLock
-    depth: int = 0
-    fh: IO[str] | None = None
-
-
-_SNAP_LOCKS_GUARD = threading.Lock()
-_SNAP_THREAD_LOCKS: dict[str, _DirLockEntry] = {}
-
-
 @contextmanager
 def _snapshot_dir_lock(snap_dir: Path) -> Iterator[None]:
-    """Serialize snapshot creation, rotation, and .index.json updates per snapshot folder."""
-    snap_dir.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        key = str(snap_dir.resolve())
-    except OSError:
-        key = str(snap_dir)
-    with _SNAP_LOCKS_GUARD:
-        entry = _SNAP_THREAD_LOCKS.get(key)
-        if entry is None:
-            entry = _DirLockEntry(lock=threading.RLock())
-            _SNAP_THREAD_LOCKS[key] = entry
-    lock_path = snap_dir.parent / f".{snap_dir.name}.lock"
-    with entry.lock:
-        if entry.depth == 0:
-            lfd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-            try:
-                st = os.fstat(lfd)
-                if not stat.S_ISREG(st.st_mode):
-                    raise OSError(f"Refusing non-regular lock file: {lock_path}")
-                fh = os.fdopen(lfd, "r+", encoding="utf-8")
-            except Exception:
-                os.close(lfd)
-                raise
-            try:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-            except Exception:
-                fh.close()
-                raise
-            entry.fh = fh
-        entry.depth += 1
-        try:
-            yield
-        finally:
-            entry.depth -= 1
-            if entry.depth == 0 and entry.fh is not None:
-                lock_fh = entry.fh
-                entry.fh = None
-                try:
-                    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
-                finally:
-                    lock_fh.close()
+    """Serialize snapshot creation, rotation, and .index.json updates per snapshot folder
+    (re-entrant in a thread, exclusive across threads and processes)."""
+    with file_lock(snap_dir.parent / f".{snap_dir.name}.lock"):
+        yield
 
 
 def _reserve_snapshot_zip(snap_dir: Path, stem_prefix: str) -> Path:
