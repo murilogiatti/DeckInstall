@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .fsutil import file_lock
+from .i18n import tr
 
 if TYPE_CHECKING:
     from .save_sync import SyncGameTarget
@@ -50,7 +51,6 @@ PAIR_ID_RE = re.compile(r"[a-f0-9]{32}")
 PAIR_TIMEOUT_SECS = 120.0
 PAIR_POLL_SECS = 1.0
 MAX_PAIR_BODY_BYTES = 4096
-PAIR_CANCELLED = "Pareamento cancelado: os códigos não conferem ou foram recusados"
 MAX_REV_BYTES = 128 * 1024 * 1024  # 128 MiB per revision ZIP
 MAX_ZIP_ENTRIES = 20_000
 # Bounds testzip() work: zipfile stops decompressing each member at its declared file_size.
@@ -176,7 +176,7 @@ def _load_trusted_state(path: Path | None = None) -> dict[str, Any]:
 def _save_trusted_state(state: dict[str, Any], path: Path | None = None) -> None:
     target = _trusted_path(path)
     if target.is_symlink():
-        raise LanSyncError("Refusing to write trusted peers through a symlink")
+        raise LanSyncError(tr("lan_sync.err.symlink_peers"))
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = target.parent / f".{target.name}.{secrets.token_hex(4)}.tmp"
     payload = json.dumps(state, indent=2, sort_keys=True).encode("utf-8")
@@ -240,9 +240,9 @@ def save_trusted_peer(
 ) -> None:
     """Persist a 256-bit pairing token (and optional pinned TLS cert_fp) for *peer_id* (0600)."""
     if not PEER_ID_RE.match(peer_id) or len(token_hex) != 64:
-        raise LanSyncError("Invalid trusted peer credentials")
+        raise LanSyncError(tr("lan_sync.err.bad_peer_creds"))
     if cert_fp and not CERT_FP_RE.match(cert_fp):
-        raise LanSyncError("Invalid peer certificate fingerprint")
+        raise LanSyncError(tr("lan_sync.err.bad_peer_fp"))
     with file_lock(_trusted_lock(path)):
         state = _load_trusted_state(path)
         if not state["self_id"]:
@@ -355,7 +355,7 @@ def _atomic_write_rev(repo_root: Path, game_slug: str, rev_id: str, data: bytes)
     revs_dir.mkdir(parents=True, exist_ok=True)
     target = revs_dir / f"{rev_id}.zip"
     if target.is_symlink():
-        raise LanSyncError("Refusing to overwrite symlink")
+        raise LanSyncError(tr("lan_sync.err.symlink_write"))
     if target.exists():
         return target, False
     tmp_path = revs_dir / f".{rev_id}.{secrets.token_hex(4)}.tmp"
@@ -396,7 +396,7 @@ def _ensure_device_tls(trusted_path: Path | None = None) -> tuple[Path, Path, st
                 pass
         openssl = shutil.which("openssl")
         if not openssl:
-            raise LanSyncError("openssl is required for encrypted LAN sync but was not found on PATH")
+            raise LanSyncError(tr("lan_sync.err.no_openssl"))
         tmp_cert = base.parent / f".{stem}.{secrets.token_hex(4)}.cert.tmp"
         tmp_key = base.parent / f".{stem}.{secrets.token_hex(4)}.key.tmp"
         try:
@@ -414,7 +414,7 @@ def _ensure_device_tls(trusted_path: Path | None = None) -> tuple[Path, Path, st
                 timeout=15,
             )
             if res.returncode != 0 or not tmp_cert.is_file() or not tmp_key.is_file():
-                raise LanSyncError(f"Failed to generate TLS certificate: {res.stderr.strip()}")
+                raise LanSyncError(tr("lan_sync.err.cert_gen", detail=res.stderr.strip()))
             os.chmod(tmp_key, 0o600)
             der = ssl.PEM_cert_to_DER_cert(tmp_cert.read_text(encoding="utf-8"))
             os.replace(tmp_key, key)
@@ -1259,13 +1259,13 @@ def _https_request(
         conn.connect()
         sock = conn.sock
         if sock is None:
-            raise LanSyncError("TLS connection failed")
+            raise LanSyncError(tr("lan_sync.err.tls_failed"))
         peer_der = sock.getpeercert(binary_form=True)
         if not peer_der:
-            raise LanSyncError("Peer did not present a TLS certificate")
+            raise LanSyncError(tr("lan_sync.err.no_peer_cert"))
         peer_fp = hashlib.sha256(peer_der).hexdigest()
         if expected_fp is not None and not hmac.compare_digest(peer_fp, expected_fp):
-            raise LanSyncError("TLS certificate fingerprint mismatch")
+            raise LanSyncError(tr("lan_sync.err.tls_fp_mismatch"))
         tls_ver = sock.version() or ""
         headers: dict[str, str] = {}
         nonce = ""
@@ -1295,17 +1295,17 @@ def _https_request(
         max_bytes = MAX_PAIR_BODY_BYTES if is_pairing else MAX_REV_BYTES
         resp_body = resp.read(max_bytes + 1)
         if len(resp_body) > max_bytes:
-            raise LanSyncError("Peer response exceeds maximum allowed size")
+            raise LanSyncError(tr("lan_sync.err.resp_too_big"))
         if key is not None and resp.status in (200, 201, 202, 409):
             resp_sig = resp.getheader("X-Resp-Sig") or ""
             expected_resp_sig = sign_response(
                 key, nonce, peer_fp, resp.status, hashlib.sha256(resp_body).hexdigest()
             )
             if not resp_sig or not hmac.compare_digest(resp_sig, expected_resp_sig):
-                raise LanSyncError("Peer failed mutual authentication")
+                raise LanSyncError(tr("lan_sync.err.mutual_auth"))
         return resp.status, resp_body, tls_ver, peer_fp
     except (OSError, http.client.HTTPException) as exc:
-        raise LanSyncError(f"Could not connect to {host}:{port}: {exc}") from exc
+        raise LanSyncError(tr("lan_sync.err.connect", host=host, port=port, detail=exc)) from exc
     finally:
         conn.close()
 
@@ -1314,18 +1314,18 @@ def probe_peer(host: str, port: int, *, timeout: float = 5.0) -> DiscoveredPeer:
     """Query /info directly over TLS (for manual IP:port or Tailscale connections)."""
     status, body, _ver, peer_fp = _https_request(host, port, "GET", "/info", timeout=timeout)
     if status != 200:
-        raise LanSyncError(f"Peer handshake failed (HTTP {status})")
+        raise LanSyncError(tr("lan_sync.err.handshake_http", status=status))
     try:
         msg = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
-        raise LanSyncError("Invalid peer handshake response") from exc
+        raise LanSyncError(tr("lan_sync.err.handshake_bad")) from exc
     if not isinstance(msg, dict):
-        raise LanSyncError("Invalid peer handshake response")
+        raise LanSyncError(tr("lan_sync.err.handshake_bad"))
     if msg.get("proto") != PROTO_VERSION:
-        raise LanSyncError("Incompatible DeckInstall sync protocol version")
+        raise LanSyncError(tr("lan_sync.err.protocol"))
     claimed_fp = str(msg.get("cert_fp") or "")
     if not hmac.compare_digest(claimed_fp, peer_fp):
-        raise LanSyncError("Peer certificate fingerprint mismatch")
+        raise LanSyncError(tr("lan_sync.err.peer_fp_mismatch"))
     device_id = str(msg.get("device_id") or "")
     return DiscoveredPeer(
         host=host,
@@ -1346,9 +1346,9 @@ def _pair_with_peer(
     trusted_path: Path | None,
 ) -> tuple[bytes, str]:
     if not re.fullmatch(r"[0-9]{6}", code):
-        raise LanSyncError("Pairing code must be 6 digits")
+        raise LanSyncError(tr("lan_sync.err.code_digits"))
     if not re.fullmatch(r"[a-f0-9]{32}", peer.salt_hex) or not CERT_FP_RE.fullmatch(peer.cert_fp):
-        raise LanSyncError("Invalid peer pairing metadata")
+        raise LanSyncError(tr("lan_sync.err.pair_meta"))
     key = derive_session_key(code, bytes.fromhex(peer.salt_hex))
     _cert, _key_file, client_fp = _ensure_device_tls(trusted_path)
 
@@ -1360,9 +1360,9 @@ def _pair_with_peer(
             body=json.dumps(payload).encode(), timeout=request_timeout,
         )
         if status == 429:
-            raise LanSyncError("Too many wrong pairing attempts; generate a new code on the host")
+            raise LanSyncError(tr("lan_sync.err.too_many"))
         if status == 403:
-            raise LanSyncError("Invalid pairing code" if path == "/pair/start" else PAIR_CANCELLED)
+            raise LanSyncError(tr("lan_sync.err.bad_code") if path == "/pair/start" else tr("lan_sync.pair_cancelled"))
         return status, body, actual_fp
 
     status, body, host_fp = request(
@@ -1372,11 +1372,11 @@ def _pair_with_peer(
         timeout,
     )
     if status == 404:
-        raise LanSyncError("Incompatible DeckInstall sync protocol version")
+        raise LanSyncError(tr("lan_sync.err.protocol"))
     if status == 409:
-        raise LanSyncError("Já há um pareamento em andamento no outro aparelho.")
+        raise LanSyncError(tr("lan_sync.err.pair_busy"))
     if status != 200:
-        raise LanSyncError(f"Could not start pairing (HTTP {status})")
+        raise LanSyncError(tr("lan_sync.err.pair_start_http", status=status))
 
     try:
         msg = _pair_json(body)
@@ -1384,7 +1384,7 @@ def _pair_with_peer(
         if not pair_id:
             raise ValueError
     except (ValueError, RecursionError) as exc:
-        raise LanSyncError("Invalid peer pairing response") from exc
+        raise LanSyncError(tr("lan_sync.err.pair_resp")) from exc
 
     def cancel() -> None:
         try:
@@ -1399,16 +1399,16 @@ def _pair_with_peer(
         nc = secrets.token_hex(32)
         status, body, _fp = request("/pair/nonce", {"pair_id": pair_id, "nc": nc}, host_fp, timeout)
         if status != 200:
-            raise LanSyncError(f"Could not exchange pairing nonces (HTTP {status})")
+            raise LanSyncError(tr("lan_sync.err.pair_nonce_http", status=status))
         nh = _pair_field(_pair_json(body), "nh", CERT_FP_RE)
         if not nh:
             raise ValueError
     except (ValueError, RecursionError) as exc:
         cancel()
-        raise LanSyncError("Invalid peer pairing response") from exc
+        raise LanSyncError(tr("lan_sync.err.pair_resp")) from exc
     if not hmac.compare_digest(commit, _pair_commit(pair_id, nh, host_fp)):
         cancel()
-        raise LanSyncError("Invalid host nonce commitment")
+        raise LanSyncError(tr("lan_sync.err.pair_commit"))
 
     deadline = time.monotonic() + PAIR_TIMEOUT_SECS
     sas = _pair_sas(pair_id, nh, nc, host_fp, client_fp)
@@ -1418,27 +1418,27 @@ def _pair_with_peer(
         accepted = False
     if not accepted or time.monotonic() >= deadline:
         cancel()
-        raise LanSyncError(PAIR_CANCELLED)
+        raise LanSyncError(tr("lan_sync.pair_cancelled"))
 
     while (remaining := deadline - time.monotonic()) > 0:
         try:
             status, body, _fp = request("/pair/confirm", {"pair_id": pair_id}, host_fp, min(timeout, remaining))
         except LanSyncError as exc:
             if time.monotonic() >= deadline:
-                raise LanSyncError(PAIR_CANCELLED) from exc
+                raise LanSyncError(tr("lan_sync.pair_cancelled")) from exc
             raise
         if status == 200:
             break
         if status != 202:
-            raise LanSyncError(f"Could not confirm pairing (HTTP {status})")
+            raise LanSyncError(tr("lan_sync.err.pair_confirm_http", status=status))
         time.sleep(min(PAIR_POLL_SECS, max(0.0, deadline - time.monotonic())))
     else:
-        raise LanSyncError(PAIR_CANCELLED)
+        raise LanSyncError(tr("lan_sync.pair_cancelled"))
 
     try:
         msg = _pair_json(body)
     except (ValueError, RecursionError) as exc:
-        raise LanSyncError("Invalid peer pairing response") from exc
+        raise LanSyncError(tr("lan_sync.err.pair_resp")) from exc
     token = _pair_field(msg, "token", CERT_FP_RE)
     peer_id = _pair_field(msg, "device_id", PEER_ID_RE)
     device = msg.get("device")
@@ -1446,7 +1446,7 @@ def _pair_with_peer(
         not token or not peer_id or (peer.device_id and peer_id != peer.device_id)
         or not isinstance(device, str) or not 1 <= len(device) <= 64
     ):
-        raise LanSyncError("Invalid peer pairing credentials")
+        raise LanSyncError(tr("lan_sync.err.pair_creds"))
     save_trusted_peer(peer_id, device, token, trusted_path, cert_fp=host_fp)
     return bytes.fromhex(token), host_fp
 
@@ -1472,10 +1472,10 @@ def sync_with_peer(
         key, pinned_fp = _pair_with_peer(peer, clean, self_id, confirm_sas, timeout, trusted_path)
     else:
         if trusted_entry is None:
-            raise LanSyncError("Pairing code must be 6 digits")
+            raise LanSyncError(tr("lan_sync.err.code_digits"))
         pinned_fp = trusted_entry["cert_fp"]
         if not pinned_fp:
-            raise LanSyncError("Saved pairing has no pinned certificate; re-pair with the 6-digit code")
+            raise LanSyncError(tr("lan_sync.err.no_pinned"))
         key = bytes.fromhex(trusted_entry["token"])
 
     status, body, tls_ver, verified_fp = _https_request(
@@ -1483,16 +1483,16 @@ def sync_with_peer(
         key=key, peer_id=self_id, expected_fp=pinned_fp, timeout=timeout,
     )
     if status == 403:
-        raise LanSyncError("Saved pairing was revoked on the other device; enter its 6-digit code")
+        raise LanSyncError(tr("lan_sync.err.revoked"))
     if status != 200:
-        raise LanSyncError(f"Manifest request failed (HTTP {status})")
+        raise LanSyncError(tr("lan_sync.err.manifest_http", status=status))
 
     try:
         raw_revs = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError) as exc:
-        raise LanSyncError("Invalid manifest payload from peer") from exc
+        raise LanSyncError(tr("lan_sync.err.manifest_bad")) from exc
     if not isinstance(raw_revs, dict):
-        raise LanSyncError("Invalid manifest structure from peer")
+        raise LanSyncError(tr("lan_sync.err.manifest_struct"))
     remote_revs: dict[str, list[str]] = {
         str(g): [str(r) for r in rlist if isinstance(r, str)]
         for g, rlist in raw_revs.items()
@@ -1517,7 +1517,7 @@ def sync_with_peer(
                 key=key, peer_id=self_id, expected_fp=verified_fp, timeout=timeout,
             )
             if st != 200 or not validate_zip_bytes(data):
-                raise LanSyncError(f"Received invalid revision archive for {game}/{rev_id}")
+                raise LanSyncError(tr("lan_sync.err.rev_bad", game=game, rev_id=rev_id))
             _atomic_write_rev(local_repo_root, game, rev_id, data)
             pulled += 1
             touched.add(game)
@@ -1542,11 +1542,9 @@ def sync_with_peer(
             if st == 409:
                 continue  # peer already has this immutable revision
             if st == 507:
-                raise LanSyncError(
-                    f"Peer has insufficient storage or upload quota exceeded for {game}/{rev_id} (HTTP 507)"
-                )
+                raise LanSyncError(tr("lan_sync.err.upload_full", game=game, rev_id=rev_id))
             if st != 201:
-                raise LanSyncError(f"Failed to upload {game}/{rev_id} (HTTP {st})")
+                raise LanSyncError(tr("lan_sync.err.upload_http", game=game, rev_id=rev_id, status=st))
             pushed += 1
             touched.add(game)
 

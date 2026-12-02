@@ -33,7 +33,6 @@ from PySide6.QtWidgets import (
 
 from ..i18n import tr
 from ..lan_sync import (
-    PAIR_CANCELLED,
     PAIR_TIMEOUT_SECS,
     DiscoveredPeer,
     LanSyncResult,
@@ -230,7 +229,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     form = QFormLayout()
     inp_addr = QLineEdit()
-    inp_addr.setPlaceholderText("192.168.x.x:port  (or Tailscale IP:port)")
+    inp_addr.setPlaceholderText(tr("lan_sync.addr_placeholder"))
     inp_code = QLineEdit()
     inp_code.setPlaceholderText("123-456")
     inp_code.setMaxLength(12)
@@ -553,7 +552,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             if not state["open"]:
                 return
             _set_preparing(False)
-            lbl_connect_status.setText(tr("lan_sync.pair_cancelled") if err == PAIR_CANCELLED else err)
+            lbl_connect_status.setText(err)
 
         worker.finished_ok.connect(_ok)
         worker.failed.connect(_fail)

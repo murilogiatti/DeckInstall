@@ -245,7 +245,7 @@ def test_pairing_rejection_saves_neither_peer(tmp_path: Path, rejecting_side: st
                 raise TimeoutError
             return rejecting_side == "host"
 
-        with pytest.raises(lan_sync.LanSyncError, match="Pareamento cancelado"):
+        with pytest.raises(lan_sync.LanSyncError, match="Pairing cancelled"):
             lan_sync.sync_with_peer(
                 peer, srv.code, tmp_path / "client", trusted_path=client_state, confirm_sas=confirm
             )
