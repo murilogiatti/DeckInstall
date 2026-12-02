@@ -3073,6 +3073,19 @@ def _build_mangohud_config_parts(
 _KNOWN_WRAPPERS = frozenset({"gamemoderun", "lsfg-vk", "mangohud", "gamescope"})
 
 
+def split_at_command(tokens: list[str]) -> tuple[list[str], list[str]]:
+    """(before, after) %command%. Without %command%, variables and known wrappers go before it
+    and everything else is a game argument after it, wherever it was written."""
+    if "%command%" in tokens:
+        idx = tokens.index("%command%")
+        return tokens[:idx], tokens[idx + 1:]
+
+    def goes_before(tok: str) -> bool:
+        return _is_env_assignment(tok) or tok.strip("\"'") in _KNOWN_WRAPPERS
+
+    return [t for t in tokens if goes_before(t)], [t for t in tokens if not goes_before(t)]
+
+
 def apply_launch_presets(
     launch_options: str,
     gamemode: bool | None = None,
@@ -3135,13 +3148,7 @@ def apply_launch_presets(
                 continue
         filtered.append(tok)
 
-    if "%command%" in filtered:
-        cmd_idx = filtered.index("%command%")
-        before_raw = filtered[:cmd_idx]
-        after_cmd = filtered[cmd_idx + 1 :]
-    else:
-        before_raw = [t for t in filtered if _is_env_assignment(t) or t in _KNOWN_WRAPPERS]
-        after_cmd = [t for t in filtered if not _is_env_assignment(t) and t not in _KNOWN_WRAPPERS]
+    before_raw, after_cmd = split_at_command(filtered)
 
     env_before = [t for t in before_raw if _is_env_assignment(t)]
     wrappers_before = [t for t in before_raw if not _is_env_assignment(t)]

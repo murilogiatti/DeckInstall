@@ -237,3 +237,17 @@ def test_upscaler_upgrades_only_for_upscalers_the_game_ships(tmp_path: Path, mon
     only_dlss = run(deck, ["DLSS"])
     assert only_dlss.presets == {} and only_dlss.suggest_optiscaler  # OptiScaler can give it FSR/XeSS
     assert not run(rtx, ["DLSS"]).suggest_optiscaler
+
+
+@pytest.mark.parametrize("opts", ["-dx11 -windowed", "FOO=1 -dx11 -windowed", "gamemoderun -dx11 -windowed"])
+def test_fixes_keep_the_games_own_arguments_after_the_command(opts: str) -> None:
+    """Options without %command% are read the way the launcher reads them: variables and
+    wrappers before, the game's arguments after (never passed to the wrapper or the shell)."""
+    from deckinstall.standalone import _parse_launch_tokens
+
+    out, _ = apply_fixes(opts, "", [Fix("env", "BAR=2", "t"), Fix("arg", "-nolauncher", "t")])
+    env, wrappers, args, _ = _parse_launch_tokens(out)
+    assert args == ["-dx11", "-windowed", "-nolauncher"]
+    assert ("BAR", "2") in env
+    assert wrappers == (["gamemoderun"] if "gamemoderun" in opts else [])
+    assert _parse_launch_tokens(opts)[2] == ["-dx11", "-windowed"]  # same reading before the fixes

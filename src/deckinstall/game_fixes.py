@@ -386,16 +386,13 @@ def _format_external_fix_env(key: str, val: str) -> str:
 def apply_fixes(opts: str, winedll: str, fixes: Iterable[Fix]) -> tuple[str, str]:
     """Add env, argument, DLL and compat fixes to the launch options (and WINEDLLOVERRIDES);
     advanced items are not options and are left out."""
-    from .steam_vdf import _SHELL_OPS, _format_launch_token, merge_winedlloverride
+    from .steam_vdf import _SHELL_OPS, _format_launch_token, merge_winedlloverride, split_at_command
 
     try:
         tokens = shlex.split(opts) if opts.strip() else []
     except ValueError:
         tokens = opts.split()
-    if "%command%" not in tokens:
-        tokens.append("%command%")
-    cmd = tokens.index("%command%")
-    before, after = tokens[:cmd], tokens[cmd + 1:]
+    before, after = split_at_command(tokens)
     env: dict[str, str] = {}
     new_args: list[str] = []
     for fix in fixes:

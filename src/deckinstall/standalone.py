@@ -81,6 +81,7 @@ from .steam_vdf import (
     infer_game_root_from_exe,
     load_shortcuts,
     set_shortcut_proton,
+    split_at_command,
     sync_prefix_symlinks,
     update_shortcut_paths,
 )
@@ -248,7 +249,6 @@ def get_game_cache_dir(game_dir: Path) -> Path:
 
 
 # "lsfg-vk" is no longer managed by the app, but legacy launch.sh files may still contain it.
-_KNOWN_WRAPPERS = frozenset({"gamemoderun", "lsfg-vk", "mangohud"})
 
 
 @dataclass
@@ -444,21 +444,7 @@ def _parse_launch_tokens(
     except ValueError:
         tokens = launch_options.split()
 
-    if "%command%" in tokens:
-        idx = tokens.index("%command%")
-        before = tokens[:idx]
-        after = tokens[idx + 1 :]
-    else:
-        before = [
-            t
-            for t in tokens
-            if _is_env_assignment(t) or t.strip("\"'") in _KNOWN_WRAPPERS
-        ]
-        after = [
-            t
-            for t in tokens
-            if not (_is_env_assignment(t) or t.strip("\"'") in _KNOWN_WRAPPERS)
-        ]
+    before, after = split_at_command(tokens)
 
     env_pairs: list[tuple[str, str]] = []
     wrappers: list[str] = []
