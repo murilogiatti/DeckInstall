@@ -11,7 +11,7 @@ Every game runs in one of two modes:
 
 You can switch a game to the other mode at any time in **Configure**.
 
-**Current version:** `0.46.1`
+**Current version:** `0.47.0`
 
 ## Screenshots
 
@@ -39,7 +39,7 @@ Step-by-step pairing and save sync between a PC and a Steam Deck, with screensho
 2. Open a terminal in the download folder and run (set `VERSION` to the one you downloaded):
 
 ```bash
-VERSION=0.46.1
+VERSION=0.47.0
 chmod +x "DeckInstall-$VERSION-x86_64.AppImage"
 "./DeckInstall-$VERSION-x86_64.AppImage" --version
 QT_QPA_PLATFORM=offscreen "./DeckInstall-$VERSION-x86_64.AppImage" --smoke-test
@@ -161,7 +161,7 @@ mypy src
 
 ## Building the AppImage (GitHub Actions)
 
-Every push to `main` runs the full test suite on Python 3.10 to 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.46.1`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
+Every push to `main` runs the full test suite on Python 3.10 to 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.47.0`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
 
 ## License
 
