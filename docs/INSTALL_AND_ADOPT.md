@@ -18,6 +18,8 @@ DeckInstall scans for games on its own. It looks through your home folder and th
 - Only Windows games show up. DeckInstall spots them by their graphics API imports or a known engine. Tick **Also show other programs found** to see other Windows programs and installers too.
 - Click **Scan Folders…** to add your own folders (**Add Folder…**), remove one (**Remove**) or bring the defaults back (**Restore Defaults**). Changes are saved as you make them, and DeckInstall rescans the list once when you close the dialog, so adding several folders stays quick.
 
+![The Scan Folders dialog](screenshots/scan_folders.png)
+
 You can also click **Browse…** or drag a game folder or Windows installer (`.exe` or `.msi`) onto the page.
 
 - Extract `.zip`, `.rar` and `.7z` archives with your file manager first.
@@ -45,10 +47,13 @@ You can install `innoextract` from **Settings > Updates and Components** if it's
 
 ### Step 3: where and how it runs
 
-- **Mode.** Steam mode uses Steam's own Proton by default. Standalone mode uses UMU-Proton by default. SteamOS only offers Steam mode, and systems without Steam only offer Standalone mode.
-- **Destination library.** Pick internal storage (`~/DeckInstall`) or a mounted microSD card or USB disk (`<disk>/DeckInstall`). On `exFAT` or `NTFS`, game files go on the external disk and the Wine prefix stays on internal storage.
-- **Install (keep files where they are).** Leaves an extracted folder where it is instead of moving or copying it into `Games/`.
-- **Shortcuts.** Steam mode adds a Steam shortcut and offers **Reopen Steam after adding (Steam only)**. Standalone mode can add an application menu shortcut, a desktop shortcut or both.
+![Step 3 of the Install game tab](screenshots/install_step3.png)
+
+- **Library.** Pick internal storage (`~/DeckInstall`) or a mounted microSD card or USB disk (`<disk>/DeckInstall`). On `exFAT` or `NTFS`, game files go on the external disk and the Wine prefix stays on internal storage.
+- **Keep in current folder.** Leaves an extracted folder where it is instead of moving or copying it into `Games/`. The button then reads **Install (keep files where they are)**.
+- **Runs with.** Steam mode uses Steam's own Proton by default. Standalone mode uses UMU-Proton by default. SteamOS only offers Steam mode, and systems without Steam only offer Standalone mode.
+- **Launch.** Shows the launch options the game starts with: the general preferences from your last install (see below). Change them later in **Library > Configure**.
+- **Shortcuts on completion.** Steam mode adds a Steam shortcut and offers **Reopen Steam after adding (Steam only)**. Standalone mode can add an application menu shortcut, a desktop shortcut or both.
 
 DeckInstall also detects OnlineFix, Goldberg and CODEX and sets the DLL overrides that game needs.
 
@@ -64,7 +69,11 @@ Per-game compatibility workarounds, such as NVAPI, fsync or OpenGL switches, and
 
 ## 2. Adopting games you already have
 
-Click **Adopt games…** on the **Install game** tab to bring in games installed somewhere else. It finds games from:
+Click **Adopt games…** on the **Install game** tab to bring in games installed somewhere else.
+
+![The Adopt games wizard listing two Heroic games](screenshots/adopt_games.png)
+
+It finds games from:
 
 - Hydra, including games inside `drive_c`
 - Heroic

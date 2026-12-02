@@ -2,6 +2,8 @@
 
 Select a game in the **Library** and click **Configure**, or double-click the game. This opens the **Configure Game** dialog.
 
+![The Configure Game dialog for a Standalone game](screenshots/configure_game.png)
+
 Click **Apply** to save Proton and launch option changes. The executable picker, mode switch and shortcut controls save through their own actions.
 
 ## Switch mode or change the executable

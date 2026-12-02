@@ -16,6 +16,7 @@ from __future__ import annotations
 import faulthandler
 import json
 import os
+import random
 import signal
 import socket
 import subprocess
@@ -152,6 +153,44 @@ def build_home(base: Path, device: str) -> None:
         fh.write((2).to_bytes(2, "little"))
     (pending / "UnityPlayer.dll").write_bytes(b"MZ")  # a recognized engine, so it is listed as a game
     (pending / "LumenHarbor_Data").mkdir(exist_ok=True)
+    if device == "pc":
+        _fake_heroic(home)
+        _fake_leftovers(steam_root)
+
+
+def _fake_leftovers(steam_root: Path) -> None:
+    """Things Cleanup should offer: a prefix and shader cache from an uninstalled game, Steam logs."""
+    rnd = random.Random(7)
+    for rel, mib in (("steamapps/compatdata/1874320/pfx/drive_c/windows/temp/cache.bin", 38),
+                     ("steamapps/shadercache/1874320/fozpipelinesv6/steamapp_pipeline_cache.foz", 22),
+                     ("logs/content_log.txt", 3)):
+        f = steam_root / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(rnd.randbytes(mib * 1024 * 1024))
+    (steam_root / "steamapps/compatdata/1874320/pfx/drive_c/users/steamuser/AppData/Roaming").mkdir(parents=True)
+
+
+HEROIC_GAMES = [("Quillfeather Tales", "Quillfeather"), ("Riftwalker Saga", "Riftwalker")]
+
+
+def _fake_heroic(home: Path) -> None:
+    """Two Epic games installed with Heroic, for the Adopt games wizard."""
+    root = home / ".config" / "heroic"
+    installed = {}
+    for title, app in HEROIC_GAMES:
+        gdir = home / "Games" / "Heroic" / title
+        _sparse(gdir / f"{app}.exe", 64 * 1024 * 1024)
+        _sparse(gdir / "Content" / "data.pak", 9 * 1024**3)
+        prefix = home / "Games" / "Heroic" / "Prefixes" / "default" / title
+        (prefix / "drive_c").mkdir(parents=True, exist_ok=True)
+        installed[app] = {"app_name": app, "title": title, "install_path": str(gdir),
+                          "executable": f"{app}.exe", "platform": "Windows"}
+        cfg = root / "GamesConfig" / f"{app}.json"
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(json.dumps({app: {"winePrefix": str(prefix), "wineVersion": {"name": "Proton - Experimental"}}}))
+    leg = root / "legendaryConfig" / "legendary" / "installed.json"
+    leg.parent.mkdir(parents=True, exist_ok=True)
+    leg.write_text(json.dumps(installed))
 
 
 # --------------------------------------------------------------------------------------------
@@ -268,39 +307,58 @@ def wait_for(cond, timeout: float = 30.0, what: str = "") -> None:  # type: igno
 
 
 def _tidy_paths(widget) -> list:  # type: ignore[no-untyped-def, type-arg]
-    """Show the throwaway HOME as a plausible /home/<user>; returns what to put back afterwards."""
-    from PySide6.QtWidgets import QLabel, QLineEdit
+    """Show the throwaway HOME as a plausible /home/<user>; returns callables that put it back."""
+    from PySide6.QtWidgets import QComboBox, QLabel, QLineEdit, QTableWidget
 
     fake = os.environ["HOME"]
     shown = "/home/deck" if "/deck/" in fake else "/home/alex"
-    changed = []
+    undo = []
     for cls in (QLineEdit, QLabel):
         for w in [widget, *widget.findChildren(cls)]:
             if isinstance(w, cls) and fake in w.text():
-                changed.append((w, w.text(), w.signalsBlocked()))
-                w.blockSignals(True)
-                w.setText(w.text().replace(fake, shown))
-    from PySide6.QtWidgets import QTableWidget
+                text, blocked = w.text(), w.blockSignals(True)
+                w.setText(text.replace(fake, shown))
+                undo.append(lambda w=w, t=text, b=blocked: (w.setText(t), w.blockSignals(b)))
+    for combo in widget.findChildren(QComboBox):
+        for k in range(combo.count()):
+            if fake in combo.itemText(k):
+                text = combo.itemText(k)
+                combo.setItemText(k, text.replace(fake, shown))
+                undo.append(lambda c=combo, k=k, t=text: c.setItemText(k, t))
+    from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItemIterator
 
+    for tree in widget.findChildren(QTreeWidget):
+        it = QTreeWidgetItemIterator(tree)
+        while it.value() is not None:
+            item = it.value()
+            for c in range(tree.columnCount()):
+                if fake in item.text(c):
+                    text = item.text(c)
+                    item.setText(c, text.replace(fake, shown))
+                    undo.append(lambda i=item, c=c, t=text: i.setText(c, t))
+            it += 1
     for table in widget.findChildren(QTableWidget):
         for r in range(table.rowCount()):
             for c in range(table.columnCount()):
                 item = table.item(r, c)
                 if item is not None and fake in item.text():
-                    changed.append((item, item.text(), None))
-                    item.setText(item.text().replace(fake, shown))
-    return changed
+                    text = item.text()
+                    item.setText(text.replace(fake, shown))
+                    undo.append(lambda it=item, t=text: it.setText(t))
+    return undo
 
 
 def grab(widget, out: Path) -> None:  # type: ignore[no-untyped-def]
+    if hasattr(widget, "status_label"):  # leftovers like "No games found on Steam" from earlier steps
+        from deckinstall.i18n import tr
+
+        widget.status_label.setText(tr("status.ready"))
     changed = _tidy_paths(widget)
     pump(0.3)
     out.parent.mkdir(parents=True, exist_ok=True)
     widget.grab().save(str(out))
-    for w, text, blocked in changed:  # the app reads some of these fields back
-        w.setText(text)
-        if blocked is not None:
-            w.blockSignals(blocked)
+    for put_back in changed:  # the app reads some of these fields back
+        put_back()
     print("saved", out, flush=True)
 
 
@@ -390,11 +448,90 @@ def shoot_main(out: Path) -> None:
                         (ui.PAGE_SETTINGS, "settings.png")):
         win._show_page(page)
         ui._wait_for_workers(app, win, 30.0)
-        if page == ui.PAGE_INSTALL and win.games_list.rowCount():
-            win.games_list.setCurrentCell(0, 0)
+        if page == ui.PAGE_INSTALL:
+            _select_named(win.games_list, "Lumen Harbor")
             ui._wait_for_workers(app, win, 30.0)
         pump(1.0)
         grab(win, out / fname)
+    shoot_extras(app, win, out)
+
+
+def _card(win, title: str):  # type: ignore[no-untyped-def]
+    """The card whose section title reads `title` (section_card/_make_card put the label right in it)."""
+    from PySide6.QtWidgets import QLabel
+
+    for lbl in win.findChildren(QLabel):
+        if lbl.text() == title:
+            return lbl.parentWidget()
+    raise KeyError(title)
+
+
+def _shoot_dialog(open_fn, out: Path, size: tuple[int, int] | None = None, prepare=None) -> None:  # type: ignore[no-untyped-def]
+    """Open a modal dialog and grab it from inside its exec() (some openers delete it right after)."""
+    shot = {"done": False}
+
+    def _hook(dlg) -> None:  # type: ignore[no-untyped-def]
+        pump(1.5)
+        if prepare is not None:
+            prepare(dlg)
+            pump(0.5)
+        if size:
+            dlg.resize(*size)
+            pump(0.5)
+        grab(dlg, out)
+        shot["done"] = True
+        dlg.reject()
+
+    DIALOG_HOOKS["*"] = _hook
+    open_fn()
+    wait_for(lambda: shot["done"], 60, f"dialog for {out.name}")
+    DIALOG_HOOKS.pop("*", None)
+    pump(0.5)
+
+
+def shoot_extras(app, win, out: Path) -> None:  # type: ignore[no-untyped-def]
+    """Close-ups for the guides: install step 3, cleanup, Configure, Scan Folders, Adopt."""
+    from deckinstall import ui
+    from deckinstall.i18n import tr
+    from deckinstall.ui_dialogs.configure_game_dialog import open_scan_folders_dialog
+
+    _non_blocking_dialogs()
+    win._show_page(ui.PAGE_INSTALL)
+    _select_named(win.games_list, "Lumen Harbor")
+    ui._wait_for_workers(app, win, 30.0)
+    win.chk_keep_in_place.setChecked(False)  # the usual case: copy into the library
+    pump(1.0)
+    grab(_card(win, tr("install.run_title")), out / "install_step3.png")
+    _shoot_dialog(lambda: open_scan_folders_dialog(win), out / "scan_folders.png")
+    _shoot_dialog(win._open_adopt_wizard, out / "adopt_games.png", (1000, 560), _tick_all)
+    win._show_page(ui.PAGE_SETTINGS)
+    win.btn_maint_scan.click()
+    ui._wait_for_workers(app, win, 60.0)
+    pump(1.0)
+    grab(_card(win, tr("maint.cleanup_title")), out / "settings_cleanup.png")
+    win._show_page(ui.PAGE_LIBRARY)
+    select_row(win, "Ironbound Chronicles")
+    pump(0.5)
+    _shoot_dialog(win._open_configure_game_dialog, out / "configure_game.png", (820, 1060))
+
+
+def _tick_all(dlg) -> None:  # type: ignore[no-untyped-def]
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QTreeWidgetItemIterator
+
+    it = QTreeWidgetItemIterator(dlg.tree)
+    while it.value() is not None:
+        if it.value().childCount() == 0:
+            it.value().setCheckState(0, Qt.CheckState.Checked)
+        it += 1
+
+
+def _select_named(table, name: str) -> None:  # type: ignore[no-untyped-def]
+    for row in range(table.rowCount()):
+        if table.item(row, 0) is not None and table.item(row, 0).text() == name:
+            table.setCurrentCell(row, 0)
+            return
+    raise KeyError(name)
 
 
 # --------------------------------------------------------------------------------------------
@@ -424,7 +561,7 @@ def _non_blocking_dialogs() -> None:
     from PySide6.QtWidgets import QDialog
 
     def _exec(self):  # type: ignore[no-untyped-def]
-        hook = DIALOG_HOOKS.pop(self.windowTitle(), None)
+        hook = DIALOG_HOOKS.pop(self.windowTitle(), None) or DIALOG_HOOKS.pop("*", None)
         self.show()
         if hook is None:
             return 0

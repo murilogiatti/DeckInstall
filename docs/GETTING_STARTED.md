@@ -39,6 +39,8 @@ Not sure which to pick? If you play with a controller from the couch or want the
 
 Open the **Install game** tab. It has three steps.
 
+![The Install game tab with a game selected](screenshots/install_game.png)
+
 1. Pick the source. This can be a game folder you already extracted or a Windows `setup.exe` or `.msi` installer (Inno Setup, NSIS, GOG offline installer, FitGirl or DODI repack). Click it in the list, click **Browse…**, or drag it onto the page.
    - Extract `.zip`, `.rar` and `.7z` archives with your file manager first.
    - DeckInstall looks for games in your home folder and on mounted disks. Use **Scan Folders…** to change where it looks. The list refreshes once when you close that dialog.
@@ -48,6 +50,8 @@ Open the **Install game** tab. It has three steps.
    - From your second install on, DeckInstall reuses your general preferences from last time (MangoHud, GPU/PRIME and shader cache). It never copies one game's compatibility fixes or DLL overrides to another.
    - If DeckInstall already has a save snapshot or Ludusavi backup for the game, it asks whether to restore it. *No* is the default.
 
+![Step 3: where and how the game runs](screenshots/install_step3.png)
+
 When the install finishes, the game appears in the **Library**. Select it and click **Play**.
 
 For more detail on each step and on supported installers, see [Installing and adopting games](INSTALL_AND_ADOPT.md).
@@ -56,6 +60,8 @@ For more detail on each step and on supported installers, see [Installing and ad
 
 If you installed games with Heroic, Lutris, Bottles, Hydra, UMU, old Steam shortcuts, or just have loose folders, you can bring them into DeckInstall:
 
+![The Adopt games wizard](screenshots/adopt_games.png)
+
 1. Go to **Install game > Adopt games…**.
 2. Check the list of games it found and choose a destination library.
 3. Click **Adopt *N* game(s)**. DeckInstall takes a save snapshot, writes a recovery journal and then moves the game and its prefix into your library. It does not make a copy. If a prefix is shared with other games or launchers, it stays where it is and only the saves are copied.
@@ -63,6 +69,8 @@ If you installed games with Heroic, Lutris, Bottles, Hydra, UMU, old Steam short
 ## 5. A quick tour of the four tabs
 
 ### Library
+
+![The Library tab](screenshots/library_list.png)
 
 - Press `Ctrl+F` to search by name. The filter buttons (`All`, `Steam`, `Standalone`, `External`, `★ Favorites`) narrow the list.
 - The **List** and **Covers** buttons at the top right switch between the sortable list and Steam-style covers.
@@ -83,7 +91,7 @@ DeckInstall keeps save snapshots on its own, before risky actions and after you 
 1. Open **Saves > Sync on LAN…** on both devices.
 2. On one device, **This device (ready to connect)** starts sharing automatically and shows a 6-digit code.
 3. On the other device, under **Connect to another device**, pick the device from the list (or type its `IP:port`, for example a Tailscale address), enter the code and click **Connect and sync**.
-4. The first time, both screens show the same 6-digit confirmation number. Check that they match and click **The codes match** on both devices (click **Cancel** if they differ). Devices running 0.45 or older must update to 0.46.0 to pair.
+4. The first time, both screens show the same 6-digit confirmation number. Check that they match and click **The codes match** on both devices (click **Cancel** if they differ). Devices running 0.45 or older must update to 0.46.0 or newer to pair.
 5. Review the plan and click **Sync Now**. In a conflict, pick which device's save to keep.
 
 There's an illustrated [step-by-step guide](SAVE_SYNC.md#option-a-direct-lan-or-tailscale-sync-step-by-step).

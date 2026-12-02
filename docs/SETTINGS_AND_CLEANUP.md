@@ -38,6 +38,8 @@ Hover over the hardware summary for CPU, GPU and driver details. Use **About** f
 
 ## Cleanup
 
+![The Cleanup card after a scan](screenshots/settings_cleanup.png)
+
 1. Click **Scan Now** to find candidates across the groups below. If Steam is configured and no Wine game is running, DeckInstall first tries to copy saves from matching external launcher prefixes to their Steam counterparts.
 2. Use **All** or a group filter to narrow the list. The largest items are shown first. Click a column header to change the sort.
 3. Select a row to use **Open folder** or **Backup saves (.zip)** below the table. **Open folder** opens the containing folder for file entries. The backup button is available when the selected prefix is flagged as containing saves. It creates a ZIP and shows where it was saved.
