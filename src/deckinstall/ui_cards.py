@@ -658,6 +658,17 @@ def _resolve_game_exe_path(kind: str, obj: object) -> Path | None:
     return Path(raw_exe) if raw_exe else None
 
 
+def _is_native_linux_game(kind: str, obj: object) -> bool:
+    """True for a native Linux game (an external Linux runner, or a Steam shortcut to an ELF or
+    script). DeckInstall does not run or configure those: no Proton, prefix or OptiScaler."""
+    if kind == "external" and str(getattr(obj, "runner", "")) == "linux":
+        return True
+    from .scanner import is_native_linux_exe
+
+    exe_path = _resolve_game_exe_path(kind, obj)
+    return exe_path is not None and exe_path.is_file() and is_native_linux_exe(exe_path)
+
+
 def _setting_bool(settings: QSettings, key: str, default: bool = False) -> bool:
     """Read a boolean QSettings value robustly across bool/str/int representations."""
     val = settings.value(key, default)

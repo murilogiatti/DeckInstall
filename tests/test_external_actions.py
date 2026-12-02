@@ -194,3 +194,23 @@ def test_load_and_save_external_launch_presets_fallback_json(tmp_path: Path, mon
     assert fallback_file.is_file()
     expected_digest = hashlib.sha256(f"{ext.source}:{ext.exe_path}".encode()).hexdigest()[:16]
     assert f"external_launch_presets/{expected_digest}" in fallback_file.read_text(encoding="utf-8")
+
+
+def test_steam_shortcut_to_a_linux_binary_gets_no_wine_tools(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from deckinstall.ui_cards import _is_native_linux_game
+    from deckinstall.ui_dialogs.prefix_tools_dialogs import optiscaler_exe
+
+    elf = tmp_path / "game.x86_64"
+    elf.write_bytes(b"\x7fELF\x02\x01\x01" + b"\x00" * 57)
+    script = tmp_path / "start.sh"
+    script.write_text("#!/bin/sh\nexec ./game.x86_64\n", encoding="utf-8")
+    pe = tmp_path / "Game.exe"
+    pe.write_bytes(b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40)
+    win = SimpleNamespace(paths=object(), _managed_library_game=lambda _o: None)
+    for exe, native in ((elf, True), (script, True), (pe, False)):
+        shortcut = SimpleNamespace(exe=f'"{exe}"')
+        assert _is_native_linux_game("steam", shortcut) is native, exe.name
+        assert (optiscaler_exe(win, "steam", shortcut) is None) is native, exe.name  # type: ignore[arg-type]
+    assert _is_native_linux_game("external", SimpleNamespace(runner="linux", exe_path=pe))

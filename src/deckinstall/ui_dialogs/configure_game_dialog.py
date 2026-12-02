@@ -77,6 +77,7 @@ from ..ui_cards import (
     _dialog_guard,
     _dialog_parent,
     _format_worker_error,
+    _is_native_linux_game,
     _is_wine_game_running,
     _pick_dir_async,
     action_grid,
@@ -365,8 +366,9 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     if not sel:
         return
     kind, obj = sel
-    if isinstance(obj, ExternalLauncherGame) and obj.runner == "linux":
-        QMessageBox.warning(_dialog_parent(win), __app_name__, tr("library.native_not_supported", name=obj.name))
+    if _is_native_linux_game(kind, obj):
+        name = obj.app_name if isinstance(obj, ShortcutEntry) else str(getattr(obj, "name", ""))
+        QMessageBox.warning(_dialog_parent(win), __app_name__, tr("library.native_not_supported", name=name))
         return
     is_steam = kind == "steam" and isinstance(obj, ShortcutEntry)
     is_standalone = kind == "standalone" and isinstance(obj, StandaloneGame)
