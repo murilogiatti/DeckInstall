@@ -622,7 +622,6 @@ class RunExeInPrefixWorker(QThread):
 
 
 from .ui_workers_library import (  # noqa: E402, F401
-    BackupWorker,
     DirStatsWorker,
     ExtImportSavesWorker,
     LaunchPrepWorker,

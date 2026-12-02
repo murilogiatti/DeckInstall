@@ -2301,6 +2301,8 @@ def _write_prefix_saves_to_zip(
     return game_files, files_backed, total_uncompressed
 
 
+# No button creates these ZIPs any more; tests still build legacy backups with it.
+# Remove it together with restore_saves_backup in the release after 0.47.
 def backup_all_saves(
     paths: SteamPaths | None = None,
     dest_root: Path | None = None,

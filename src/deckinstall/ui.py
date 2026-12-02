@@ -199,7 +199,6 @@ from .ui_maintenance import (
 from .ui_runtimes import apply_runtimes_mode, build_runtimes_page
 from .ui_workers import (  # noqa: F401
     AppUpdateDownloadWorker,
-    BackupWorker,
     DirStatsWorker,
     ExtImportSavesWorker,
     ExtractWorker,
@@ -396,7 +395,6 @@ class MainWindow(QMainWindow):
     lbl_saves_empty: QLabel
     chk_saves_orphans: QCheckBox
     spin_save_keep: QSpinBox
-    btn_save_backup: QPushButton
     btn_save_restore: QPushButton
     btn_save_sync: QPushButton
     btn_save_lan_sync: QPushButton
@@ -3463,7 +3461,6 @@ class MainWindow(QMainWindow):
             self.act_move_game,
             self.act_remove_game,
             self.act_ext_import_saves,
-            self.btn_save_backup,
             self.btn_save_restore,
             self.btn_save_sync,
             self.btn_save_refresh,
@@ -3562,37 +3559,6 @@ class MainWindow(QMainWindow):
         self, kind: str | None = None, obj: object | None = None
     ) -> None:
         open_winetricks_dialog(self, kind=kind, obj=obj)
-
-    def _backup_all_saves(self) -> None:
-        if _is_wine_game_running():
-            QMessageBox.warning(_dialog_parent(self), __app_name__, tr("cleanup.wine_running"))
-            return
-        self._begin_busy()
-        self.status_label.setText(tr("backup.running"))
-
-        def _ok(zpath: str, games: int, files: int) -> None:
-            self._end_busy()
-            if self._closing_pending:
-                return
-            if files == 0:
-                Path(zpath).unlink(missing_ok=True)
-                msg = tr("backup.empty")
-            else:
-                msg = tr("backup.done", files=files, games=games, path=zpath)
-            self._refresh_saves_list()
-            self.status_label.setText(msg.splitlines()[0])
-            self.notify(msg, "success")
-
-        def _err(err: str) -> None:
-            self._end_busy()
-            if not self._closing_pending:
-                QMessageBox.critical(_dialog_parent(self), __app_name__, tr("backup.error", err=err))
-
-        w = BackupWorker(self.paths)
-        self._track_worker(w)
-        w.done.connect(_ok)
-        w.failed.connect(_err)
-        w.start()
 
     def _restore_saves_backup(self) -> None:
         bak_dir = DEFAULT_SAVES_DIR / "backups"

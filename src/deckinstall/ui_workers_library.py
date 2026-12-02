@@ -49,7 +49,6 @@ from .steam_vdf import (
     ShortcutEntry,
     _dir_size_bytes,
     _strip_vdf_quotes,
-    backup_all_saves,
     get_compat_tool_map,
     load_shortcuts,
     remove_shortcut,
@@ -481,24 +480,6 @@ class SteamRunningWorker(QThread):
             self.failed.emit(_format_worker_error(exc))
             return
         self.ready.emit(running)
-
-
-class BackupWorker(QThread):
-    """Back up all game saves into a zip archive."""
-
-    done = Signal(str, int, int)
-    failed = Signal(str)
-
-    def __init__(self, paths: SteamPaths | None) -> None:
-        super().__init__()
-        self._paths = paths
-
-    def run(self) -> None:
-        try:
-            zpath, games, files = backup_all_saves(self._paths)
-            self.done.emit(str(zpath), games, files)
-        except Exception as exc:
-            self.failed.emit(_format_worker_error(exc))
 
 
 class RestoreWorker(QThread):
