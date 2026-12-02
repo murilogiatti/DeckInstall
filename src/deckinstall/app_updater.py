@@ -85,29 +85,13 @@ def _request_github_with_validated_redirects(
     stream: bool = False,
     max_redirects: int = 5,
 ) -> requests.Response:
-    """Perform a GET request validating every redirect hop against _ALLOWED_URL_HOSTS."""
-    current_url = _validate_github_url(url)
-    for _ in range(max_redirects + 1):
-        resp = requests.get(
-            current_url,
-            headers=headers,
-            timeout=timeout,
-            stream=stream,
-            allow_redirects=False,
-        )
-        status = getattr(resp, "status_code", 200)
-        is_redir = (getattr(resp, "is_redirect", False) is True) or (
-            isinstance(status, int) and status in (301, 302, 303, 307, 308)
-        )
-        if is_redir:
-            location = (getattr(resp, "headers", None) or {}).get("Location") or ""
-            resp.close()
-            if not location:
-                raise RuntimeError("Redirect response missing Location header.")
-            current_url = _validate_github_url(urllib.parse.urljoin(current_url, location))
-            continue
-        return resp
-    raise RuntimeError("Too many redirects while fetching GitHub resource.")
+    """GET with every redirect hop checked against _ALLOWED_URL_HOSTS (the runtime downloader's rules)."""
+    from .runtime_manager import _request_with_validated_redirects
+
+    return _request_with_validated_redirects(
+        _validate_github_url(url), allowed_hosts=_ALLOWED_URL_HOSTS, headers=headers,
+        timeout=timeout, stream=stream, max_redirects=max_redirects, label="GitHub",
+    )
 
 
 @dataclass(frozen=True)
