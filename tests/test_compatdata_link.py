@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 from unittest.mock import patch
@@ -173,15 +174,15 @@ def test_restore_and_sync_work_with_pfx_dot_and_compatdata_symlink(tmp_path: Pat
     standalone.link_compatdata_to_prefix(compat, prefix)
     assert (prefix / "pfx").is_symlink() and compat.is_symlink()
 
-    # DeckInstall zip backup + restore through symlinked compatdata and pfx -> .
+    # an old all-saves zip is checked through symlinked compatdata and pfx -> .
     entry = steam_vdf.ShortcutEntry("0", 3100000001, "MyGame", '"/g/a.exe"', '"/g"', "", "")
+    zpath = tmp_path / "saves-old.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        zf.writestr("3100000001/users/steamuser/Documents/save.dat", b"BEFORE")
     with mock.patch("deckinstall.steam_vdf.load_shortcuts", return_value=[entry]):
-        zpath, games, files = steam_vdf.backup_all_saves(paths, tmp_path / "backups", games_dir=tmp_path / "none")
-        assert (games, files) == (1, 1)
-        save_file.write_bytes(b"CORRUPT")
-        rgames, rfiles = steam_vdf.restore_saves_backup(paths, zpath)
-        assert (rgames, rfiles) == (1, 1)
-        assert save_file.read_bytes() == b"BEFORE"
+        assert steam_vdf.save_backup_matches_installed_games(paths, zpath)
+        save_file.write_bytes(b"CHANGED")
+        assert not steam_vdf.save_backup_matches_installed_games(paths, zpath)
 
     # save_sync push/pull and snapshot restore on compatdata symlink with pfx -> .
     sync_root = tmp_path / "sync"

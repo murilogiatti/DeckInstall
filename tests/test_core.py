@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import json
 import os
 import sys
 import tempfile
@@ -431,12 +432,10 @@ class CoreTests(unittest.TestCase):
             backed = backup_steam_artwork(appid, grid)
             self.assertEqual(set(backed), {f"{appid}p.jpg", f"{appid}.jpg"})
 
-    def test_backup_restore_symlinks_proton_and_launch_presets(self) -> None:
+    def test_symlinks_proton_and_launch_presets(self) -> None:
         from deckinstall.steam_paths import list_installed_protons
         from deckinstall.steam_vdf import (
             apply_launch_presets,
-            backup_all_saves,
-            restore_saves_backup,
             sync_prefix_symlinks,
         )
 
@@ -482,17 +481,6 @@ class CoreTests(unittest.TestCase):
             )
             entry = ShortcutEntry("0", appid, "TestGame", '"/g/t.exe"', '"/g"', "", "")
             with mock.patch("deckinstall.steam_vdf.load_shortcuts", return_value=[entry]):
-                zpath, games, files = backup_all_saves(
-                    paths, dest_root=root / "Backups", games_dir=root / "Games"
-                )
-                self.assertEqual((games, files), (1, 1))
-                self.assertTrue(zpath.is_file())
-
-                save_file.write_bytes(b"CORRUPTED")
-                rgames, rfiles = restore_saves_backup(paths, zpath)
-                self.assertEqual((rgames, rfiles), (1, 1))
-                self.assertEqual(save_file.read_bytes(), b"MY_SAVE_DATA")
-
                 created, removed = sync_prefix_symlinks(paths, links_root=root / "Links")
                 self.assertEqual((created, removed), (1, 0))
                 self.assertTrue((root / "Links" / "TestGame").is_symlink())
@@ -506,8 +494,7 @@ class CoreTests(unittest.TestCase):
         from deckinstall.steam_vdf import (
             ShortcutEntry,
             apply_launch_presets,
-            backup_all_saves,
-            restore_saves_backup,
+            save_backup_matches_installed_games,
             sync_prefix_symlinks,
             update_shortcut_launch_options,
         )
@@ -563,7 +550,7 @@ class CoreTests(unittest.TestCase):
                 b"ORIGINAL",
             )
 
-            # 5) ZIP backup/restore preserves distinct Wine profiles + ProgramData + manifest remapping
+            # 5) an old all-saves ZIP is checked per Wine profile + ProgramData, remapped by game name
             steam_root = root / "Steam"
             compat_dir = steam_root / "steamapps" / "compatdata"
             old_id = 3111111111
@@ -584,28 +571,24 @@ class CoreTests(unittest.TestCase):
                 config_vdf=steam_root / "config" / "config.vdf",
                 compatdata_dir=compat_dir,
             )
-            old_entry = ShortcutEntry("0", old_id, "Cool Game", '"/g/a.exe"', '"/g"', "", "")
             new_entry = ShortcutEntry("0", new_id, "Cool Game", '"/Games/Cool Game/a.exe"', '"/Games/Cool Game"', "", "")
-            with mock.patch("deckinstall.steam_vdf.load_shortcuts", return_value=[old_entry]):
-                zpath, games, files = backup_all_saves(
-                    paths, dest_root=root / "Backups", games_dir=root / "Games"
-                )
-                self.assertEqual((games, files), (1, 3))
+            zpath = root / "Backups" / "saves-old.zip"
+            zpath.parent.mkdir()
+            with zipfile.ZipFile(zpath, "w") as zf:
+                for p in (u1, u2, pd):
+                    rel = p.relative_to(compat_dir / str(old_id) / "pfx" / "drive_c")
+                    zf.writestr(f"{old_id}/{rel.as_posix()}", p.read_bytes())
+                zf.writestr("manifest.json", json.dumps({str(old_id): "Cool Game"}))
+            new_drive_c = compat_dir / str(new_id) / "pfx" / "drive_c"
             with mock.patch("deckinstall.steam_vdf.load_shortcuts", return_value=[new_entry]):
-                rgames, rfiles = restore_saves_backup(paths, zpath)
-                self.assertEqual((rgames, rfiles), (1, 3))
-            self.assertEqual(
-                (compat_dir / str(new_id) / "pfx" / "drive_c" / "users" / "deck" / "Documents" / "s.dat").read_bytes(),
-                b"DECK_PROFILE",
-            )
-            self.assertEqual(
-                (compat_dir / str(new_id) / "pfx" / "drive_c" / "users" / "steamuser" / "Documents" / "s.dat").read_bytes(),
-                b"STEAMUSER_PROFILE",
-            )
-            self.assertEqual(
-                (compat_dir / str(new_id) / "pfx" / "drive_c" / "ProgramData" / "MyGame" / "cfg.ini").read_bytes(),
-                b"PD_CFG",
-            )
+                self.assertFalse(save_backup_matches_installed_games(paths, zpath))
+                for p in (u1, u2, pd):
+                    moved = new_drive_c / p.relative_to(compat_dir / str(old_id) / "pfx" / "drive_c")
+                    moved.parent.mkdir(parents=True, exist_ok=True)
+                    moved.write_bytes(p.read_bytes())
+                self.assertTrue(save_backup_matches_installed_games(paths, zpath))
+                (new_drive_c / "users" / "deck" / "Documents" / "s.dat").write_bytes(b"STEAMUSER_PROFILE")
+                self.assertFalse(save_backup_matches_installed_games(paths, zpath))
 
             # 6) sync_prefix_symlinks does not delete non-DeckInstall symlinks
             links_root = root / "Links"
@@ -659,7 +642,6 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(written[0]["shortcuts"]["0"]["LaunchOptions"], "MANGOHUD=1 %command%")
 
         # 9) i18n parity and zero unused keys
-        import json
         import re
 
         en = json.loads(Path(__file__).resolve().parents[1].joinpath("src/deckinstall/locales/en.json").read_text())
@@ -680,8 +662,7 @@ class CoreTests(unittest.TestCase):
             _iter_prefix_save_pairs,
             add_or_update_shortcut,
             apply_launch_presets,
-            backup_all_saves,
-            restore_saves_backup,
+            save_backup_matches_installed_games,
             sync_prefix_symlinks,
         )
 
@@ -768,7 +749,7 @@ class CoreTests(unittest.TestCase):
         self.assertIn("MANGOHUD=1", out)
         self.assertIn("gamemoderun", out)
 
-        # 6) backup_all_saves creates unique zips & restore rejects escaping/orphan targets
+        # 6) the old-backup check never follows a manifest that points outside compatdata
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             steam_root = root / "Steam"
@@ -788,13 +769,6 @@ class CoreTests(unittest.TestCase):
             paths.shortcuts_vdf.parent.mkdir(parents=True, exist_ok=True)
             paths.shortcuts_vdf.write_bytes(b"VDF")
             fake_entry = ShortcutEntry("0", 999, "Game999", '"/g/a.exe"', '"/g"', "", "")
-            out_dir = root / "backups"
-            with mock.patch("deckinstall.steam_vdf.load_shortcuts", return_value=[fake_entry]):
-                z1, g1, f1 = backup_all_saves(paths, out_dir, games_dir=root / "Games")
-                z2, g2, f2 = backup_all_saves(paths, out_dir, games_dir=root / "Games")
-            self.assertNotEqual(z1, z2)
-            self.assertEqual((g1, f1), (1, 1))
-            self.assertEqual((g2, f2), (1, 1))
 
             # Malicious manifest escaping compatdata must fail
             bad_zip = root / "evil.zip"
@@ -806,8 +780,7 @@ class CoreTests(unittest.TestCase):
                 )
                 zf.writestr("999/a.sav", b"X")
             with mock.patch("deckinstall.steam_vdf.load_shortcuts", return_value=[fake_entry]):
-                restored_games, restored_files = restore_saves_backup(paths, bad_zip)
-            self.assertEqual((restored_games, restored_files), (0, 0))
+                self.assertFalse(save_backup_matches_installed_games(paths, bad_zip))
             self.assertFalse((root / "outside").exists())
 
         # 7) compatibilitytools.d discovery when no official Proton exists
@@ -1192,7 +1165,7 @@ class CoreTests(unittest.TestCase):
                     with self.assertRaises(OSError):
                         import_external_prefix_saves(paths, 999, "TestGame")
 
-        with self.subTest("4_backup_all_saves_enforces_entry_cap"):
+        with self.subTest("4_prefix_backup_enforces_entry_cap"):
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 compat = root / "compatdata"
@@ -1209,13 +1182,10 @@ class CoreTests(unittest.TestCase):
                     config_vdf=root / "config.vdf",
                     compatdata_dir=compat,
                 )
-                dummy_entry = ShortcutEntry("0", 100, "G", '"g.exe"', '"."', "", "")
-                with (
-                    mock.patch("deckinstall.steam_vdf.load_shortcuts", return_value=[dummy_entry]),
-                    mock.patch.object(sv, "_RESTORE_MAX_ENTRIES", 3),
-                ):
+                cand = sv.CleanupCandidate("Orphan Prefix", "G", compat / "100", 0, True)
+                with mock.patch.object(sv, "_RESTORE_MAX_ENTRIES", 3):
                     with self.assertRaises(RuntimeError):
-                        sv.backup_all_saves(paths, root / "backups")
+                        sv.backup_prefix_candidates_to_zip([cand], root / "backups")
 
         with self.subTest("5_6_7_add_or_update_preserves_meta_proton_and_unlinks_new_vdf"):
             with tempfile.TemporaryDirectory() as tmp:

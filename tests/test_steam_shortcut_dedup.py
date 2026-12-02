@@ -658,8 +658,8 @@ def test_add_or_update_shortcut_migrates_symlinked_compatdata(tmp_path: Path) ->
     assert not old_compat.exists() and not old_compat.is_symlink()
 
 
-def test_restore_saves_backup_cross_mode_steam_standalone_fallback(tmp_path: Path) -> None:
-    # 1. Backup from Steam key -> restore onto Standalone on a PC without Steam
+def test_old_backup_check_maps_across_steam_and_standalone(tmp_path: Path) -> None:
+    # 1. Backup from a Steam key -> checked against the Standalone copy on a PC without Steam
     lib = library.ensure_library(library.internal_library_root(), internal=True)
     game = _install_v2_game_pc(lib, "Hollow Knight", with_prefix=True)
     zip_steam = tmp_path / "from_steam.zip"
@@ -667,11 +667,14 @@ def test_restore_saves_backup_cross_mode_steam_standalone_fallback(tmp_path: Pat
         zf.writestr("manifest.json", json.dumps({"314159": "Hollow Knight"}))
         zf.writestr("314159/users/steamuser/Documents/save.dat", b"steam-save")
 
-    games_cnt, files_cnt = steam_vdf.restore_saves_backup(None, zip_steam)
-    assert (games_cnt, files_cnt) == (1, 1)
-    assert (game.prefix_dir / "drive_c" / "users" / "steamuser" / "Documents" / "save.dat").read_bytes() == b"steam-save"
+    live = game.prefix_dir / "drive_c" / "users" / "steamuser" / "Documents" / "save.dat"
+    live.parent.mkdir(parents=True, exist_ok=True)
+    live.write_bytes(b"other")
+    assert not steam_vdf.save_backup_matches_installed_games(None, zip_steam)
+    live.write_bytes(b"steam-save")
+    assert steam_vdf.save_backup_matches_installed_games(None, zip_steam)
 
-    # 2. Backup from Standalone key -> restore onto Steam shortcut on SteamOS
+    # 2. Backup from a Standalone key -> checked against the Steam shortcut on SteamOS
     paths = _make_steam_paths_pc(tmp_path / "steam")
     exe = tmp_path / "g" / "celeste.exe"
     exe.parent.mkdir(parents=True)
@@ -682,7 +685,8 @@ def test_restore_saves_backup_cross_mode_steam_standalone_fallback(tmp_path: Pat
         zf.writestr("manifest.json", json.dumps({"standalone-celeste": "Celeste"}))
         zf.writestr("standalone-celeste/users/steamuser/Documents/slot1.bin", b"sa-save")
 
-    g2, f2 = steam_vdf.restore_saves_backup(paths, zip_sa)
-    assert (g2, f2) == (1, 1)
     restored = paths.compatdata_dir / str(appid) / "pfx" / "drive_c" / "users" / "steamuser" / "Documents" / "slot1.bin"
-    assert restored.read_bytes() == b"sa-save"
+    assert not steam_vdf.save_backup_matches_installed_games(paths, zip_sa)
+    restored.parent.mkdir(parents=True, exist_ok=True)
+    restored.write_bytes(b"sa-save")
+    assert steam_vdf.save_backup_matches_installed_games(paths, zip_sa)

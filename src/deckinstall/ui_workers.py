@@ -626,7 +626,6 @@ from .ui_workers_library import (  # noqa: E402, F401
     ExtImportSavesWorker,
     LaunchPrepWorker,
     RemoveShortcutWorker,
-    RestoreWorker,
     ShortcutsRefreshWorker,
     SteamDetectWorker,
     SteamRunningWorker,

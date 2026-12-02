@@ -19,7 +19,7 @@ import time
 import zipfile
 import zlib
 from collections.abc import Collection, Sequence
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -2301,84 +2301,6 @@ def _write_prefix_saves_to_zip(
     return game_files, files_backed, total_uncompressed
 
 
-# No button creates these ZIPs any more; tests still build legacy backups with it.
-# Remove it together with restore_saves_backup in the release after 0.47.
-def backup_all_saves(
-    paths: SteamPaths | None = None,
-    dest_root: Path | None = None,
-    games_dir: Path | None = None,
-) -> tuple[Path, int, int]:
-    """Create a timestamped ZIP backup of saves for all active Non-Steam shortcuts and standalone games."""
-    from .standalone import list_standalone_games
-
-    out_dir = dest_root or (DEFAULT_SAVES_DIR / "backups")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    zip_path = _reserve_unique_backup_zip(out_dir, stamp)
-    entries = load_shortcuts(paths.shortcuts_vdf) if paths is not None else []
-    standalone_games = list_standalone_games(games_dir)
-    manifest: dict[str, str] = {}
-    games_backed = 0
-    files_backed = 0
-    total_uncompressed = 0
-
-    fd, tmp_name = tempfile.mkstemp(prefix=".saves-", suffix=".zip.tmp", dir=str(out_dir))
-    os.close(fd)
-    tmp_zip = Path(tmp_name)
-    try:
-        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            seen_prefixes: set[Path] = set()
-            if paths is not None:
-                for entry in entries:
-                    compat_dir = paths.compatdata_dir / str(entry.appid_u32)
-                    try:
-                        if compat_dir.exists():
-                            seen_prefixes.add(compat_dir.resolve())
-                    except OSError:
-                        pass
-                    game_files, files_backed, total_uncompressed = _write_prefix_saves_to_zip(
-                        zf, compat_dir, str(entry.appid_u32), files_backed, total_uncompressed
-                    )
-                    if game_files > 0:
-                        manifest[str(entry.appid_u32)] = entry.app_name
-                        games_backed += 1
-            for game in standalone_games:
-                try:
-                    resolved_pfx = game.prefix_dir.resolve()
-                except OSError:
-                    resolved_pfx = game.prefix_dir
-                if resolved_pfx in seen_prefixes:
-                    continue
-                seen_prefixes.add(resolved_pfx)
-                slug_base = re.sub(r"[^a-zA-Z0-9._-]+", "-", game.game_dir.name).strip("-") or "game"
-                key = f"standalone-{slug_base}"
-                idx = 2
-                while key in manifest:
-                    key = f"standalone-{slug_base}-{idx}"
-                    idx += 1
-                game_files, files_backed, total_uncompressed = _write_prefix_saves_to_zip(
-                    zf, game.prefix_dir, key, files_backed, total_uncompressed
-                )
-                if game_files > 0:
-                    manifest[key] = game.name
-                    games_backed += 1
-            zf.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
-        os.replace(tmp_zip, zip_path)
-    except Exception:
-        for p in (tmp_zip, zip_path):
-            try:
-                if p.exists() and p.stat().st_size == 0:
-                    p.unlink()
-            except OSError:
-                pass
-        try:
-            tmp_zip.unlink()
-        except OSError:
-            pass
-        raise
-    return zip_path, games_backed, files_backed
-
-
 def backup_prefix_candidates_to_zip(
     candidates: list[CleanupCandidate],
     dest_root: Path | None = None,
@@ -2470,15 +2392,10 @@ def _safe_parents_within(base_dir: Path, base_resolved: Path, rel_parts: tuple[s
     return True
 
 
-def restore_saves_backup(paths: SteamPaths | None, zip_path: Path) -> tuple[int, int]:
-    """Restore a backup through the same mapping used to verify an imported copy."""
-    return _process_saves_backup(paths, zip_path)
-
-
 def save_backup_matches_installed_games(paths: SteamPaths | None, zip_path: Path) -> bool:
     """True only when every archived save has an identical file at its restore destination."""
     try:
-        _, files = _process_saves_backup(paths, zip_path, verify_only=True)
+        _, files = _verify_saves_backup(paths, zip_path)
         return files > 0
     except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, NotImplementedError):
         return False
@@ -2514,226 +2431,174 @@ def _zip_member_matches_file(zf: zipfile.ZipFile, info: zipfile.ZipInfo, path: P
         return False
 
 
-def _process_saves_backup(
-    paths: SteamPaths | None, zip_path: Path, *, verify_only: bool = False,
-) -> tuple[int, int]:
-    """Restore saves from a DeckInstall ZIP backup into matching Steam or Standalone prefixes."""
+def _verify_saves_backup(paths: SteamPaths | None, zip_path: Path) -> tuple[int, int]:
+    """Map an old all-saves ZIP onto today's Steam or Standalone prefixes, read-only.
+
+    Returns (games, files) when every archived save has an identical file at its mapped
+    destination, otherwise (0, 0). Cleanup uses it before offering to delete such a ZIP.
+    """
     from .standalone import list_standalone_games
 
-    lock_ctx = (
-        _steam_transaction_lock(paths.shortcuts_vdf)
-        if paths is not None
-        else _file_lock(Path.home() / ".local" / "share" / "DeckInstall" / "restore.lock")
-    )
-    with nullcontext() if verify_only else lock_ctx:
-        entries = (
-            load_shortcuts(paths.shortcuts_vdf, strict=True) if verify_only
-            else load_shortcuts(paths.shortcuts_vdf)
-        ) if paths is not None else []
-        active_ids = {str(e.appid_u32) for e in entries}
-        by_exact: dict[str, str | None] = {}
-        norm_counts: dict[str, list[str]] = {}
-        for e in entries:
-            by_exact[e.app_name] = None if e.app_name in by_exact else str(e.appid_u32)
-            nk = _norm_key(e.app_name)
-            if nk:
-                norm_counts.setdefault(nk, []).append(str(e.appid_u32))
-        by_norm = {nk: ids[0] for nk, ids in norm_counts.items() if len(ids) == 1}
+    entries = load_shortcuts(paths.shortcuts_vdf, strict=True) if paths is not None else []
+    active_ids = {str(e.appid_u32) for e in entries}
+    by_exact: dict[str, str | None] = {}
+    norm_counts: dict[str, list[str]] = {}
+    for e in entries:
+        by_exact[e.app_name] = None if e.app_name in by_exact else str(e.appid_u32)
+        nk = _norm_key(e.app_name)
+        if nk:
+            norm_counts.setdefault(nk, []).append(str(e.appid_u32))
+    by_norm = {nk: ids[0] for nk, ids in norm_counts.items() if len(ids) == 1}
 
-        standalone_games = list_standalone_games()
-        standalone_by_key: dict[str, Path] = {}
-        standalone_names: dict[str, str] = {}
-        standalone_by_exact: dict[str, Path | None] = {}
-        standalone_norm_counts: dict[str, list[Path]] = {}
-        for sgame in standalone_games:
-            slug_base = re.sub(r"[^a-zA-Z0-9._-]+", "-", sgame.game_dir.name).strip("-") or "game"
-            skey = f"standalone-{slug_base}"
-            idx = 2
-            while skey in standalone_by_key:
-                skey = f"standalone-{slug_base}-{idx}"
-                idx += 1
-            standalone_by_key[skey] = sgame.prefix_dir
-            standalone_names[skey] = sgame.name
-            standalone_by_exact[sgame.name] = None if sgame.name in standalone_by_exact else sgame.prefix_dir
-            snk = _norm_key(sgame.name)
-            if snk:
-                standalone_norm_counts.setdefault(snk, []).append(sgame.prefix_dir)
-        standalone_by_norm = {
-            nk: pdirs[0] for nk, pdirs in standalone_norm_counts.items() if len(pdirs) == 1
-        }
+    standalone_games = list_standalone_games()
+    standalone_by_key: dict[str, Path] = {}
+    standalone_names: dict[str, str] = {}
+    standalone_by_exact: dict[str, Path | None] = {}
+    standalone_norm_counts: dict[str, list[Path]] = {}
+    for sgame in standalone_games:
+        slug_base = re.sub(r"[^a-zA-Z0-9._-]+", "-", sgame.game_dir.name).strip("-") or "game"
+        skey = f"standalone-{slug_base}"
+        idx = 2
+        while skey in standalone_by_key:
+            skey = f"standalone-{slug_base}-{idx}"
+            idx += 1
+        standalone_by_key[skey] = sgame.prefix_dir
+        standalone_names[skey] = sgame.name
+        standalone_by_exact[sgame.name] = None if sgame.name in standalone_by_exact else sgame.prefix_dir
+        snk = _norm_key(sgame.name)
+        if snk:
+            standalone_norm_counts.setdefault(snk, []).append(sgame.prefix_dir)
+    standalone_by_norm = {
+        nk: pdirs[0] for nk, pdirs in standalone_norm_counts.items() if len(pdirs) == 1
+    }
 
-        compat_root_resolved: Path | None = None
-        if paths is not None:
-            if not verify_only:
-                paths.compatdata_dir.mkdir(parents=True, exist_ok=True)
-            compat_root_resolved = paths.compatdata_dir.resolve()
-        restored_games: set[str] = set()
-        restored_files = 0
-        total_bytes = 0
-        backed_up_targets: set[Path] = set()
-        trusted_pfx = {p.resolve() for p in standalone_by_key.values() if p.exists()}
-        with zipfile.ZipFile(zip_path, "r") as zf:
-            infolist = zf.infolist()
-            if len(infolist) > _RESTORE_MAX_ENTRIES:
-                raise RuntimeError(f"Backup exceeds maximum entry count ({_RESTORE_MAX_ENTRIES})")
-            manifest: dict[str, str] = {}
-            try:
-                minfo = zf.getinfo("manifest.json")
-            except KeyError:
-                minfo = None
-            if minfo is not None:
-                if minfo.file_size > _MANIFEST_MAX_BYTES:
-                    raise ValueError("manifest.json exceeds size limit")
-                chunks: list[bytes] = []
-                read_len = 0
-                with zf.open(minfo, "r") as mfh:
-                    while chunk := mfh.read(65536):
-                        read_len += len(chunk)
-                        if read_len > _MANIFEST_MAX_BYTES:
-                            raise ValueError("manifest.json exceeds size limit")
-                        chunks.append(chunk)
-                raw_manifest = json.loads(b"".join(chunks).decode("utf-8", errors="replace"))
-                if not isinstance(raw_manifest, dict):
-                    raise ValueError("Invalid manifest.json format")
-                manifest = {str(k): str(v) for k, v in raw_manifest.items()}
+    compat_root_resolved: Path | None = None
+    if paths is not None:
+        compat_root_resolved = paths.compatdata_dir.resolve()
+    restored_games: set[str] = set()
+    restored_files = 0
+    total_bytes = 0
+    trusted_pfx = {p.resolve() for p in standalone_by_key.values() if p.exists()}
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        infolist = zf.infolist()
+        if len(infolist) > _RESTORE_MAX_ENTRIES:
+            raise RuntimeError(f"Backup exceeds maximum entry count ({_RESTORE_MAX_ENTRIES})")
+        manifest: dict[str, str] = {}
+        try:
+            minfo = zf.getinfo("manifest.json")
+        except KeyError:
+            minfo = None
+        if minfo is not None:
+            if minfo.file_size > _MANIFEST_MAX_BYTES:
+                raise ValueError("manifest.json exceeds size limit")
+            chunks: list[bytes] = []
+            read_len = 0
+            with zf.open(minfo, "r") as mfh:
+                while chunk := mfh.read(65536):
+                    read_len += len(chunk)
+                    if read_len > _MANIFEST_MAX_BYTES:
+                        raise ValueError("manifest.json exceeds size limit")
+                    chunks.append(chunk)
+            raw_manifest = json.loads(b"".join(chunks).decode("utf-8", errors="replace"))
+            if not isinstance(raw_manifest, dict):
+                raise ValueError("Invalid manifest.json format")
+            manifest = {str(k): str(v) for k, v in raw_manifest.items()}
 
-            expected_members = 0
-            seen_targets: set[Path] = set()
-            for info in infolist:
-                if info.is_dir() or info.filename == "manifest.json":
-                    continue
-                expected_members += 1
-                if stat.S_ISLNK((info.external_attr >> 16) & 0o170000):
-                    continue
-                parts = Path(info.filename).parts
-                if len(parts) < 3 or parts[1] not in ("users", "ProgramData"):
-                    continue
-                prefix_key = parts[0]
-                section = parts[1]
-                rel_parts = parts[2:]
-                if any(p in ("..", "", ".") for p in rel_parts):
-                    continue
-                if restore_entry_blocked(rel_parts, info.external_attr):
-                    continue
-                if info.file_size > _RESTORE_MAX_FILE_BYTES:
-                    raise RuntimeError(f"Backup file too large: {info.filename}")
+        expected_members = 0
+        seen_targets: set[Path] = set()
+        for info in infolist:
+            if info.is_dir() or info.filename == "manifest.json":
+                continue
+            expected_members += 1
+            if stat.S_ISLNK((info.external_attr >> 16) & 0o170000):
+                continue
+            parts = Path(info.filename).parts
+            if len(parts) < 3 or parts[1] not in ("users", "ProgramData"):
+                continue
+            prefix_key = parts[0]
+            section = parts[1]
+            rel_parts = parts[2:]
+            if any(p in ("..", "", ".") for p in rel_parts):
+                continue
+            if restore_entry_blocked(rel_parts, info.external_attr):
+                continue
+            if info.file_size > _RESTORE_MAX_FILE_BYTES:
+                raise RuntimeError(f"Backup file too large: {info.filename}")
 
-                mapped_standalone: Path | None = None
-                mapped_steam_appid: str | None = None
-                if prefix_key.isascii() and prefix_key.isdigit():
-                    if paths is not None and compat_root_resolved is not None:
-                        if prefix_key in active_ids:
-                            mapped_steam_appid = prefix_key
-                        elif manifest:
-                            old_name = manifest.get(prefix_key, "")
-                            mapped_steam_appid = by_exact.get(old_name) or by_norm.get(_norm_key(old_name))
-                    if mapped_steam_appid is None and manifest:
+            mapped_standalone: Path | None = None
+            mapped_steam_appid: str | None = None
+            if prefix_key.isascii() and prefix_key.isdigit():
+                if paths is not None and compat_root_resolved is not None:
+                    if prefix_key in active_ids:
+                        mapped_steam_appid = prefix_key
+                    elif manifest:
                         old_name = manifest.get(prefix_key, "")
-                        mapped_standalone = standalone_by_exact.get(old_name) or standalone_by_norm.get(
-                            _norm_key(old_name)
-                        )
-                elif prefix_key.startswith("standalone-"):
-                    old_name = manifest.get(prefix_key, "")
-                    sprefix = standalone_by_key.get(prefix_key)
-                    if old_name and standalone_names.get(prefix_key) != old_name:
-                        sprefix = standalone_by_exact.get(old_name) or standalone_by_norm.get(_norm_key(old_name))
-                    mapped_standalone = sprefix
-                    if (
-                        mapped_standalone is None
-                        and manifest
-                        and paths is not None
-                        and compat_root_resolved is not None
-                    ):
                         mapped_steam_appid = by_exact.get(old_name) or by_norm.get(_norm_key(old_name))
-                else:
-                    continue
+                if mapped_steam_appid is None and manifest:
+                    old_name = manifest.get(prefix_key, "")
+                    mapped_standalone = standalone_by_exact.get(old_name) or standalone_by_norm.get(
+                        _norm_key(old_name)
+                    )
+            elif prefix_key.startswith("standalone-"):
+                old_name = manifest.get(prefix_key, "")
+                sprefix = standalone_by_key.get(prefix_key)
+                if old_name and standalone_names.get(prefix_key) != old_name:
+                    sprefix = standalone_by_exact.get(old_name) or standalone_by_norm.get(_norm_key(old_name))
+                mapped_standalone = sprefix
+                if (
+                    mapped_standalone is None
+                    and manifest
+                    and paths is not None
+                    and compat_root_resolved is not None
+                ):
+                    mapped_steam_appid = by_exact.get(old_name) or by_norm.get(_norm_key(old_name))
+            else:
+                continue
 
-                if mapped_steam_appid is not None and paths is not None and compat_root_resolved is not None:
-                    compat_candidate = paths.compatdata_dir / mapped_steam_appid
-                    layout = _resolve_prefix_drive_c_layout(compat_candidate, trusted_pfx)
-                    if layout is not None:
-                        target_prefix, target_root_resolved, pfx_rel = layout
-                        target_root = target_prefix
-                        prefix_rel = (*pfx_rel, section, *rel_parts[:-1])
-                    elif compat_candidate.exists() or compat_candidate.is_symlink():
-                        continue
-                    else:
-                        target_root = paths.compatdata_dir
-                        target_root_resolved = compat_root_resolved
-                        target_prefix = compat_candidate
-                        pfx_rel = ("pfx", "drive_c")
-                        prefix_rel = (mapped_steam_appid, *pfx_rel, section, *rel_parts[:-1])
-                    game_id_key = mapped_steam_appid
-                elif mapped_standalone is not None:
-                    if not mapped_standalone.is_dir() or mapped_standalone.is_symlink():
-                        continue
-                    layout = _resolve_prefix_drive_c_layout(mapped_standalone)
-                    if layout is None:
-                        continue
+            if mapped_steam_appid is not None and paths is not None and compat_root_resolved is not None:
+                compat_candidate = paths.compatdata_dir / mapped_steam_appid
+                layout = _resolve_prefix_drive_c_layout(compat_candidate, trusted_pfx)
+                if layout is not None:
                     target_prefix, target_root_resolved, pfx_rel = layout
                     target_root = target_prefix
                     prefix_rel = (*pfx_rel, section, *rel_parts[:-1])
-                    game_id_key = prefix_key
+                elif compat_candidate.exists() or compat_candidate.is_symlink():
+                    continue
                 else:
+                    target_root = paths.compatdata_dir
+                    target_root_resolved = compat_root_resolved
+                    target_prefix = compat_candidate
+                    pfx_rel = ("pfx", "drive_c")
+                    prefix_rel = (mapped_steam_appid, *pfx_rel, section, *rel_parts[:-1])
+                game_id_key = mapped_steam_appid
+            elif mapped_standalone is not None:
+                if not mapped_standalone.is_dir() or mapped_standalone.is_symlink():
                     continue
+                layout = _resolve_prefix_drive_c_layout(mapped_standalone)
+                if layout is None:
+                    continue
+                target_prefix, target_root_resolved, pfx_rel = layout
+                target_root = target_prefix
+                prefix_rel = (*pfx_rel, section, *rel_parts[:-1])
+                game_id_key = prefix_key
+            else:
+                continue
 
-                if not _safe_parents_within(target_root, target_root_resolved, prefix_rel):
-                    continue
-                dst_base = target_prefix.joinpath(*pfx_rel, section)
-                if verify_only:
-                    target = dst_base.joinpath(*rel_parts)
-                    if target in seen_targets or target == zip_path:
-                        return 0, 0
-                    total_bytes += info.file_size
-                    if total_bytes > _RESTORE_MAX_TOTAL_BYTES or not _zip_member_matches_file(zf, info, target):
-                        return 0, 0
-                    seen_targets.add(target)
-                    restored_games.add(game_id_key)
-                    restored_files += 1
-                    continue
-                dst_base.mkdir(parents=True, exist_ok=True)
-                dst_base_resolved = dst_base.resolve()
-                if not dst_base_resolved.is_relative_to(target_root_resolved):
-                    continue
-                target = dst_base.joinpath(*rel_parts)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if not target.parent.resolve().is_relative_to(dst_base_resolved):
-                    continue
-                if target.is_symlink():
-                    continue
-                if target.is_file() and target not in backed_up_targets:
-                    _backup_file(
-                        target,
-                        keep=3,
-                        backup_dir=target_prefix / ".deckinstall_bak",
-                    )
-                    backed_up_targets.add(target)
-                fd, tmp_name = tempfile.mkstemp(
-                    prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent)
-                )
-                os.close(fd)
-                tmp_path = Path(tmp_name)
-                try:
-                    copied_bytes = 0
-                    with zf.open(info, "r") as src_fh, tmp_path.open("wb") as dst_fh:
-                        while chunk := src_fh.read(65536):
-                            copied_bytes += len(chunk)
-                            total_bytes += len(chunk)
-                            if copied_bytes > _RESTORE_MAX_FILE_BYTES or total_bytes > _RESTORE_MAX_TOTAL_BYTES:
-                                raise RuntimeError(f"Decompression limit exceeded on {info.filename}")
-                            dst_fh.write(chunk)
-                    os.replace(tmp_path, target)
-                except Exception:
-                    try:
-                        tmp_path.unlink()
-                    except OSError:
-                        pass
-                    raise
-                restored_games.add(game_id_key)
-                restored_files += 1
-        if verify_only and expected_members != restored_files:
-            return 0, 0
-        return len(restored_games), restored_files
+            if not _safe_parents_within(target_root, target_root_resolved, prefix_rel):
+                continue
+            dst_base = target_prefix.joinpath(*pfx_rel, section)
+            target = dst_base.joinpath(*rel_parts)
+            if target in seen_targets or target == zip_path:
+                return 0, 0
+            total_bytes += info.file_size
+            if total_bytes > _RESTORE_MAX_TOTAL_BYTES or not _zip_member_matches_file(zf, info, target):
+                return 0, 0
+            seen_targets.add(target)
+            restored_games.add(game_id_key)
+            restored_files += 1
+    if expected_members != restored_files:
+        return 0, 0
+    return len(restored_games), restored_files
 
 
 def sync_prefix_symlinks(

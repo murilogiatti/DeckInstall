@@ -418,13 +418,11 @@ def build_saves_page(win: MainWindow) -> QWidget:
     card_layout.addLayout(row_actions)
     layout.addWidget(card, 1)
 
-    # 2. Every game at once: sync (folder or LAN), Ludusavi import, and restoring an old .zip backup.
+    # 2. Every game at once: sync (folder or LAN), and Ludusavi import.
     all_card, all_layout, _top = section_card(tr("saves.section_all"))
     grid = QGridLayout()
     grid.setHorizontalSpacing(12)
     grid.setColumnStretch(1, 1)
-    win.btn_save_restore = QPushButton(tr("library.btn_restore_saves"))
-    win.btn_save_restore.clicked.connect(win._restore_saves_backup)
     win.btn_save_sync = QPushButton(tr("saves.btn_sync"))
     win.btn_save_sync.clicked.connect(win._open_save_sync_dialog)
     from .lan_sync_dialog import open_lan_sync_dialog
@@ -436,7 +434,6 @@ def build_saves_page(win: MainWindow) -> QWidget:
     win.btn_save_import = QPushButton(tr("saves.btn_import"))
     win.btn_save_import.clicked.connect(lambda: _ludusavi_pick(win, export=False))
     action_row(grid, 2, win.btn_save_import, tr("saves.import_hint"))
-    action_row(grid, 3, win.btn_save_restore, tr("saves.restore_hint"))  # old .zip backups, one more release
     all_layout.addLayout(grid)
     layout.addWidget(all_card)
 

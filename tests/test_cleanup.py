@@ -187,7 +187,12 @@ def test_imported_backup_requires_every_save_and_rechecks_before_removal(tmp_pat
     live = game.prefix_dir / "drive_c" / "users" / "steamuser" / "Documents" / "save"
     live.parent.mkdir(parents=True)
     live.write_bytes(b"first")
-    archive, _, _ = steam_vdf.backup_all_saves(None)
+    key = f"standalone-{game.game_dir.name}"
+    archive = steam_vdf.DEFAULT_SAVES_DIR / "backups" / "saves-20260101-000000.zip"
+    archive.parent.mkdir(parents=True)
+    with ZipFile(archive, "w") as zf:  # the layout DeckInstall 0.46 and older wrote
+        zf.writestr(f"{key}/users/steamuser/Documents/save", b"first")
+        zf.writestr("manifest.json", json.dumps({key: "Game"}))
     partial = archive.with_name("partial.zip")
     with ZipFile(archive) as original, ZipFile(partial, "w") as out:
         for name in original.namelist():

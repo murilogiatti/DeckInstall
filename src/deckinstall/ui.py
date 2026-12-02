@@ -142,7 +142,6 @@ from .steam_paths import (
     resolve_steam_paths,
 )
 from .steam_vdf import (
-    DEFAULT_SAVES_DIR,
     CleanupCandidate,
     ShortcutEntry,
     _strip_vdf_quotes,
@@ -205,7 +204,6 @@ from .ui_workers import (  # noqa: F401
     PkexecWorker,
     PreviewWorker,
     RemoveShortcutWorker,
-    RestoreWorker,
     RuntimeUpdateWorker,
     ScanWorker,
     ShortcutsRefreshWorker,
@@ -394,7 +392,6 @@ class MainWindow(QMainWindow):
     lbl_saves_empty: QLabel
     chk_saves_orphans: QCheckBox
     spin_save_keep: QSpinBox
-    btn_save_restore: QPushButton
     btn_save_sync: QPushButton
     btn_save_lan_sync: QPushButton
     btn_save_refresh: QPushButton
@@ -3452,7 +3449,6 @@ class MainWindow(QMainWindow):
             self.act_move_game,
             self.act_remove_game,
             self.act_ext_import_saves,
-            self.btn_save_restore,
             self.btn_save_sync,
             self.btn_save_refresh,
             self.btn_adopt_games,
@@ -3550,60 +3546,6 @@ class MainWindow(QMainWindow):
         self, kind: str | None = None, obj: object | None = None
     ) -> None:
         open_winetricks_dialog(self, kind=kind, obj=obj)
-
-    def _restore_saves_backup(self) -> None:
-        bak_dir = DEFAULT_SAVES_DIR / "backups"
-        legacy_bak_dir = Path.home() / "Backups" / "DeckInstall"
-        start_dir = (
-            bak_dir
-            if bak_dir.is_dir()
-            else legacy_bak_dir
-            if legacy_bak_dir.is_dir()
-            else Path.home()
-        )
-        _pick_file_async(
-            self,
-            tr("restore.pick"),
-            start_dir,
-            tr("restore.pick_qt"),
-            self._on_restore_zip_picked,
-        )
-
-    def _on_restore_zip_picked(self, chosen: str) -> None:
-        if not chosen:
-            return
-        zpath = Path(chosen)
-        if (
-            QMessageBox.question(
-                _dialog_parent(self), __app_name__, tr("restore.confirm", name=zpath.name)
-            )
-            != QMessageBox.StandardButton.Yes
-        ):
-            return
-        self._begin_busy()
-        self.status_label.setText(tr("library.restore_running"))
-
-        def _on_restore_done(games: int, files: int) -> None:
-            self._end_busy()
-            self._refresh_saves_list()
-            msg = tr("restore.done", files=files, games=games)
-            self.status_label.setText(msg)
-            if not self._closing_pending:
-                if worker.verified_for_cleanup:
-                    self._offer_imported_backup_cleanup(zpath)
-                else:
-                    self.notify(msg, "success")
-
-        def _on_restore_err(err: str) -> None:
-            self._end_busy()
-            if not self._closing_pending:
-                QMessageBox.critical(_dialog_parent(self), __app_name__, tr("restore.error", err=err))
-
-        worker = RestoreWorker(self.paths, zpath)
-        self._track_worker(worker)
-        worker.done.connect(_on_restore_done)
-        worker.failed.connect(_on_restore_err)
-        worker.start()
 
     def _offer_imported_backup_cleanup(
         self, backup: Path, *, remove: Callable[[], bool] | None = None,

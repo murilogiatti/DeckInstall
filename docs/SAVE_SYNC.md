@@ -1,6 +1,6 @@
 # Save sync and backups
 
-Use the **Saves** tab to keep a local copy before making changes, recover an earlier save, or carry your progress to another Linux device. To carry saves elsewhere, use sync (below) or export them in Ludusavi format. **Restore an old backup (.zip)...**, under **All games at once**, still reads the single-ZIP backups made by DeckInstall 0.47 and earlier; it will be removed in a later release.
+Use the **Saves** tab to keep a local copy before making changes, recover an earlier save, or carry your progress to another Linux device. To carry saves elsewhere, use sync (below) or export them in Ludusavi format.
 
 ## Automatic snapshots
 

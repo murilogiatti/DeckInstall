@@ -8,7 +8,6 @@ import sys
 import tempfile
 import types
 import unittest
-import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -26,9 +25,6 @@ except ImportError:
 
 from deckinstall import cleanup, runtime_manager, standalone, steam_vdf
 from deckinstall.cleanup import delete_cleanup_candidates_checked, find_cleanup_candidates
-from deckinstall.steam_vdf import (
-    backup_all_saves,
-)
 
 
 def _write_standalone_manifest(
@@ -165,35 +161,6 @@ class MaintenanceTests(unittest.TestCase):
                 )
                 candidates = find_cleanup_candidates(None, include_system_caches=True, home_dir=home)
                 self.assertEqual({c.path for c in candidates}, {current})
-
-    def test_backup_all_saves_standalone_only(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            games_dir = root / "Games"
-            prefix_dir = games_dir / ".prefixes" / "HollowSave"
-            save_file = (
-                prefix_dir / "drive_c" / "users" / "steamuser" / "Documents" / "My Game" / "save1.sav"
-            )
-            save_file.parent.mkdir(parents=True)
-            save_file.write_bytes(b"SAVE-DATA-12345")
-            _write_standalone_manifest(games_dir, "HollowSave", prefix_dir, proton_name="GE-Proton11-12")
-
-            dest_root = root / "Backups"
-            zip_path, games_backed, files_backed = backup_all_saves(
-                None,
-                dest_root=dest_root,
-                games_dir=games_dir,
-            )
-
-            self.assertTrue(zip_path.is_file())
-            self.assertEqual(games_backed, 1)
-            self.assertEqual(files_backed, 1)
-            with zipfile.ZipFile(zip_path, "r") as zf:
-                names = zf.namelist()
-                self.assertIn("manifest.json", names)
-                self.assertTrue(any(n.endswith("/save1.sav") for n in names))
-                manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-                self.assertIn("standalone-HollowSave", manifest)
 
     def test_desktop_slug_collision_disambiguation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

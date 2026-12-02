@@ -297,7 +297,7 @@ class SortableTablesTests(unittest.TestCase):
 
 
 class StandaloneRestoreAndSavesTabTests(unittest.TestCase):
-    def test_restore_saves_backup_standalone_only_without_steam(self) -> None:
+    def test_old_backup_check_maps_standalone_games_without_steam(self) -> None:
         from deckinstall import steam_vdf
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -322,18 +322,18 @@ class StandaloneRestoreAndSavesTabTests(unittest.TestCase):
             zip_path = root / "backup.zip"
             with zipfile.ZipFile(zip_path, "w") as zf:
                 zf.writestr("standalone-MyGame/users/steamuser/Documents/slot1.sav", b"SAVE123")
-                zf.writestr("3000000001/users/steamuser/Documents/steam_only.sav", b"SKIPME")
+            live = pfx_dir / "drive_c" / "users" / "steamuser" / "Documents" / "slot1.sav"
+            live.parent.mkdir(parents=True)
+            live.write_bytes(b"SAVE123")
 
             with (
                 mock.patch.dict("os.environ", {"HOME": str(root)}),
                 mock.patch.object(standalone, "list_standalone_games", return_value=[sa]),
             ):
-                games, files = steam_vdf.restore_saves_backup(None, zip_path)
-
-            self.assertEqual((games, files), (1, 1))
-            restored = pfx_dir / "drive_c" / "users" / "steamuser" / "Documents" / "slot1.sav"
-            self.assertTrue(restored.is_file())
-            self.assertEqual(restored.read_bytes(), b"SAVE123")
+                self.assertTrue(steam_vdf.save_backup_matches_installed_games(None, zip_path))
+                with zipfile.ZipFile(zip_path, "a") as zf:  # a Steam-only save has no home here
+                    zf.writestr("3000000001/users/steamuser/Documents/steam_only.sav", b"SKIPME")
+                self.assertFalse(steam_vdf.save_backup_matches_installed_games(None, zip_path))
 
     def test_list_save_archives_discovers_backups_and_snapshots(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -398,7 +398,6 @@ class LibraryColumnsFilterAndLogsTests(unittest.TestCase):
                     self.assertEqual(win.shortcuts_list.columnCount(), 7)
                     self.assertEqual(win.saves_list.columnCount(), 6)
                     self.assertEqual(win.saves_list.rowCount(), 1)
-                    self.assertTrue(win.btn_save_restore.isEnabled())
 
                     sc = ShortcutEntry(
                         index="0",

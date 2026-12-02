@@ -52,12 +52,10 @@ from .steam_vdf import (
     get_compat_tool_map,
     load_shortcuts,
     remove_shortcut,
-    restore_saves_backup,
-    save_backup_matches_installed_games,
     shutdown_steam,
     start_steam,
 )
-from .ui_cards import _format_worker_error, _is_wine_game_running
+from .ui_cards import _format_worker_error
 
 
 def close_steam_for_edit(
@@ -474,38 +472,6 @@ class SteamRunningWorker(QThread):
             self.failed.emit(_format_worker_error(exc))
             return
         self.ready.emit(running)
-
-
-class RestoreWorker(QThread):
-    """Restore game saves from a backup zip archive."""
-
-    done = Signal(int, int)
-    failed = Signal(str)
-
-    def __init__(self, paths: SteamPaths | None, zip_file: Path) -> None:
-        super().__init__()
-        self._paths = paths
-        self._zip_file = zip_file
-        self.verified_for_cleanup = False
-
-    def run(self) -> None:
-        try:
-            if _is_wine_game_running():
-                raise RuntimeError(tr("cleanup.wine_running"))
-            games, files = restore_saves_backup(self._paths, self._zip_file)
-            if files:
-                try:
-                    root = Path.home().resolve()
-                    self.verified_for_cleanup = (
-                        self._zip_file.absolute() == self._zip_file.resolve()
-                        and self._zip_file.is_relative_to(root)
-                        and save_backup_matches_installed_games(self._paths, self._zip_file)
-                    )
-                except (OSError, RuntimeError):
-                    self.verified_for_cleanup = False
-            self.done.emit(games, files)
-        except Exception as exc:
-            self.failed.emit(_format_worker_error(exc))
 
 
 class RemoveShortcutWorker(QThread):
