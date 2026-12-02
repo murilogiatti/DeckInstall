@@ -816,3 +816,19 @@ def test_put_body_that_differs_from_its_signed_sha256_is_rejected(tmp_path: Path
             conn.close()
         assert status == 400
         assert not (repo_host / "kiborg" / "revs" / "rev-swap.zip").exists()
+
+
+def test_received_revision_is_flushed_before_and_after_it_appears(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from deckinstall import save_sync_repo
+
+    calls: list[tuple[str, bool]] = []
+    monkeypatch.setattr(save_sync_repo, "_fsync_path", lambda p, directory=False: calls.append((p.name, directory)))
+    target, created = lan_sync._atomic_write_rev(tmp_path, "kiborg", "rev-1", b"zip-bytes")
+    assert created and target.read_bytes() == b"zip-bytes"
+    assert calls[0][0].endswith(".tmp") and not calls[0][1]  # the data, before the link
+    assert calls[-1] == ("revs", True)  # then the folder entry
+    calls.clear()
+    assert lan_sync._atomic_write_rev(tmp_path, "kiborg", "rev-1", b"other") == (target, False)
+    assert target.read_bytes() == b"zip-bytes"  # never overwritten

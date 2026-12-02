@@ -357,12 +357,14 @@ def _atomic_write_rev(repo_root: Path, game_slug: str, rev_id: str, data: bytes)
         raise LanSyncError(tr("lan_sync.err.symlink_write"))
     if target.exists():
         return target, False
+    from .save_sync_repo import _fsync_path
+
     tmp_path = revs_dir / f".{rev_id}.{secrets.token_hex(4)}.tmp"
     try:
         tmp_path.write_bytes(data)
+        _fsync_path(tmp_path)  # the bytes are on disk before the name appears
         try:
             os.link(tmp_path, target)
-            return target, True
         except FileExistsError:
             return target, False
         except OSError:
@@ -370,7 +372,8 @@ def _atomic_write_rev(repo_root: Path, game_slug: str, rev_id: str, data: bytes)
             if target.exists():
                 return target, False
             os.replace(tmp_path, target)
-            return target, True
+        _fsync_path(revs_dir, directory=True)
+        return target, True
     finally:
         if tmp_path.exists():
             try:
