@@ -20,7 +20,6 @@ from deckinstall import (
     fsutil,
     library,
     manifest,
-    migrate,
     relocate,
     standalone,
     steam_paths,
@@ -583,41 +582,6 @@ def test_var_home_and_var_mnt_symlink_compatibility(tmp_path: Path) -> None:
         gdir.mkdir(parents=True)
         detected = library.library_for_path(gdir)
         assert detected is not None and detected.internal is True
-
-    # migrate._referenced & rebase & launch.sh 0o755 rollback & v2 shared prefix guard
-    old_gdir = home_link / "Games" / "OldGame"
-    old_gdir.mkdir(parents=True)
-    real_gdir = var_home / "Games" / "OldGame"
-    assert migrate._referenced(real_gdir, [os.path.abspath(old_gdir / "game.exe")])
-
-    lsh = tmp_path / "launch.sh"
-    lsh.write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
-    os.chmod(lsh, 0o755)
-    probs = migrate._undo_entry(
-        {"files": {str(lsh): "#!/bin/sh\necho orig\n"}, "moves": [], "created": [], "library_root": ""},
-    )
-    assert probs == []
-    assert (lsh.stat().st_mode & 0o777) == 0o755
-
-    # v2 game sharing prefix with a v1 game stops prefix move in plan_migration
-    shared_pfx = tmp_path / "shared_pfx"
-    (shared_pfx / "drive_c").mkdir(parents=True)
-    v1_game = SimpleNamespace(
-        name="V1", game_dir=tmp_path / "g1", exe_path=tmp_path / "g1" / "g1.exe",
-        prefix_dir=shared_pfx, launch_script=tmp_path / "g1" / "launch.sh",
-        desktop_file=tmp_path / "d1.desktop", desktop_shortcut=None, native_linux=False,
-        cache_dir=None, schema=1,
-    )
-    v2_game = SimpleNamespace(prefix_dir=shared_pfx, schema=2)
-    with (
-        mock.patch.object(migrate.standalone, "uses_library_layout", return_value=True),
-        mock.patch.object(migrate.standalone, "list_standalone_games", return_value=[v1_game, v2_game]),
-        mock.patch.object(migrate, "_shortcut_paths", return_value=[]),
-        mock.patch.object(migrate.standalone, "get_legacy_games_dir", return_value=tmp_path / "g"),
-        mock.patch.object(migrate.standalone, "get_legacy_prefixes_dir", return_value=tmp_path),
-    ):
-        plan = migrate.plan_migration(None)
-    assert len(plan) == 1 and not any(src == shared_pfx for src, _dst in plan[0].moves)
 
 
 def test_uninstall_snapshot_icon_errors_covered_and_steam_restore_status(tmp_path: Path) -> None:

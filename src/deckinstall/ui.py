@@ -90,12 +90,6 @@ from .library import (
     internal_library_root,
     list_unavailable_games,
 )
-from .migrate import (
-    MigrationItem,
-    MigrationResult,
-    migrate_legacy_games,
-    plan_migration,
-)
 from .mode_switch import switch_to_standalone, switch_to_steam
 from .modes import STANDALONE, STEAM, ModeEnv, feature_note, is_steamos
 from .play_monitor import (
@@ -131,7 +125,6 @@ from .standalone import (
     find_existing_installs,
     game_log_dir,
     get_games_dir,
-    get_legacy_games_dir,
     list_standalone_games,
     match_owned_shortcuts,
     planned_game_dir,
@@ -447,7 +440,6 @@ class MainWindow(QMainWindow):
         self._close_force_timer: QTimer | None = None
         self._busy_count = 0
         self._vdf_corrupt = False
-        self._migration_prompted = False
         self._install_probe = 0
         self._vdf_queue = VdfEditQueue(vdf_queue.default_queue_file())
         self._vdf_steam_open = False  # last poll saw Steam running while edits were queued
@@ -2287,7 +2279,7 @@ class MainWindow(QMainWindow):
 
         self._filter_library_list()
         self._update_library_action_states()
-        self._maybe_prompt_migration(standalone_games)
+        self._retarget_stale_defaults(standalone_games)
         if rows:
             self._measure_library_sizes(entries, standalone_games, external_games, paths_snapshot)
 
@@ -2328,139 +2320,14 @@ class MainWindow(QMainWindow):
         worker.start()
 
 
-    def _maybe_prompt_migration(self, standalone_games: list[StandaloneGame]) -> None:
-        """Offer once per session to bring games from old DeckInstall versions into a library."""
+    def _retarget_stale_defaults(self, standalone_games: list[StandaloneGame]) -> None:
+        """Point games whose default Proton is gone at the current default."""
         try:
             from .proton_policy import retarget_stale_default_games
 
             retarget_stale_default_games(standalone_games)
         except Exception:
             logging.exception("Could not refresh launchers with a missing Proton")
-        if self._migration_prompted or self._closing_pending:
-            return
-        if not any(g.schema < 2 for g in standalone_games):
-            return
-        self._migration_prompted = True
-        if _setting_bool(self.settings, "migration/dont_ask", False):
-            return
-        QTimer.singleShot(0, lambda: self._start_legacy_migration(from_startup=True))
-
-    def _start_legacy_migration(self, from_startup: bool = False) -> None:
-        """Plan, confirm and run the migration of v1 games into the library chosen on the Install tab."""
-        if self._closing_pending or self._steam_busy or not uses_library_layout():
-            return
-        paths = self.paths
-        lib_root = self._target_library_root()
-        self._begin_busy()
-
-        def _inspect() -> list[MigrationItem] | None:
-            return None if _is_wine_game_running() else plan_migration(paths, lib_root)
-
-        def _planned(result: object) -> None:
-            self._end_busy()
-            if self._closed or self._closing_pending or self.paths != paths:
-                return
-            if isinstance(result, list):
-                self._confirm_legacy_migration(result, from_startup, paths, lib_root)
-            elif not from_startup:
-                QMessageBox.warning(_dialog_parent(self), __app_name__, tr("migrate.game_running"))
-
-        def _failed(err: str) -> None:
-            self._end_busy()
-            if not self._closed and not self._closing_pending:
-                QMessageBox.critical(_dialog_parent(self), __app_name__, tr("migrate.failed", err=err))
-
-        planner = SteamOpWorker(_inspect)
-        self._track_worker(planner)
-        planner.finished_ok.connect(_planned)
-        planner.failed.connect(_failed)
-        planner.start()
-
-    def _target_library_root(self) -> Path:
-        """The library chosen last on the Install tab (nothing is created here)."""
-        data = str(self.add_library_combo.currentData() or "") if hasattr(self, "add_library_combo") else ""
-        kind, _, raw = data.partition(":")
-        if kind == "lib" and raw:
-            return Path(raw)
-        if kind == "disk" and raw:
-            return Path(raw) / "DeckInstall"
-        return internal_library_root()
-
-    def _confirm_legacy_migration(
-        self, plan: list[MigrationItem], from_startup: bool, paths: SteamPaths | None, lib_root: Path,
-    ) -> None:
-        todo = [i for i in plan if i.action == "migrate"]
-        skipped = [i for i in plan if i.action != "migrate"]
-        reasons = {
-            "steam_shortcut": tr("migrate.reason_steam_shortcut"),
-            "symlink": tr("migrate.reason_symlink"),
-        }
-        skipped_text = "\n".join(f"• {i.game.name}: {reasons.get(i.reason, i.reason)}" for i in skipped)
-        if not todo:
-            if not from_startup:
-                text = tr("migrate.nothing")
-                if skipped_text:
-                    text += "\n\n" + tr("migrate.skipped", items=skipped_text)
-                self.notify(text, "info")
-            return
-        names = "\n".join(f"• {i.game.name}" for i in todo)
-        text = tr(
-            "migrate.confirm", count=len(todo), dest=str(lib_root), old=str(get_legacy_games_dir()), names=names
-        )
-        if skipped_text:
-            text += "\n\n" + tr("migrate.skipped", items=skipped_text)
-        box = QMessageBox(_dialog_parent(self))
-        box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle(__app_name__)
-        box.setText(text)
-        btn_go = box.addButton(tr("migrate.btn_migrate"), QMessageBox.ButtonRole.AcceptRole)
-        box.addButton(tr("migrate.btn_later"), QMessageBox.ButtonRole.RejectRole)
-        btn_never = (
-            box.addButton(tr("migrate.btn_dont_ask"), QMessageBox.ButtonRole.DestructiveRole)
-            if from_startup
-            else None
-        )
-        box.exec()
-        clicked = box.clickedButton()
-        box.deleteLater()
-        if btn_never is not None and clicked is btn_never:
-            self.settings.setValue("migration/dont_ask", True)
-            return
-        if clicked is not btn_go:
-            return
-
-        self._begin_busy()
-        self.status_label.setText(tr("migrate.running"))
-        def _migrate() -> MigrationResult:
-            if _is_wine_game_running():
-                raise RuntimeError(tr("migrate.game_running"))
-            return migrate_legacy_games(todo, paths, lib_root)
-
-        worker = SteamOpWorker(_migrate)
-        self._track_worker(worker)
-
-        def _ok(res: object) -> None:
-            self._end_busy()
-            self._refresh_shortcuts()
-            if not isinstance(res, MigrationResult) or self._closing_pending:
-                return
-            lines = [tr("migrate.done", count=len(res.migrated))]
-            if res.failed:
-                lines.append(tr("migrate.failed_items", items="\n".join(f"• {n}: {e}" for n, e in res.failed)))
-            if res.journal is not None:
-                lines.append(tr("migrate.undo_hint", path=str(res.journal)))
-            self.status_label.setText(lines[0])
-            show = QMessageBox.warning if res.failed else QMessageBox.information
-            show(_dialog_parent(self), __app_name__, "\n\n".join(lines))
-
-        def _err(err: str) -> None:
-            self._end_busy()
-            if not self._closing_pending:
-                QMessageBox.critical(_dialog_parent(self), __app_name__, tr("migrate.failed", err=err))
-
-        worker.finished_ok.connect(_ok)
-        worker.failed.connect(_err)
-        worker.start()
 
     def _refresh_shortcuts(self, *, on_done: Callable[[], None] | None = None) -> None:
         self._refresh_libraries()

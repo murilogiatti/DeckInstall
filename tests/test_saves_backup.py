@@ -112,11 +112,10 @@ def test_restore_aborts_when_safety_snapshot_fails(tmp_path: Path) -> None:
 
 
 def test_relocate_and_uninstall_paths_use_the_central_snapshot() -> None:
-    from deckinstall import adopt, migrate, relocate
+    from deckinstall import adopt, relocate
 
     assert "auto_snapshot" in adopt._default_snapshot.__code__.co_names
     assert "snapshot_fn" in relocate.relocate_game.__code__.co_varnames
-    assert "auto_snapshot" in Path(migrate.__file__).read_text()
 
 
 # --- Ludusavi ------------------------------------------------------------------------------------
