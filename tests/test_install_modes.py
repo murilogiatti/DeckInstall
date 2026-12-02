@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 from deckinstall import ui
 from deckinstall.i18n import tr
 from deckinstall.modes import STANDALONE, STEAM
-from tests.test_audit_phase2 import _drain, _make_window, _steam_paths
+from tests.test_ui_lifecycle import _drain, _make_window, _steam_paths
 
 
 def _with_steam(win: ui.MainWindow, tmp_path: Path, steamos: bool = False) -> None:

@@ -5,8 +5,11 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 from unittest import mock
+from unittest.mock import Mock
 
+import pytest
 from PySide6.QtCore import QSettings, Qt
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
 from deckinstall import theme, ui
@@ -66,3 +69,37 @@ def test_fixed_mode_ignores_system_change() -> None:
             assert app.styleSheet() == before and before.startswith(theme.DARK_QSS)
         finally:
             _close(app, win)
+
+
+def test_auto_theme_uses_style_palette_when_scheme_is_unknown() -> None:
+    light = QPalette()
+    light.setColor(QPalette.ColorRole.Window, QColor("#ffffff"))
+    dark = QPalette()
+    dark.setColor(QPalette.ColorRole.Window, QColor("#101010"))
+    app = Mock()
+    app.styleHints.return_value.colorScheme.return_value = Qt.ColorScheme.Unknown
+    app.style.return_value.standardPalette.return_value = light
+    app.palette.return_value = dark
+
+    assert not theme.resolve_is_dark(app, "auto")
+    app.style.return_value.standardPalette.return_value = dark
+    app.palette.return_value = light
+    assert theme.resolve_is_dark(app, "auto")
+
+
+@pytest.mark.parametrize(("fg", "bg"), [
+    ("warning_fg", "bg_window"), ("warning_fg", "warning_bg"),
+    ("info_fg", "bg_window"), ("info_fg", "info_bg"), ("error_fg", "error_bg"),
+    ("progress_fg", "progress_bg"), ("progress_fg", "progress_fill"),
+    ("disabled_fg", "btn_disabled_bg"), ("primary_disabled_fg", "primary_disabled_bg"),
+    ("danger_disabled_fg", "danger_disabled_bg"),
+])
+def test_light_theme_status_and_controls_contrast(fg: str, bg: str) -> None:
+    def luminance(key: str) -> float:
+        rgb = QColor(theme._LIGHT_TOKENS[key]).getRgbF()[:3]
+        linear = [channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+                  for channel in rgb]
+        return sum(component * weight for component, weight in zip(linear, (0.2126, 0.7152, 0.0722), strict=True))
+
+    low, high = sorted([luminance(fg), luminance(bg)])
+    assert (high + 0.05) / (low + 0.05) >= 4.5

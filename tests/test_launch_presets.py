@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import unittest
 from pathlib import Path
 from unittest import mock
 
+from deckinstall import app_updater, launch_presets
 from deckinstall import launch_presets as lp
+from deckinstall.steam_vdf import apply_launch_presets
 from tests import dialog_hosts
 
 FULL = (
@@ -247,3 +250,79 @@ def test_load_last_launch_prefs_strips_removed_fps_and_gamemode() -> None:
     assert "gamemoderun" not in opts
     assert "VKD3D_FRAME_RATE" not in opts
     assert "maxFrameRate" not in opts
+
+
+def test_launch_presets_exact_mangohud_preset_and_app_updater_closes_response(tmp_path: Path) -> None:
+    st10 = launch_presets.parse_presets("MANGOHUD=1 MANGOHUD_CONFIG=preset=10,position=top-right %command%")
+    assert st10["mh_level"] == 0
+    assert st10["mh_position"] == "top-right"
+
+    st3 = launch_presets.parse_presets("MANGOHUD=1 MANGOHUD_CONFIG=preset=1 MANGOHUD_CONFIG=preset=3,position=top-left %command%")
+    assert st3["mh_level"] == 3
+    assert st3["mh_position"] == "top-left"
+
+    fake_resp = mock.MagicMock()
+    fake_resp.json.return_value = {"tag_name": "v0.0.1", "assets": [], "body": "", "html_url": "https://github.com/murilogiatti/DeckInstall/releases"}
+    with (
+        mock.patch.object(app_updater, "_request_github_with_validated_redirects", return_value=fake_resp),
+        mock.patch.object(app_updater, "get_running_appimage", return_value=None),
+    ):
+        info = app_updater.check_app_update()
+    fake_resp.close.assert_called_once()
+    assert info.latest_version == "0.0.1"
+
+
+def test_mangohud_wrapper_survives_preset_changes() -> None:
+    options = "MANGOHUD_CONFIG=preset=3 mangohud %command%"
+    assert launch_presets.parse_presets(options)["mangohud"]
+    assert "mangohud %command%" in launch_presets.apply_presets(options, no_fsync=True)
+    assert launch_presets.apply_presets(options, mangohud=False) == "PROTON_LOCAL_SHADER_CACHE=1 %command%"
+
+
+class TestLaunchPresetsNewFeatures(unittest.TestCase):
+    # 5. legacy LSFG tokens in existing launch options are preserved untouched
+    def test_apply_launch_presets_preserves_legacy_lsfg_tokens(self) -> None:
+        preserved = apply_launch_presets(
+            "ENABLE_LSFG=1 LSFG_MULTIPLIER=2 lsfg-vk %command% -dx11",
+            gamemode=False,
+            mangohud=True,
+            wined3d=False,
+            no_fsync=False,
+        )
+        self.assertIn("ENABLE_LSFG=1", preserved)
+        self.assertIn("LSFG_MULTIPLIER=2", preserved)
+        self.assertIn("lsfg-vk", preserved)
+        self.assertIn("MANGOHUD=1", preserved)
+        self.assertTrue(preserved.endswith("%command% -dx11"))
+
+
+class TestLaunchPresetsRegressions(unittest.TestCase):
+    def test_apply_launch_presets_keeps_lsfg_vk_before_command_and_preserves_winedlloverrides_when_none(
+        self,
+    ) -> None:
+        from deckinstall import steam_vdf
+
+        res1 = steam_vdf.apply_launch_presets(
+            "lsfg-vk --flag",
+            gamemode=False,
+            mangohud=False,
+            wined3d=False,
+            no_fsync=False,
+            winedlloverrides=None,
+        )
+        self.assertEqual(res1, "lsfg-vk %command% --flag")
+
+        res2 = steam_vdf.apply_launch_presets(
+            "WINEDLLOVERRIDES=dxgi=n,b lsfg-vk %command% --flag",
+            gamemode=True,
+            mangohud=False,
+            wined3d=False,
+            no_fsync=False,
+            winedlloverrides=None,
+        )
+        tokens = res2.split()
+        cmd_idx = tokens.index("%command%")
+        self.assertIn("WINEDLLOVERRIDES=dxgi=n,b", tokens[:cmd_idx])
+        self.assertIn("lsfg-vk", tokens[:cmd_idx])
+        self.assertIn("gamemoderun", tokens[:cmd_idx])
+        self.assertEqual(tokens[cmd_idx + 1 :], ["--flag"])

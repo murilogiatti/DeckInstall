@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import threading
 from pathlib import Path
 from unittest import mock
 
@@ -194,3 +196,78 @@ def test_install_tab_lists_libraries_disks_and_absent_games(tmp_path: Path, medi
         app.processEvents()
         win._active_workers.clear()
         win.close()
+
+
+def test_library_record_game_preserves_extra_entry_fields(tmp_path: Path) -> None:
+    lib_root = tmp_path / "DeckInstall"
+    gdir = lib_root / "Games" / "G"
+    gdir.mkdir(parents=True)
+    (lib_root / library.LIBRARY_FILE).write_text(json.dumps({
+        "schema": 1,
+        "id": "lib-x",
+        "games": [{"id": "g1", "name": "Old", "dir": "Games/G", "custom_tag": "keep-me"}],
+    }))
+    library.record_game(lib_root, "g1", "New Name", gdir)
+    saved = library.read_library_file(lib_root)
+    assert saved is not None
+    assert saved["games"][0]["custom_tag"] == "keep-me"
+    assert saved["games"][0]["name"] == "New Name"
+
+
+def test_library_concurrent_record_and_corrupt_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    lib_root = tmp_path / "DeckInstall"
+    library.ensure_library(lib_root, label="Test", internal=True)
+
+    errors: list[Exception] = []
+
+    def _worker(idx: int) -> None:
+        try:
+            gdir = lib_root / "Games" / f"Game{idx}"
+            gdir.mkdir(parents=True, exist_ok=True)
+            library.record_game(lib_root, f"uid-{idx}", f"Game {idx}", gdir)
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_worker, args=(i,)) for i in range(12)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert not errors
+    data = library.read_library_file(lib_root)
+    assert data is not None
+    assert len(data["games"]) == 12
+
+    # Corrupting library.json must NOT silently wipe it with games: [].
+    (lib_root / library.LIBRARY_FILE).write_text("{corrupt", encoding="utf-8")
+    with pytest.raises(OSError, match="corrupt"):
+        library.ensure_library(lib_root, label="Test", internal=True)
+
+
+def test_var_home_and_var_mnt_symlink_compatibility(tmp_path: Path) -> None:
+    # library.list_mount_points deduplicates /mnt -> /var/mnt symlink roots
+    var_mnt = tmp_path / "var" / "mnt"
+    sd = var_mnt / "sdcard"
+    sd.mkdir(parents=True)
+    mnt_link = tmp_path / "mnt"
+    mnt_link.symlink_to(var_mnt)
+    with mock.patch.object(library, "_is_mount", side_effect=lambda p: p.name == "sdcard"):
+        mounts = library.list_mount_points([mnt_link, var_mnt])
+    assert len(mounts) == 1 and mounts[0].resolve() == sd.resolve()
+
+    # library.library_for_path sets internal=True when HOME is a symlink (/home -> /var/home)
+    var_home = tmp_path / "var" / "home" / "deck"
+    var_home.mkdir(parents=True)
+    home_link = tmp_path / "home_link"
+    home_link.symlink_to(var_home)
+    with (
+        mock.patch.dict(os.environ, {"HOME": str(home_link)}),
+        mock.patch.object(library, "INTERNAL_ROOT", home_link / library.LIBRARY_DIRNAME),
+    ):
+        internal = library.ensure_library(var_home / library.LIBRARY_DIRNAME, internal=True)
+        gdir = internal.games_dir / "Sample"
+        gdir.mkdir(parents=True)
+        detected = library.library_for_path(gdir)
+        assert detected is not None and detected.internal is True

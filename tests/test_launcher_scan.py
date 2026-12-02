@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import mock
 
+import pytest
+
 from deckinstall import launcher_scan
+from deckinstall.launcher_scan import scan_external_launcher_games
 
 
 class TestYamlHelpers:
@@ -364,3 +369,102 @@ def test_cleanup_roots_leave_out_configured_ones(tmp_path, monkeypatch):
     assert extra in steam_vdf.external_prefix_roots()
     assert extra not in steam_vdf.external_prefix_roots(include_configured=False)
     assert "external_prefix_roots(include_configured=False)" in Path(cleanup.__file__).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("windows_path", [r"C:\Games\RPG\game.exe", "drive_c/Games/RPG/game.exe"])
+def test_lutris_resolves_installation_inside_prefix(windows_path: str) -> None:
+    home = Path.home()
+    prefix = home / "Prefixes" / "RPG"
+    exe = prefix / "drive_c" / "Games" / "RPG" / "game.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    config = home / ".config" / "lutris" / "games" / "rpg.yml"
+    config.parent.mkdir(parents=True)
+    config.write_text(f"game:\n  prefix: {prefix}\n  exe: '{windows_path}'\n", encoding="utf-8")
+    games = scan_external_launcher_games(home)
+    assert [game.exe_path for game in games] == [exe]
+
+
+class LauncherScanTests(unittest.TestCase):
+    def test_scan_external_launcher_games_lutris_heroic_bottles(self) -> None:
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp)
+
+            # --- Lutris ---
+            lutris_game_dir = home / "Games" / "LutrisGame"
+            lutris_game_dir.mkdir(parents=True)
+            lutris_exe = lutris_game_dir / "game.exe"
+            lutris_exe.write_bytes(b"MZ")
+            lutris_pfx = home / "Prefixes" / "lutris_pfx"
+            lutris_pfx.mkdir(parents=True)
+            lutris_yml_dir = home / ".config" / "lutris" / "games"
+            lutris_yml_dir.mkdir(parents=True)
+            (lutris_yml_dir / "lutris-game-123.yml").write_text(
+                f"name: Lutris Quest\n"
+                f"runner: wine\n"
+                f"game:\n"
+                f"  exe: {lutris_exe}\n"
+                f"  prefix: {lutris_pfx}\n",
+                encoding="utf-8",
+            )
+
+            # --- Heroic (Legendary) ---
+            heroic_dir = home / "Games" / "HeroicGame"
+            heroic_dir.mkdir(parents=True)
+            heroic_exe = heroic_dir / "heroic.exe"
+            heroic_exe.write_bytes(b"MZ")
+            heroic_pfx = home / "Prefixes" / "heroic_pfx"
+            heroic_pfx.mkdir(parents=True)
+            heroic_cfg = home / ".config" / "heroic"
+            (heroic_cfg / "legendaryConfig" / "legendary").mkdir(parents=True)
+            (heroic_cfg / "GamesConfig").mkdir(parents=True)
+            (heroic_cfg / "legendaryConfig" / "legendary" / "installed.json").write_text(
+                json.dumps(
+                    {
+                        "app123": {
+                            "title": "Heroic Adventure",
+                            "install_path": str(heroic_dir),
+                            "executable": "heroic.exe",
+                            "platform": "Windows",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (heroic_cfg / "GamesConfig" / "app123.json").write_text(
+                json.dumps({"app123": {"winePrefix": str(heroic_pfx)}}),
+                encoding="utf-8",
+            )
+
+            # --- Bottles ---
+            bottle_dir = home / ".local" / "share" / "bottles" / "bottles" / "MyBottle"
+            bottle_prog_dir = bottle_dir / "drive_c" / "Program Files" / "BottleApp"
+            bottle_prog_dir.mkdir(parents=True)
+            bottle_exe = bottle_prog_dir / "app.exe"
+            bottle_exe.write_bytes(b"MZ")
+            (bottle_dir / "bottle.yml").write_text(
+                "Name: MyBottle\n"
+                "External_Programs:\n"
+                "  prog1:\n"
+                "    name: Bottle Runner\n"
+                "    path: C:\\Program Files\\BottleApp\\app.exe\n",
+                encoding="utf-8",
+            )
+
+            found = scan_external_launcher_games(home_dir=home)
+            by_source = {g.source: g for g in found}
+            self.assertIn("lutris", by_source)
+            self.assertIn("heroic", by_source)
+            self.assertIn("bottles", by_source)
+
+            self.assertEqual(by_source["lutris"].name, "Lutris Quest")
+            self.assertEqual(by_source["lutris"].exe_path, lutris_exe)
+            self.assertEqual(by_source["lutris"].prefix_dir, lutris_pfx)
+
+            self.assertEqual(by_source["heroic"].name, "Heroic Adventure")
+            self.assertEqual(by_source["heroic"].exe_path, heroic_exe)
+            self.assertEqual(by_source["heroic"].prefix_dir, heroic_pfx)
+
+            self.assertEqual(by_source["bottles"].name, "Bottle Runner")
+            self.assertEqual(by_source["bottles"].exe_path, bottle_exe)
+            self.assertEqual(by_source["bottles"].prefix_dir, bottle_dir)

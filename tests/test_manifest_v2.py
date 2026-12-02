@@ -11,7 +11,7 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import standalone
+from deckinstall import artwork, library, manifest, standalone, steam_paths
 from deckinstall.cleanup import find_cleanup_candidates
 from deckinstall.manifest import (
     MANIFEST_V1,
@@ -210,3 +210,111 @@ def test_v2_rejects_escaping_exe(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert read_manifest_fields(game_dir / MANIFEST_V2) is None
+
+
+def test_manifest_future_schema_readable_and_protected_from_downgrade(tmp_path: Path) -> None:
+    gdir = tmp_path / "Games" / "FutureGame"
+    gdir.mkdir(parents=True)
+    (gdir / "game.exe").write_bytes(b"MZ")
+    mpath = gdir / manifest.MANIFEST_V2
+    mpath.write_text(json.dumps({
+        "schema": 3,
+        "id": "fut-1",
+        "name": "Future Game",
+        "game": {"dir": "Games/FutureGame", "exe": "game.exe"},
+        "prefix": {"path": "Prefixes/FutureGame", "location": "library"},
+        "runtime": {"proton": {"mode": "default", "name": ""}},
+        "created": {"desktop_files": ["a.desktop", "b.desktop"]},
+        "future_feature": {"enabled": True},
+    }))
+
+    fields = manifest.read_manifest_fields(mpath)
+    assert fields is not None
+    assert fields["schema"] == 3
+    assert fields["meta"]["read_only_future"] is True
+    assert fields["meta"]["_extra_top"] == {"future_feature": {"enabled": True}}
+
+    # Writing back must be refused so older DeckInstall never downgrades schema 3 -> 2
+    with pytest.raises(ValueError, match="newer schema 3"):
+        manifest.write_manifest_v2(fields, tmp_path)
+
+
+def test_manifest_sanitizes_traversal_uid_and_desktop_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    apps = tmp_path / "apps"
+    desk = tmp_path / "desktop"
+    apps.mkdir()
+    desk.mkdir()
+    monkeypatch.setattr(standalone, "get_applications_dir", lambda: apps)
+    monkeypatch.setattr(standalone, "get_desktop_dir", lambda: desk)
+
+    evil_target = tmp_path / ".bashrc"
+    evil_target.write_text("# keep me safe\n", encoding="utf-8")
+
+    game_dir = tmp_path / "Games" / "EvilGame"
+    game_dir.mkdir(parents=True)
+    exe = game_dir / "game.exe"
+    exe.write_bytes(b"MZ")
+    prefix_dir = game_dir / "prefix"
+    prefix_dir.mkdir()
+    launch_sh = game_dir / "launch.sh"
+    launch_sh.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    raw = {
+        "schema": 2,
+        "id": "../../../escape",
+        "name": "EvilGame",
+        "game": {"dir": "Games/EvilGame", "exe": "game.exe"},
+        "prefix": {"path": str(prefix_dir)},
+        "cache": {"path": ""},
+        "proton": {"name": "GE-Proton"},
+        "runtime": {"winedlloverrides": "", "launch_options": ""},
+        "created": {
+            "launch_script": str(launch_sh),
+            "desktop_files": [str(evil_target)],
+            "desktop_shortcuts": [str(evil_target)],
+        },
+        "source": {},
+    }
+    mf = game_dir / manifest.MANIFEST_V2
+    mf.write_text(json.dumps(raw), encoding="utf-8")
+
+    loaded = standalone._load_manifest(mf)
+    assert loaded is not None
+    assert loaded.uid == ""
+    assert loaded.desktop_file.parent == apps
+    assert loaded.desktop_shortcut is None
+
+    # Even if someone mutates desktop_file directly, refresh_integration_files refuses out-of-bounds targets.
+    loaded.desktop_file = evil_target
+    standalone.refresh_integration_files(loaded)
+    assert evil_target.read_text(encoding="utf-8") == "# keep me safe\n"
+
+
+def test_medium_safety_guards_manifest_artwork_steam_root_and_empty_library_root(tmp_path: Path) -> None:
+    # [M-03] manifest.library_root_for refuses traversing to "/"
+    assert manifest.library_root_for(Path("/a/b"), "Games/One/Two/Three") is None
+
+    # [M-05] artwork.download_steam_artwork rejects symlinked grid_dir
+    real_grid = tmp_path / "real_grid"
+    real_grid.mkdir()
+    link_grid = tmp_path / "link_grid"
+    link_grid.symlink_to(real_grid)
+    with pytest.raises(OSError, match="symlink"):
+        artwork.download_steam_artwork(620, 123456, link_grid)
+
+    # [M-06] steam_paths.find_steam_root skips empty native userdata and finds active Flatpak Steam
+    empty_native = Path.home() / ".local" / "share" / "Steam" / "userdata"
+    empty_native.mkdir(parents=True)
+    flatpak_steam = (
+        Path.home() / ".var" / "app" / "com.valvesoftware.Steam" / ".local" / "share" / "Steam"
+    )
+    (flatpak_steam / "userdata" / "55555" / "config").mkdir(parents=True)
+    assert steam_paths.find_steam_root() == flatpak_steam
+
+    # [B-08] library.discover_libraries skips registry entries with root=""
+    library.ensure_library(library.internal_library_root(), internal=True)
+    reg = json.loads(library.registry_path().read_text(encoding="utf-8"))
+    reg["libraries"]["corrupt-empty"] = {"root": "", "label": "Broken", "internal": False, "games": []}
+    library.registry_path().write_text(json.dumps(reg), encoding="utf-8")
+    libs = library.discover_libraries()
+    assert all(lib.id != "corrupt-empty" and str(lib.root) for lib in libs)

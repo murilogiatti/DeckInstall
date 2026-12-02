@@ -15,7 +15,7 @@ from deckinstall.modes import STANDALONE, STEAM
 from deckinstall.steam_paths import SteamPaths
 from deckinstall.steam_vdf import load_shortcuts
 from deckinstall.ui_dialogs import configure_game_dialog as cgd
-from tests.test_audit_phase2 import _drain, _make_window, _steam_paths
+from tests.test_ui_lifecycle import _drain, _make_window, _steam_paths
 
 
 def _steam(root: Path) -> SteamPaths:

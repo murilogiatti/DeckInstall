@@ -5,8 +5,13 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 from pathlib import Path
+from unittest import mock
 from unittest.mock import patch
 
+import pytest
+import vdf
+
+from deckinstall import steam_vdf, vdf_queue
 from deckinstall.steam_paths import SteamPaths
 from deckinstall.vdf_queue import QueuedVdfEdit, VdfEditQueue
 
@@ -285,3 +290,165 @@ def test_apply_all_saves_only_failed_edits(tmp_path: Path) -> None:
         result = queue.apply_all(paths)
     assert result.applied == 1 and len(result.errors) == 1
     assert [e.edit_id for e in VdfEditQueue(store).list_pending()] == ["bad"]
+
+
+def _make_steam_paths_pc(root: Path, user_id: str = "12345") -> SteamPaths:
+    userdata = root / "userdata" / user_id
+    cfg = root / "config"
+    (userdata / "config" / "grid").mkdir(parents=True, exist_ok=True)
+    cfg.mkdir(parents=True, exist_ok=True)
+    (root / "steamapps" / "compatdata").mkdir(parents=True, exist_ok=True)
+    (cfg / "loginusers.vdf").write_text('"users" {}\n', encoding="utf-8")
+    shortcuts = userdata / "config" / "shortcuts.vdf"
+    if not shortcuts.exists():
+        shortcuts.write_bytes(vdf.binary_dumps({"shortcuts": {}}))
+    config_vdf = cfg / "config.vdf"
+    if not config_vdf.exists():
+        config_vdf.write_text('"InstallConfigStore"\n{\n}\n', encoding="utf-8")
+    localconfig = userdata / "config" / "localconfig.vdf"
+    if not localconfig.exists():
+        localconfig.write_text('"UserLocalConfigStore"\n{\n}\n', encoding="utf-8")
+    return SteamPaths(
+        steam_root=root,
+        user_id=user_id,
+        userdata_dir=userdata,
+        shortcuts_vdf=shortcuts,
+        grid_dir=userdata / "config" / "grid",
+        config_vdf=config_vdf,
+        compatdata_dir=root / "steamapps" / "compatdata",
+    )
+
+
+def test_vdf_queue_preserves_concurrent_enqueue_and_single_batch_backup(tmp_path: Path) -> None:
+    paths = _make_steam_paths_pc(tmp_path / "steam")
+    exe = tmp_path / "game" / "game.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    appid = steam_vdf.add_or_update_shortcut(paths, "Alpha", exe, launch_options="KEEP=1")
+
+    q = vdf_queue.VdfEditQueue(tmp_path / "queue.json")
+    for idx in range(6):
+        q.enqueue(
+            vdf_queue.QueuedVdfEdit(
+                f"set_proton:{idx}",
+                "set_proton",
+                appid + idx,
+                f"Alpha {idx}",
+                {"proton_name": f"GE-Proton9-{idx}"},
+            )
+        )
+    q.enqueue(
+        vdf_queue.QueuedVdfEdit(
+            "keep_launch",
+            "add_or_update_shortcut",
+            appid,
+            "Alpha",
+            {"app_name": "Alpha", "exe_path": str(exe), "launch_options": None},
+        )
+    )
+
+    concurrent_edit = vdf_queue.QueuedVdfEdit(
+        "late_edit", "set_proton", appid, "Late", {"proton_name": "GE-Proton9-99"}
+    )
+    second_queue = vdf_queue.VdfEditQueue(tmp_path / "queue.json")
+    injected = {"done": False}
+    real_dispatch = q._dispatch_edit
+
+    def _dispatch_with_concurrent_enqueue(p: SteamPaths, edit: vdf_queue.QueuedVdfEdit) -> None:
+        if not injected["done"]:
+            injected["done"] = True
+            vdf_queue.VdfEditQueue(tmp_path / "queue.json").enqueue(concurrent_edit)
+        real_dispatch(p, edit)
+
+    backups: list[Path] = []
+    real_backup = steam_vdf._backup_file
+
+    def _spy_backup(path: Path, *args: object, **kwargs: object) -> Path | None:
+        res = real_backup(path, *args, **kwargs)
+        if res is not None:
+            backups.append(path)
+        return res
+
+    with (
+        mock.patch.object(q, "_dispatch_edit", side_effect=_dispatch_with_concurrent_enqueue),
+        mock.patch.object(vdf_queue, "_backup_file", side_effect=_spy_backup),
+    ):
+        res = q.apply_all(paths)
+
+    assert res.applied == 7 and not res.errors
+    assert backups == [paths.shortcuts_vdf, paths.config_vdf]
+    assert [e.edit_id for e in q.list_pending()] == ["late_edit"]
+    entries = steam_vdf.load_shortcuts(paths.shortcuts_vdf, strict=True)
+    assert entries[0].launch_options == "KEEP=1"
+    replay = second_queue.apply_all(paths)
+    assert replay.applied == 1 and not replay.errors
+    assert steam_vdf.get_shortcut_proton(paths.config_vdf, appid) == "GE-Proton9-99"
+
+
+def test_vdf_queue_rejects_mismatched_steam_root_or_unknown_user(tmp_path: Path) -> None:
+    paths = _make_steam_paths_pc(tmp_path / "steam_a")
+    other_root = tmp_path / "steam_b"
+    other_root.mkdir()
+    q = vdf_queue.VdfEditQueue(tmp_path / "queue.json")
+    q.enqueue(
+        vdf_queue.QueuedVdfEdit(
+            "wrong_root",
+            "set_proton",
+            123,
+            "Game",
+            {"proton_name": "GE-Proton", "steam_root": str(other_root), "user_id": paths.user_id},
+        )
+    )
+    q.enqueue(
+        vdf_queue.QueuedVdfEdit(
+            "missing_user",
+            "set_launch_options",
+            123,
+            "Game",
+            {"launch_options": "A=1", "steam_root": str(paths.steam_root), "user_id": "99999"},
+        )
+    )
+    res = q.apply_all(paths)
+    assert res.applied == 0 and len(res.errors) == 2
+    assert q.pending_count() == 2
+
+
+def test_vdf_clear_failure_keeps_latest_on_disk_edits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = tmp_path / "queue.json"
+    stale = vdf_queue.VdfEditQueue(store)
+    writer = vdf_queue.VdfEditQueue(store)
+    edit = vdf_queue.QueuedVdfEdit("recent", "set_launch_options", 42, "Game", {})
+    writer.enqueue(edit)
+    assert stale.list_pending() == []
+    unlink = Path.unlink
+
+    def fail_queue_unlink(path: Path, missing_ok: bool = False) -> None:
+        if path == store:
+            raise PermissionError("read-only queue")
+        unlink(path, missing_ok=missing_ok)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", fail_queue_unlink)
+        with pytest.raises(vdf_queue.VdfQueueSaveError):
+            stale.clear()
+
+    assert stale.list_pending() == [edit]
+    assert vdf_queue.VdfEditQueue(store).list_pending() == [edit]
+    stale.clear()
+    assert not store.exists()
+    assert not stale.list_pending()
+
+
+def test_vdf_clear_preserves_queue_with_invalid_utf8(tmp_path: Path) -> None:
+    store = tmp_path / "queue.json"
+    queue = vdf_queue.VdfEditQueue(store)
+    malformed = b'{"version": 1, "edits": ["\xff"]}'
+    store.write_bytes(malformed)
+
+    queue.clear()
+
+    assert not queue.list_pending()
+    assert not store.exists()
+    problem = queue.load_problem
+    assert problem is not None and problem.kind == "unreadable"
+    assert problem.preserved is not None and problem.preserved.read_bytes() == malformed

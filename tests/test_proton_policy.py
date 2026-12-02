@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from unittest import mock
+from unittest.mock import Mock, call
 
 import pytest
 
 from deckinstall import proton_policy, runtime_manager, standalone
+from deckinstall import runtime_manager as rm
 from deckinstall.manifest import MANIFEST_V1, MANIFEST_V2
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
@@ -297,3 +299,88 @@ def test_v1_manifest_round_trip_preserves_proton_history_and_loads_legacy(tmp_pa
     on_disk = standalone._load_manifest(v1_path)
     assert on_disk is not None
     assert on_disk.proton_name == new.name and on_disk.meta["proton_previous"] == old.name
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["apply", "legacy"])
+def test_proton_launcher_is_written_before_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: bool,
+) -> None:
+    old = tmp_path / "GE-Proton11-14"
+    new = tmp_path / "UMU-Proton-11.0-2e-x86_64"
+    old.mkdir()
+    launch_script = tmp_path / "launch.sh"
+    launch_script.write_text(f"export PROTONPATH='{old}'\n", encoding="utf-8")
+    game = Mock(proton_name="", meta={}, launch_script=launch_script)
+    writes = Mock()
+    monkeypatch.setattr(proton_policy, "newest_default_proton", lambda: new)
+    monkeypatch.setattr(proton_policy, "refresh_integration_files", writes.launcher)
+    monkeypatch.setattr(proton_policy, "_write_manifest", writes.manifest)
+
+    if legacy:
+        assert proton_policy.retarget_stale_default_games([game]) == 1
+    else:
+        proton_policy._apply(game, "", before=old.name)
+
+    assert writes.mock_calls == [call.launcher(game), call.manifest(game)]
+    assert game.meta["proton_previous"] == old.name
+
+
+def _home_p4(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    h = tmp_path / "home"
+    h.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("XDG_DATA_HOME", str(h / ".local" / "share"))
+    return h
+
+
+def _install_game_p4(tmp_path: Path, name: str, proton_name: str = "") -> standalone.StandaloneGame:
+    src = tmp_path / "Downloads" / name
+    src.mkdir(parents=True, exist_ok=True)
+    exe = src / "Game.exe"
+    exe.write_bytes(PE)
+    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+        return standalone.install_standalone_game(name, exe, src, proton_name=proton_name)
+
+
+def _make_tool_p4(name: str, *, managed: bool = True) -> Path:
+    tool = rm.get_compat_tools_dir() / name
+    tool.mkdir(parents=True, exist_ok=True)
+    (tool / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
+    (tool / "compatibilitytool.vdf").write_text(
+        f'"compatibilitytools"\n{{\n  "compat_tools"\n  {{\n    "{name}"\n    {{\n      "install_path" "."\n    }}\n  }}\n}}\n',
+        encoding="utf-8",
+    )
+    if managed:
+        (tool / ".deckinstall-managed").write_text(f"{name}\n", encoding="utf-8")
+    return tool
+
+
+def test_retarget_without_ge_and_repair_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _home_p4(tmp_path, monkeypatch)
+    for n in ("GE-Proton11-2", "GE-Proton11-3"):
+        _make_tool_p4(n, managed=True)
+
+    # Retarget with newest_default_proton() == None still clears dead PROTONPATH from launch.sh.
+    game = _install_game_p4(tmp_path, "LaunchRefresh", proton_name="")
+    game.launch_script.write_text("export PROTONPATH='/gone/GE-Proton11-3'\n", encoding="utf-8")
+    for d in list(rm.get_compat_tools_dir().iterdir()):
+        if d.is_dir():
+            import shutil
+
+            shutil.rmtree(d)
+    assert proton_policy.newest_default_proton() is None
+    assert proton_policy.retarget_default_games("") == 1
+    assert "/gone/GE-Proton11-3" not in game.launch_script.read_text(encoding="utf-8")
+
+    # repair_managed_proton preserves existing folder if replacement fails.
+    broken = _make_tool_p4("GE-Proton11-9", managed=True)
+    marker = broken / "keep-on-fail.txt"
+    marker.write_text("precious", encoding="utf-8")
+    with (
+        mock.patch.object(rm, "ensure_umu_proton", side_effect=RuntimeError("offline")),
+        pytest.raises(RuntimeError, match="offline"),
+    ):
+        rm.repair_managed_proton(broken)
+    assert marker.is_file()

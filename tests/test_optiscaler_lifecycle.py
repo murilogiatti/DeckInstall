@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import json
+import shutil
+import tempfile
+import unittest
 from pathlib import Path
 from unittest import mock
+from unittest.mock import Mock
 
 import pytest
 
+from deckinstall import optiscaler, standalone
 from deckinstall import optiscaler as opti
-from deckinstall import standalone
 from deckinstall.fsutil import atomic_copy_file
 from deckinstall.manifest import MANIFEST_V2
+from deckinstall.optiscaler import (
+    OPTISCALER_MANIFEST,
+    inspect_optiscaler_state,
+    install_optiscaler_for_game,
+    uninstall_optiscaler_for_game,
+)
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
 
@@ -304,3 +314,150 @@ def test_proxy_override_follows_install_switch_and_removal() -> None:
     assert overrides(switched) == {"d3dcompiler_47": "n", "winmm": "n,b"}
     assert overrides(swap_proxy_override(switched, "winmm", "")) == {"d3dcompiler_47": "n"}
     assert swap_proxy_override(installed, "dxgi", "dxgi") == installed  # reinstall: unchanged
+
+
+def test_optiscaler_journals_backups_before_removing_previous_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    game_dir, payload = tmp_path / "game", tmp_path / "payload"
+    game_dir.mkdir()
+    payload.mkdir()
+    exe = game_dir / "Game.exe"
+    exe.write_bytes(b"MZ")
+    (payload / "OptiScaler.dll").write_bytes(b"old proxy")
+    optiscaler.install_optiscaler_for_game(exe, payload_dir=payload)
+    proxy = game_dir / "dxgi.dll"
+    manifest = game_dir / optiscaler.OPTISCALER_MANIFEST
+    old_manifest = manifest.read_bytes()
+    unlink = Path.unlink
+
+    def interrupt_after_unlink(path: Path, missing_ok: bool = False) -> None:
+        unlink(path, missing_ok=missing_ok)
+        if path == proxy:
+            raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", interrupt_after_unlink)
+        # A hard crash skips the installer exception handler's file restoration.
+        patch.setattr(optiscaler, "_restore_install_files", lambda *_: False)
+        with pytest.raises(KeyboardInterrupt):
+            optiscaler.install_optiscaler_for_game(exe, payload_dir=payload)
+
+    assert not proxy.exists()
+    journal = json.loads(manifest.read_bytes())
+    assert journal["complete"] is False
+    originals = journal["rollback_originals"]
+    assert (game_dir / originals[proxy.name]).read_bytes() == b"old proxy"
+    assert (game_dir / originals[manifest.name]).read_bytes() == old_manifest
+
+
+def test_optiscaler_keeps_original_install_on_reinstall_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    game, payload, prefix = (tmp_path / part for part in ("game", "payload", "prefix"))
+    for path in (game, payload, prefix):
+        path.mkdir()
+    exe = game / "game.exe"
+    exe.write_bytes(b"MZ")
+    proxy = game / "DXGI.dll"
+    proxy.write_bytes(b"original")
+    payload_dll = payload / "OptiScaler.dll"
+    payload_dll.write_bytes(b"OptiScaler old")
+    snapshot = Mock()
+    monkeypatch.setattr("deckinstall.save_sync.snapshot_prefix_state", snapshot)
+    with pytest.raises(optiscaler.OptiScalerConflictError):
+        optiscaler.install_optiscaler_for_game(exe, payload_dir=payload)
+    optiscaler.install_optiscaler_for_game(
+        exe, overwrite_existing=True, payload_dir=payload, prefix_dir=prefix, auto_snapshot=False,
+    )
+    snapshot.assert_not_called()
+    assert proxy.read_bytes() == b"OptiScaler old" and not (game / "dxgi.dll").exists()
+    state = game / optiscaler.OPTISCALER_MANIFEST
+    original_state = state.read_bytes()
+    payload_dll.write_bytes(b"OptiScaler new")
+    write = optiscaler._write_state_manifest
+
+    def fail_after_copy(new_state: optiscaler.OptiScalerState) -> None:
+        if new_state.complete:
+            raise OSError("manifest write failed")
+        write(new_state)
+
+    monkeypatch.setattr(optiscaler, "_write_state_manifest", fail_after_copy)
+    with pytest.raises(OSError, match="manifest write failed"):
+        optiscaler.install_optiscaler_for_game(exe, payload_dir=payload)
+    assert state.read_bytes() == original_state and proxy.read_bytes() == b"OptiScaler old"
+    optiscaler.uninstall_optiscaler_for_game(exe)
+    assert proxy.read_bytes() == b"original"
+
+
+def _make_dummy_pe(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Minimal MZ/PE header so detect_exe_kind recognizes a Windows PE executable
+    data = bytearray(0x100)
+    data[0:2] = b"MZ"
+    data[0x3C:0x40] = (0x80).to_bytes(4, "little")
+    data[0x80:0x84] = b"PE\x00\x00"
+    data[0x84:0x86] = (0x8664).to_bytes(2, "little")
+    path.write_bytes(bytes(data))
+
+
+def _make_optiscaler_payload(payload_dir: Path) -> None:
+    payload_dir.mkdir(parents=True, exist_ok=True)
+    (payload_dir / "OptiScaler.dll").write_bytes(b"OPTISCALER_DLL")
+    (payload_dir / "OptiScaler.ini").write_text("[Upscalers]\nDx12Upscaler=auto\n", encoding="utf-8")
+
+
+class TestOptiScalerRegressions(unittest.TestCase):
+    def test_optiscaler_moved_folder_uninstall_and_traversal_rejection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            payload_dir = root / "payload"
+            _make_optiscaler_payload(payload_dir)
+
+            old_dir = root / "Downloads" / "MyGame"
+            old_exe = old_dir / "MyGame.exe"
+            _make_dummy_pe(old_exe)
+            (old_dir / "dxgi.dll").write_bytes(b"ORIG_DXGI")
+
+            install_optiscaler_for_game(
+                old_exe,
+                proxy_dll="dxgi",
+                overwrite_existing=True,
+                payload_dir=payload_dir,
+            )
+            self.assertTrue((old_dir / "dxgi.dll.deckinstall.bak").is_file())
+
+            # Simulate moving the game folder to ~/Games/MyGame
+            new_dir = root / "Games" / "MyGame"
+            new_dir.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(old_dir), str(new_dir))
+            new_exe = new_dir / "MyGame.exe"
+
+            res = uninstall_optiscaler_for_game(new_exe)
+            self.assertGreaterEqual(res.removed_count, 2)
+            self.assertEqual(res.restored_count, 1)
+            self.assertEqual((new_dir / "dxgi.dll").read_bytes(), b"ORIG_DXGI")
+            self.assertFalse((new_dir / OPTISCALER_MANIFEST).exists())
+
+            # Manifest path traversal rejection
+            outside_file = root / "outside_secret.txt"
+            outside_file.write_text("do-not-delete", encoding="utf-8")
+            (new_dir / OPTISCALER_MANIFEST).write_text(
+                json.dumps(
+                    {
+                        "proxy_dll": "dxgi",
+                        "backend": "auto",
+                        "version": "1.0",
+                        "installed_files": ["../../outside_secret.txt", str(outside_file)],
+                        "backed_up_files": ["../outside_bak.dll"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            state = inspect_optiscaler_state(new_exe)
+            self.assertIsNotNone(state)
+            assert state is not None
+            self.assertEqual(state.installed_files, [])
+            self.assertEqual(state.backed_up_files, [])
+            uninstall_optiscaler_for_game(new_exe)
+            self.assertTrue(outside_file.exists())

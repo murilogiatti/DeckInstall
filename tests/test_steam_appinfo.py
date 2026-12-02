@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from deckinstall import steam_appinfo
 from deckinstall import steam_appinfo as ai
 
 
@@ -67,3 +68,11 @@ def test_broken_entry_unknown_version_and_truncation(tmp_path: Path) -> None:
     f.write_bytes(struct.pack("<II", 0x07564499, 1) + b"\0" * 64)
     assert ai.read_app_names(f) == {}
     assert ai.read_app_names(tmp_path / "missing.vdf") == {}
+
+
+def test_appinfo_truncated_wstr_raises_instead_of_infinite_loop() -> None:
+    # _T_WSTR (0x05), key "k\0", then unterminated UTF-16 bytes "A\0"
+    payload = b"\x05k\x00A\x00"
+    reader = steam_appinfo._Reader(payload, None)
+    with pytest.raises(ValueError, match="Unterminated UTF-16"):
+        reader.kv_map()

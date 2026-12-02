@@ -9,7 +9,8 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import classify, extractor
+from deckinstall import classify, extractor, save_sources
+from deckinstall.steam_paths import SteamPaths
 
 INNO = b"MZ" + b"\x00" * 64 + b"Inno Setup Setup Data (6.2.0)" + b"\x00" * 64
 
@@ -299,3 +300,33 @@ def test_adopt_from_drive_c_merges_into_existing_folder(tmp_path: Path) -> None:
     assert _adopt_from_drive_c(drive_c, target)
     assert sorted(p.name for p in target.iterdir()) == ["My Game"]
     assert (target / "My Game" / "game.exe").is_file() and (target / "My Game" / "old.exe").is_file()
+
+
+def test_classify_no_symlink_and_steam_sources_skip_symlink(
+    tmp_path: Path,
+) -> None:
+    # Symlink loop inside folder doesn't trap classify_source.
+    folder = tmp_path / "pkg"
+    folder.mkdir()
+    (folder / "loop").symlink_to(folder)
+    assert classify.classify_source(folder).kind == classify.UNKNOWN
+
+    # Symlinked appmanifest_*.acf is skipped by steam_save_sources.
+    steam_root = tmp_path / "steam"
+    sa = steam_root / "steamapps"
+    sa.mkdir(parents=True)
+    real_acf = tmp_path / "outside.acf"
+    real_acf.write_text('"AppState"\n{\n "name" "SymlinkGame"\n}\n', encoding="utf-8")
+    (sa / "appmanifest_999.acf").symlink_to(real_acf)
+    user = steam_root / "userdata" / "1"
+    (user / "config").mkdir(parents=True)
+    paths = SteamPaths(
+        steam_root=steam_root,
+        user_id="1",
+        userdata_dir=user,
+        shortcuts_vdf=user / "config" / "shortcuts.vdf",
+        grid_dir=user / "config" / "grid",
+        config_vdf=steam_root / "config" / "config.vdf",
+        compatdata_dir=sa / "compatdata",
+    )
+    assert save_sources.steam_save_sources(paths) == []

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
 from deckinstall import library, relocate
-from tests.test_audit_v023_phase_c import _install_v2_game
+from tests.test_relocate import _install_v2_game
 
 
 def _libs(tmp_path: Path) -> tuple[library.Library, library.Library]:
@@ -74,3 +75,27 @@ def test_an_interrupted_move_is_reported_with_both_places(tmp_path: Path) -> Non
     move.new_dir.rename(move.old_dir)
     assert relocate.interrupted_moves() == []
     assert not move.journal.exists()
+
+
+def test_relocate_journal_kept_when_target_disk_unmounted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    old_dir = tmp_path / "internal" / "Games" / "G"
+    old_dir.mkdir(parents=True)
+    unmounted_target = tmp_path / "unmounted_sd" / "DeckInstall"
+    new_dir = unmounted_target / "Games" / "G"
+
+    jdir = tmp_path / "state" / "DeckInstall" / "relocations"
+    jdir.mkdir(parents=True)
+    jfile = jdir / "g1.json"
+    jfile.write_text(json.dumps({
+        "name": "G",
+        "uid": "g1",
+        "step": "game",
+        "target_root": str(unmounted_target),
+        "old_dir": str(old_dir),
+        "new_dir": str(new_dir),
+    }))
+
+    moves = relocate.interrupted_moves()
+    assert len(moves) == 1
+    assert jfile.exists()

@@ -9,16 +9,24 @@ from __future__ import annotations
 import errno
 import hashlib
 import json
+import os
 import shutil
+import time
+import unittest
 import zipfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import mock
+from unittest.mock import Mock
 
 import pytest
 
-from deckinstall import save_sync
+from deckinstall import manifest, save_sources, save_sync, save_sync_repo
 from deckinstall import save_sync_repo as repo
-from deckinstall.save_sync import plan_sync_all, pull_game_saves, push_game_saves
+from deckinstall.fsutil import file_sha256
+from deckinstall.save_sync import plan_sync_all, pull_game_saves, push_game_saves, snapshot_prefix_saves
+from deckinstall.ui_dialogs import save_sync_dialog as ssd
 
 GAME = "Hollow Test"
 REL = "drive_c/users/steamuser/Documents/HollowTest/save.dat"
@@ -471,3 +479,567 @@ def test_large_entries_are_written_with_zip64(tmp_path: Path, monkeypatch: pytes
     _save(prefix, payload + b"x")
     with pytest.raises(Exception, match="force_zip64|ZIP64 limit"):  # wording differs by Python version
         save_sync.auto_snapshot(prefix, GAME, "manual", dest_root=tmp_path / "snaps3")
+
+
+def test_sync_without_remote_does_not_hash_and_explicit_preview_does_not_replan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    game = tmp_path / "Game"
+    game.mkdir()
+    (game / "slot.sav").write_bytes(b"save")
+    prefix = tmp_path / "prefix"
+    target = save_sync.SyncGameTarget("Game", prefix, extra_dirs=(("steamcloud", game),))
+    sync = tmp_path / "sync"
+    no_hash = Mock(side_effect=AssertionError("read save contents"))
+    monkeypatch.setattr(save_sync, "compute_prefix_saves_fingerprint", no_hash)
+    assert save_sync.plan_sync_all([target], sync)[0].action == "PUSH"
+    monkeypatch.setattr(save_sync, "plan_sync_all", Mock(side_effect=AssertionError("replanned")))
+    preview = save_sync.preview_sync_operation("Game", prefix, sync, "PUSH", extra_dirs=target.extra_dirs)
+    assert [item.rel_path for item in preview.files] == ["steamcloud/slot.sav"]
+
+
+def _save_hardening(prefix: Path, content: bytes) -> Path:
+    path = prefix / "drive_c/users/steamuser/Documents/TestGame/save.dat"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return path
+
+
+def test_save_sync_requires_all_current_head_ids(tmp_path: Path) -> None:
+    game = "Test Game"
+    shared, offline = tmp_path / "shared", tmp_path / "offline"
+    shared.mkdir()
+    offline.mkdir()
+    local, other = tmp_path / "local", tmp_path / "other"
+    save = _save_hardening(local, b"reviewed")
+    first = save_sync.push_game_saves(game, local, shared, expected_heads=set())
+    assert first is not None
+    reviewed = save_sync_repo.read_revision(first).rev_id
+
+    _save_hardening(other, b"unseen")
+    branch = save_sync.push_game_saves(game, other, offline)
+    assert branch is not None
+    shutil.copy2(branch, first.parent / branch.name)
+    current = frozenset({reviewed, save_sync_repo.read_revision(branch).rev_id})
+    assert len(current) == 2
+    save.write_bytes(b"local edits")
+    snapshots = tmp_path / "snapshots"
+
+    with pytest.raises(save_sync.SyncRemoteChangedError):
+        save_sync.pull_game_saves(
+            game, local, shared, snapshots_root=snapshots, rev_id=reviewed, expected_heads={reviewed},
+        )
+    assert save.read_bytes() == b"local edits"
+    assert not snapshots.exists()
+
+    with pytest.raises(save_sync.SyncRemoteChangedError):
+        save_sync.push_game_saves(game, local, shared, resolve_heads=True, expected_heads={reviewed})
+    assert {path.name for path in first.parent.glob("*.zip")} == {first.name, branch.name}
+
+    restored, _ = save_sync.pull_game_saves(
+        game, local, shared, snapshots_root=snapshots, rev_id=reviewed, expected_heads=current,
+    )
+    assert restored == 1
+    assert save.read_bytes() == b"reviewed"
+    merged = save_sync.push_game_saves(game, local, shared, resolve_heads=True, expected_heads=current)
+    assert merged is not None
+    assert set(save_sync_repo.read_revision(merged).parents) == current
+
+
+def test_sync_base_is_device_scoped_on_shared_microsd(tmp_path: Path) -> None:
+    pfx = tmp_path / "sd" / "Prefixes" / "Game1"
+    pfx.mkdir(parents=True)
+    sync_root = tmp_path / "sync"
+    sync_root.mkdir()
+    save_sync_repo.open_sync_root(sync_root, initialize=True)
+    assert save_sync_repo.sync_root_id(sync_root) != ""
+
+    with mock.patch.object(save_sync, "_device_scope_id", return_value="device-deck"):
+        save_sync._record_sync_base(pfx, sync_root, "Game1", "aaa", rev_id="rev-a")
+        assert save_sync._read_sync_base_rev(pfx, sync_root, "Game1") == "rev-a"
+
+    # A second device mounting the exact same ext4 microSD prefix must NOT inherit Device A's base
+    with mock.patch.object(save_sync, "_device_scope_id", return_value="device-machine"):
+        assert save_sync._read_sync_base_rev(pfx, sync_root, "Game1") == ""
+        assert save_sync._read_sync_base_pair(pfx, sync_root, "Game1") == ("", "")
+
+
+def test_sync_link_survives_microsd_remount_at_new_mountpoint(tmp_path: Path) -> None:
+    pfx = tmp_path / "pfx"
+    pfx.mkdir()
+    sync_root = tmp_path / "sync"
+    sync_root.mkdir()
+    save_sync_repo.open_sync_root(sync_root, initialize=True)
+
+    mount_a_game = tmp_path / "mount_a" / "DeckInstall" / "Games" / "MyGame"
+    mount_b_game = tmp_path / "mount_b" / "DeckInstall" / "Games" / "MyGame"
+    for gdir in (mount_a_game, mount_b_game):
+        gdir.mkdir(parents=True)
+        (gdir / "game.exe").write_bytes(b"MZ")
+        (gdir / manifest.MANIFEST_V2).write_text(json.dumps({
+            "schema": 2,
+            "id": "uid-portable-1",
+            "name": "MyGame",
+            "game": {"dir": "Games/MyGame", "exe": "game.exe"},
+            "prefix": {"path": "Prefixes/MyGame"},
+        }))
+    save_sync._record_sync_link(pfx, sync_root, mount_a_game, "MyGame", "MyGame", "sid-123")
+
+    slug, sid = save_sync._read_sync_link(pfx, sync_root, mount_b_game, "MyGame")
+    assert (slug, sid) == ("MyGame", "sid-123")
+
+
+def test_sync_base_honors_n_minus_1_legacy_update(tmp_path: Path) -> None:
+    pfx = tmp_path / "pfx"
+    pfx.mkdir()
+    sync_root = tmp_path / "sync"
+    sync_root.mkdir()
+    save_sync_repo.open_sync_root(sync_root, initialize=True)
+
+    save_sync._record_sync_base(pfx, sync_root, "G", "digest-a", rev_id="rev-a")
+    assert save_sync._read_sync_base_rev(pfx, sync_root, "G") == "rev-a"
+
+    # Simulate v0.42.1 (N-1) updating only the legacy key to rev-b
+    state_path = pfx / save_sync._SYNC_BASE_FILE
+    data = json.loads(state_path.read_text(encoding="utf-8"))
+    data[save_sync._sync_base_key(sync_root, "G")] = {"remote": "digest-b", "local": "digest-b", "rev": "rev-b"}
+    state_path.write_text(json.dumps(data), encoding="utf-8")
+
+    # N must see rev-b instead of stale rev-a
+    assert save_sync._read_sync_base_rev(pfx, sync_root, "G") == "rev-b"
+
+
+def test_save_sync_c3_exact_entry_limit_push_and_pull_symmetry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(save_sync, "_RESTORE_MAX_ENTRIES", 3)
+    pfx = tmp_path / "pfx"
+    save_dir = pfx / "drive_c" / "users" / "steamuser" / "Documents" / "LimitGame"
+    save_dir.mkdir(parents=True)
+    for i in range(3):
+        (save_dir / f"slot{i}.sav").write_bytes(f"data-{i}".encode())
+
+    sync_root = tmp_path / "sync"
+    sync_root.mkdir()
+    save_sync_repo.open_sync_root(sync_root, initialize=True)
+
+    rev_path = save_sync.push_game_saves("LimitGame", pfx, sync_root, extra_dirs=[("prefix", save_dir)])
+    assert rev_path is not None
+    # No .sync.lock inside the synced folder
+    assert not (rev_path.parent.parent / ".sync.lock").exists()
+
+    # Pull into a clean prefix must succeed at the exact same limit
+    pfx2 = tmp_path / "pfx2"
+    save_dir2 = pfx2 / "drive_c" / "users" / "steamuser" / "Documents" / "LimitGame"
+    save_dir2.parent.mkdir(parents=True)
+    restored, _ = save_sync.pull_game_saves(
+        "LimitGame", pfx2, sync_root, snapshots_root=tmp_path / "snaps", extra_dirs=[("prefix", save_dir2)]
+    )
+    assert restored == 3
+
+
+def test_save_sync_zero_byte_only_does_not_publish_or_loop_pull(tmp_path: Path) -> None:
+    pfx = tmp_path / "pfx"
+    save_dir = pfx / "drive_c" / "users" / "steamuser" / "Documents" / "ZeroGame"
+    save_dir.mkdir(parents=True)
+    (save_dir / "marker.sav").write_bytes(b"")
+
+    sync_root = tmp_path / "sync"
+    sync_root.mkdir()
+    save_sync_repo.open_sync_root(sync_root, initialize=True)
+
+    # New writer refuses to publish a 0-byte-only revision
+    assert save_sync.push_game_saves("ZeroGame", pfx, sync_root, extra_dirs=[("prefix", save_dir)]) is None
+
+    # Historical 0-byte-only revision already in sync folder must not trigger repeated PULL
+    game_sync_dir = sync_root / "ZeroGame"
+    revs_dir = game_sync_dir / save_sync_repo.REVS_DIR
+    revs_dir.mkdir(parents=True)
+    rev_id = save_sync_repo.new_rev_id()
+    rev_zip = revs_dir / f"{rev_id}.zip"
+    with zipfile.ZipFile(rev_zip, "w") as zf:
+        zf.writestr("save/prefix/users/steamuser/Documents/ZeroGame/marker.sav", b"")
+        digest, count, total = save_sync_repo.save_entries_digest(zf)
+        zf.writestr(
+            save_sync_repo.REV_MANIFEST,
+            save_sync_repo.revision_manifest(rev_id, [], "sid-zero", digest, count, total, "ZeroGame", None),
+        )
+    target = save_sync.SyncGameTarget("ZeroGame", pfx, extra_dirs=(("prefix", save_dir),))
+    items = save_sync.plan_sync_all([target], sync_root)
+    assert items[0].action == "NO_SAVES"
+
+
+def test_verified_local_copy_enforces_limits_before_testzip(tmp_path: Path) -> None:
+    rev_zip = tmp_path / "bomb.zip"
+    with zipfile.ZipFile(rev_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("save/prefix/a.sav", b"x" * 1024)
+        zf.writestr("save/prefix/b.sav", b"y" * 1024)
+        digest, count, total = save_sync_repo.save_entries_digest(zf)
+        zf.writestr(
+            save_sync_repo.REV_MANIFEST,
+            save_sync_repo.revision_manifest("rev1", [], "sid1", digest, count, total, "G", None),
+        )
+    rev = save_sync_repo.Revision(
+        rev_id="rev1",
+        path=rev_zip,
+        parents=(),
+        save_id="sid1",
+        content_digest=digest,
+        file_count=count,
+        uncompressed_bytes=total,
+        created_at=1.0,
+    )
+    with pytest.raises(save_sync_repo.RevisionInvalid, match="maximum entry count"):
+        save_sync_repo.verified_local_copy(rev, tmp_path / "staging", max_entries=1)
+    with pytest.raises(save_sync_repo.RevisionInvalid, match="maximum uncompressed size"):
+        save_sync_repo.verified_local_copy(rev, tmp_path / "staging", max_total_bytes=1024)
+
+
+def test_push_game_saves_preserves_zero_byte_and_skips_fifo(tmp_path: Path) -> None:
+    pfx = tmp_path / "pfx"
+    save_dir = pfx / "drive_c" / "users" / "steamuser" / "Documents" / "MyGame"
+    save_dir.mkdir(parents=True)
+    (save_dir / "slot1.sav").write_bytes(b"progress")
+    (save_dir / "marker.empty").write_bytes(b"")
+    fifo = save_dir / "pipe.fifo"
+    os.mkfifo(fifo)
+
+    sync_root = tmp_path / "sync"
+    archive = save_sync.push_game_saves("MyGame", pfx, sync_root)
+    assert archive is not None and archive.is_file()
+    import zipfile
+
+    with zipfile.ZipFile(archive) as zf:
+        names = set(zf.namelist())
+    assert any(n.endswith("slot1.sav") for n in names)
+    assert any(n.endswith("marker.empty") for n in names)
+    assert not any(n.endswith("pipe.fifo") for n in names)
+
+
+def _make_prefix_with_save(
+    prefix_dir: Path,
+    rel_subpath: str = "drive_c/users/steamuser/Documents/MyGame/save.dat",
+    content: bytes = b"save-data-v1",
+) -> Path:
+    save_file = prefix_dir / rel_subpath
+    save_file.parent.mkdir(parents=True, exist_ok=True)
+    save_file.write_bytes(content)
+    return save_file
+
+
+class SaveSyncTests(unittest.TestCase):
+    def test_snapshot_rotation_keeps_max_keep(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefix = root / "prefix"
+            snaps = root / "snapshots"
+            _make_prefix_with_save(prefix, content=b"save-content")
+
+            created: list[Path] = []
+            for idx in range(5):
+                snap = snapshot_prefix_saves(
+                    prefix,
+                    "Test Game",
+                    f"op-{idx}",
+                    dest_root=snaps,
+                    max_keep=3,
+                )
+                self.assertIsNotNone(snap)
+                assert snap is not None
+                created.append(snap)
+                # Ensure distinct mtimes for deterministic rotation order.
+                os.utime(snap, (1000 + idx, 1000 + idx))
+
+            game_snap_dir = snaps / "test-game"
+            remaining = sorted(game_snap_dir.glob("*.zip"))
+            self.assertEqual(len(remaining), 3)
+            self.assertEqual(set(remaining), set(created[-3:]))
+
+    def test_push_and_pull_with_pre_pull_snapshot_and_traversal_block(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_prefix = root / "src_prefix"
+            dst_prefix = root / "dst_prefix"
+            sync_root = root / "sync"
+            snaps_root = root / "snaps"
+
+            _make_prefix_with_save(src_prefix, content=b"remote-save-payload")
+            local_save = _make_prefix_with_save(dst_prefix, content=b"local-old-payload")
+
+            pushed_zip = push_game_saves("Cool Game", src_prefix, sync_root)
+            self.assertIsNotNone(pushed_zip)
+            assert pushed_zip is not None
+            self.assertTrue(pushed_zip.is_file())
+            self.assertEqual(pushed_zip.parent.name, "revs")  # one immutable revision per push
+
+            # A revision changed after it was published (traversal and symlink entries added)
+            # no longer matches its manifest: it is refused before anything is extracted.
+            with zipfile.ZipFile(pushed_zip, "a") as zf:
+                zf.writestr("save/users/../../escaped.txt", b"pwned")
+                zf.writestr("save/other_section/bad.txt", b"ignored")
+
+            with self.assertRaises(RuntimeError):
+                pull_game_saves("Cool Game", dst_prefix, sync_root, snapshots_root=snaps_root)
+            self.assertEqual(local_save.read_bytes(), b"local-old-payload")
+            self.assertFalse((root / "escaped.txt").exists())
+            self.assertFalse((dst_prefix / "drive_c" / "escaped.txt").exists())
+
+            # An intact revision restores, with a snapshot of the local saves taken first.
+            pushed_zip.unlink()
+            push_game_saves("Cool Game", src_prefix, sync_root)
+            restored, snap_path = pull_game_saves(
+                "Cool Game",
+                dst_prefix,
+                sync_root,
+                snapshots_root=snaps_root,
+            )
+            self.assertEqual(restored, 1)
+            self.assertIsNotNone(snap_path)
+            assert snap_path is not None
+            self.assertTrue(snap_path.is_file())
+            self.assertEqual(local_save.read_bytes(), b"remote-save-payload")
+
+    def test_plan_sync_all_states(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sync_root = root / "sync"
+
+            # 1) PUSH: local saves only
+            p_push = root / "pfx_push"
+            _make_prefix_with_save(p_push, content=b"push-me")
+
+            # 2) PULL: remote saves only
+            p_pull_src = root / "pfx_pull_src"
+            _make_prefix_with_save(p_pull_src, content=b"pull-me")
+            push_game_saves("Pull Game", p_pull_src, sync_root)
+            p_pull_dst = root / "pfx_pull_dst"
+            p_pull_dst.mkdir(parents=True, exist_ok=True)
+
+            # 3) IN_SYNC: identical digest
+            p_sync = root / "pfx_insync"
+            _make_prefix_with_save(p_sync, content=b"synced-data")
+            push_game_saves("Sync Game", p_sync, sync_root)
+
+            # 4) CONFLICT: two devices published different saves from the same start (offline)
+            p_conflict = root / "pfx_conflict"
+            _make_prefix_with_save(p_conflict, content=b"local-conflict")
+            first = push_game_saves("Conflict Game", p_conflict, sync_root)
+            assert first is not None
+            other = root / "pfx_conflict_other"
+            _make_prefix_with_save(other, content=b"other-device")
+            push_game_saves("Conflict Game", other, sync_root, resolve_heads=True)  # replaces `first`
+            # ...but the other device made its revision before seeing `first`: drop that link
+            import zipfile as _zf
+
+            newest = max((p for p in first.parent.glob("*.zip") if p != first), key=lambda p: p.stat().st_mtime)
+            with _zf.ZipFile(newest) as zin:
+                items = [(i, zin.read(i)) for i in zin.infolist()]
+            manifest = json.loads(dict((i.filename, d) for i, d in items)["deckinstall-revision.json"])
+            manifest["parents"] = []
+            with _zf.ZipFile(newest, "w") as zout:
+                for i, d in items:
+                    zout.writestr(i, json.dumps(manifest) if i.filename == "deckinstall-revision.json" else d)
+
+            plan = plan_sync_all(
+                [
+                    ("Push Game", p_push),
+                    ("Pull Game", p_pull_dst),
+                    ("Sync Game", p_sync),
+                    ("Conflict Game", p_conflict),
+                ],
+                sync_root,
+            )
+            by_name = {item.game_name: item.action for item in plan}
+            self.assertEqual(by_name["Push Game"], "PUSH")
+            self.assertEqual(by_name["Pull Game"], "PULL")
+            self.assertEqual(by_name["Sync Game"], "IN_SYNC")
+            self.assertEqual(by_name["Conflict Game"], "CONFLICT")
+
+            # Three-way decision against the last synced digest (base), not timestamps.
+            dev_a = root / "dev_a"
+            a_file = _make_prefix_with_save(dev_a, content=b"v1")
+            push_game_saves("TS Game", dev_a, sync_root)
+            dev_b = root / "dev_b"
+            dev_b.mkdir()
+            updated_at = time.time()
+            self.assertEqual(plan_sync_all([("TS Game", dev_b)], sync_root)[0].action, "PULL")
+            pull_game_saves("TS Game", dev_b, sync_root, snapshots_root=root / "snaps_b")
+            self.assertEqual(plan_sync_all([("TS Game", dev_b)], sync_root)[0].action, "IN_SYNC")
+
+            # Only local changed (even with an older mtime) -> PUSH.
+            a_file.write_bytes(b"v2-local")
+            os.utime(a_file, (updated_at - 1000, updated_at - 1000))
+            self.assertEqual(plan_sync_all([("TS Game", dev_a)], sync_root)[0].action, "PUSH")
+            push_game_saves("TS Game", dev_a, sync_root)
+
+            # Device B only has the old base -> remote changed only -> PULL.
+            self.assertEqual(plan_sync_all([("TS Game", dev_b)], sync_root)[0].action, "PULL")
+
+            # Both changed since base -> CONFLICT even if B's files are newer.
+            b_file = next((dev_b / "drive_c").rglob("save.dat"))
+            b_file.write_bytes(b"v2-from-b")
+            self.assertEqual(plan_sync_all([("TS Game", dev_b)], sync_root)[0].action, "CONFLICT")
+
+            # No base recorded on this device and digests differ -> CONFLICT.
+            dev_c = root / "dev_c"
+            _make_prefix_with_save(dev_c, content=b"other")
+            self.assertEqual(plan_sync_all([("TS Game", dev_c)], sync_root)[0].action, "CONFLICT")
+
+
+def test_m31_b07_sync_reconciliation_symlink_saves_size_and_slug_collision(tmp_path: Path) -> None:
+    sync_root = tmp_path / "sync"
+    src_pfx = tmp_path / "src_pfx"
+    (src_pfx / "drive_c" / "users" / "steamuser" / "Documents").mkdir(parents=True)
+    (src_pfx / "drive_c" / "users" / "steamuser" / "Documents" / "s.sav").write_bytes(b"remote-save")
+    save_sync.push_game_saves("CrossUser", src_pfx, sync_root)
+
+    # Pull into a non-Proton Wine prefix (users/murilo) must immediately report IN_SYNC!
+    dst_pfx = tmp_path / "dst_pfx"
+    (dst_pfx / "drive_c" / "users" / "murilo" / "Documents").mkdir(parents=True)
+    pulled, _ = save_sync.pull_game_saves("CrossUser", dst_pfx, sync_root, snapshots_root=tmp_path / "s")
+    assert pulled == 1
+    assert (dst_pfx / "drive_c" / "users" / "murilo" / "Documents" / "s.sav").read_bytes() == b"remote-save"
+    plan = save_sync.plan_sync_all([("CrossUser", dst_pfx)], sync_root)
+    assert plan[0].action == "IN_SYNC"
+
+    # Symlinked latest.zip must be ignored by pull_game_saves & plan_sync_all.
+    evil_zip = tmp_path / "evil.zip"
+    with zipfile.ZipFile(evil_zip, "w") as zf:
+        zf.writestr("save/users/murilo/Documents/s.sav", b"evil")
+    sym_sync = tmp_path / "sym_sync"
+    (sym_sync / "crossuser").mkdir(parents=True)
+    (sym_sync / "crossuser" / "latest.zip").symlink_to(evil_zip)
+    assert save_sync.pull_game_saves("CrossUser", dst_pfx, sym_sync) == (0, None)
+    assert (dst_pfx / "drive_c" / "users" / "murilo" / "Documents" / "s.sav").read_bytes() == b"remote-save"
+
+    # saves_size includes home_files when passed metadata (no game_dir manifest lookup).
+    game_dir = tmp_path / "game"
+    game_dir.mkdir()
+    (game_dir / "profile.dat").write_bytes(b"12345")
+    home = tmp_path / "home"
+    (home / ".config" / "SGame").mkdir(parents=True)
+    (home / ".config" / "SGame" / "cfg.sav").write_bytes(b"123")
+    with mock.patch.object(save_sync, "_home_root", return_value=home):
+        total, cnt = save_sources.saves_size(
+            tmp_path / "empty_pfx",
+            game_name="SGame",
+            game_dir=game_dir,
+            steam_appid=99,
+            home_files=(".config/SGame/cfg.sav",),
+        )
+    assert (total, cnt) == (3, 1)
+
+    # collect_save_targets keeps distinct games colliding on slug ("DOOM" 1993 vs 2016) with distinct prefixes.
+    pfx1 = tmp_path / "pfx1"
+    pfx2 = tmp_path / "pfx2"
+    (pfx1 / "drive_c").mkdir(parents=True)
+    (pfx2 / "drive_c").mkdir(parents=True)
+    fake_win = SimpleNamespace(
+        _standalone_games=[
+            SimpleNamespace(
+                name="DOOM",
+                prefix_dir=pfx1,
+                game_dir=tmp_path / "g1",
+                steam_appid=None,
+                uid="g1",
+            )
+        ],
+        paths=None,
+        _steam_shortcuts=[],
+        _external_games=[
+            SimpleNamespace(name="DOOM", prefix_dir=pfx2, game_dir=tmp_path / "g2", runner="wine", source="heroic")
+        ],
+        _external_save_targets=[],
+    )
+    targets = ssd.collect_save_targets(fake_win)  # type: ignore[arg-type]
+    assert len(targets) == 2
+    assert {t.prefix_dir for t in targets} == {pfx1, pfx2}
+
+
+class TestSaveSyncRegressions(unittest.TestCase):
+    def test_save_sync_pull_rejects_sha256_mismatch(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_pfx = root / "src_pfx"
+            dst_pfx = root / "dst_pfx"
+            sync_root = root / "sync"
+            snaps_root = root / "snaps"
+
+            src_save = src_pfx / "drive_c" / "users" / "deck" / "Documents" / "save.dat"
+            src_save.parent.mkdir(parents=True)
+            src_save.write_bytes(b"REMOTE")
+
+            dst_save = dst_pfx / "drive_c" / "users" / "deck" / "Documents" / "save.dat"
+            dst_save.parent.mkdir(parents=True)
+            dst_save.write_bytes(b"LOCAL_SAFE")
+
+            pushed_zip = push_game_saves("TamperGame", src_pfx, sync_root)
+            self.assertIsNotNone(pushed_zip)
+            assert pushed_zip is not None
+
+            # a damaged (or half-transferred) revision: one byte of the stored save changed
+            import struct
+            import zipfile
+
+            with zipfile.ZipFile(pushed_zip) as zf:
+                info = next(i for i in zf.infolist() if i.filename.endswith("save.dat"))
+            data = bytearray(pushed_zip.read_bytes())
+            name_len, extra_len = struct.unpack("<HH", data[info.header_offset + 26:info.header_offset + 30])
+            data[info.header_offset + 30 + name_len + extra_len] ^= 0xFF  # first byte of the stored data
+            pushed_zip.write_bytes(bytes(data))
+
+            with self.assertRaises(RuntimeError) as ctx:
+                pull_game_saves("TamperGame", dst_pfx, sync_root, snapshots_root=snaps_root)
+            self.assertIn("checksum mismatch", str(ctx.exception))
+            self.assertEqual(dst_save.read_bytes(), b"LOCAL_SAFE")
+
+    def test_pull_game_saves_restores_mtime_and_requires_metadata(self) -> None:
+        import json
+        import zipfile
+
+        from deckinstall import save_sync
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pfx = root / "pfx"
+            sync_root = root / "sync"
+            game_sync = sync_root / "mygame"
+            game_sync.mkdir(parents=True)
+            zpath = game_sync / "latest.zip"
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("users/steamuser/AppData/Local/MyGame/save.dat", b"SAVE1")
+
+            with self.assertRaises(RuntimeError):
+                save_sync.pull_game_saves("MyGame", pfx, sync_root, snapshots_root=root / "snaps")
+
+            sha = file_sha256(zpath)
+            target_ts = 1700000123.0
+            (game_sync / "meta.json").write_text(
+                json.dumps({"sha256": sha, "updated_at": target_ts}),
+                encoding="utf-8",
+            )
+            count, _ = save_sync.pull_game_saves("MyGame", pfx, sync_root, snapshots_root=root / "snaps")
+            self.assertEqual(count, 1)
+            restored = pfx / "drive_c" / "users" / "steamuser" / "AppData" / "Local" / "MyGame" / "save.dat"
+            self.assertAlmostEqual(restored.stat().st_mtime, target_ts, delta=1.0)
+
+    def test_push_game_saves_allows_exact_max_entries_and_rejects_excess(self) -> None:
+        from unittest.mock import patch
+
+        from deckinstall import save_sync
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pfx = root / "pfx"
+            save_dir = pfx / "drive_c" / "users" / "steamuser" / "AppData" / "Local" / "MyGame"
+            save_dir.mkdir(parents=True)
+            (save_dir / "s1.dat").write_bytes(b"ONE")
+            (save_dir / "s2.dat").write_bytes(b"TWO")
+            sync_root = root / "sync"
+
+            with patch.object(save_sync, "_RESTORE_MAX_ENTRIES", 2):
+                out_zip = save_sync.push_game_saves("MyGame", pfx, sync_root)
+                self.assertIsNotNone(out_zip)
+                self.assertTrue(out_zip.is_file())
+
+                (save_dir / "s3.dat").write_bytes(b"THREE")
+                with self.assertRaisesRegex(RuntimeError, "maximum entry count"):
+                    save_sync.push_game_saves("MyGame", pfx, sync_root)

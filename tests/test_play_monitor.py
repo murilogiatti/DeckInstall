@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import os
+import signal
 import time
+from concurrent.futures import Future
 from pathlib import Path
 from unittest import mock
+from unittest.mock import Mock
 
 import pytest
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QEventLoop, QObject, QTimer
 from PySide6.QtWidgets import QApplication
 
+from deckinstall import play_monitor
 from deckinstall import play_monitor as pm
 
 
@@ -364,3 +368,85 @@ def test_play_asks_before_starting_with_low_memory() -> None:
             assert ui.MainWindow._confirm_play_with_low_memory(win, "Game")  # Play anyway
     assert len(seen) == 2 and "6.00 GB" in seen[0] and "/tmp" in seen[0] and "5.00 GB" in seen[0]
     assert tr("play.low_memory_play")
+
+
+def test_play_monitor_scopes_game_processes_and_recognizes_owned_zombies(tmp_path: Path) -> None:
+    for pid, status, session in ((123, "Z", 10), (456, "S", 20)):
+        proc = tmp_path / str(pid)
+        proc.mkdir()
+        (proc / "stat").write_text(f"{pid} (Game.exe) {status} 1 {session} {session} 0\n", encoding="utf-8")
+    assert play_monitor.exe_process_state("Game.exe", str(tmp_path), scope=set(), session_id=10) == (False, True)
+    assert play_monitor.exe_process_state("Game.exe", str(tmp_path), scope={456}, session_id=10) == (True, True)
+
+
+def test_proc_batch_reads_each_pid_once_and_skips_kernel_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    one = ("/games/game-a",)
+    two = ("/games/game-b",)
+    base = tmp_path / "123"
+    base.mkdir()
+    (base / "cmdline").write_bytes(b"wine\0")
+    (base / "stat").write_bytes(b"123 (game.exe) S 1 1 123")
+    (base / "environ").write_bytes(b"WINEPREFIX=/games/game-a/pfx\0STEAM_COMPAT_DATA_PATH=/games/game-b\0")
+    kernel = tmp_path / "124"
+    kernel.mkdir()
+    (kernel / "cmdline").touch()
+    read = Mock(wraps=play_monitor._read)
+    monkeypatch.setattr(play_monitor, "_read", read)
+
+    snapshot = play_monitor._scan_processes({one, two}, {"game.exe"}, str(tmp_path))
+
+    assert snapshot.matches == {one: {123}, two: {123}}
+    assert snapshot.exe_pids("game.exe") == {123}
+    reads = [call.args[0] for call in read.call_args_list]
+    assert reads.count(str(base / "environ")) == 1
+    assert str(kernel / "environ") not in reads
+
+
+def test_play_monitor_prefix_boundaries_cwd_and_bootstrapper(tmp_path: Path) -> None:
+    root = tmp_path / "proc"
+    watch = ("/home/deck/Games/Portal",)
+    for pid, cmd, env, cwd in (
+        ("101", "wine\0/home/deck/Games/Portal 2/portal2.exe\0", b"", "/"),
+        ("102", "bash\0", b"WINEPREFIX=\0", "/"),
+        ("103", "dolphin\0", b"", "/home/deck/Games/Portal"),
+        ("104", "wine\0/home/deck/Games/Portal/hl2.exe\0", b"", "/home/deck/Games/Portal"),
+    ):
+        p = root / pid
+        p.mkdir(parents=True)
+        (p / "cmdline").write_text(cmd)
+        (p / "environ").write_bytes(env)
+        (p / "cwd").symlink_to(cwd)
+    assert play_monitor.find_game_pids(watch, str(root)) == {104}
+
+
+def test_play_monitor_recovers_after_scan_exception() -> None:
+    from PySide6.QtWidgets import QApplication
+
+    _app = QApplication.instance() or QApplication([])
+    mon = play_monitor.PlayMonitor(None)
+    bad: Future = Future()
+    bad.set_exception(RuntimeError("proc glitch"))
+    mon._proc_poll = bad
+    mon._tick()
+    assert mon._proc_poll is None
+
+
+def test_kill_pids_never_sigkills_when_initial_epoch_unknown() -> None:
+    app = QApplication.instance() or QApplication([])
+    mon = play_monitor.PlayMonitor(app)
+    kills: list[tuple[int, int]] = []
+    try:
+        with (
+            mock.patch.object(play_monitor, "process_start_epoch", return_value=None),
+            mock.patch.object(os, "kill", side_effect=lambda pid, sig: kills.append((pid, sig))),
+        ):
+            mon.kill_pids({987654}, grace_ms=10)
+            loop = QEventLoop()
+            QTimer.singleShot(50, loop.quit)
+            loop.exec()
+    finally:
+        mon.deleteLater()
+
+    assert (987654, signal.SIGKILL) not in kills

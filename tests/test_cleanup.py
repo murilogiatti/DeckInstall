@@ -2,18 +2,29 @@
 
 from __future__ import annotations
 
+import json
+import os
+import tempfile
+import unittest
 from pathlib import Path
 from unittest import mock
 
-from deckinstall import cleanup, library, runtime_manager
+import pytest
+import vdf
+
+from deckinstall import cleanup, launcher_scan, library, runtime_manager, standalone
 from deckinstall.cleanup import (
     GROUP_DEFAULT_CHECKED,
     GROUP_ORDER,
     RULES,
     CleanupCandidate,
+    delete_cleanup_candidates_checked,
     find_cleanup_candidates,
     is_default_checked,
 )
+from deckinstall.fsutil import desktop_exec_quote
+from deckinstall.manifest import MANIFEST_V2
+from deckinstall.steam_paths import SteamPaths
 
 
 def _scan(home: Path, roots: list[Path] | None = None, deep: bool = True) -> list[CleanupCandidate]:
@@ -236,5 +247,376 @@ def test_restored_snapshot_can_be_removed_only_while_game_files_match() -> None:
     live.write_bytes(b"verified")
     assert save_sync.remove_restored_snapshot(archive, prefix, None)
     assert not archive.exists() and live.read_bytes() == b"verified"
+
+
+def test_orphan_check_understands_escaped_exec(tmp_path: Path) -> None:
+    game = tmp_path / "100% Orange $Juice"
+    game.mkdir()
+    script = game / "launch.sh"
+    script.write_text("#!/bin/sh\n")
+    df = tmp_path / "deckinstall-x.desktop"
+    df.write_text(f"[Desktop Entry]\nExec={desktop_exec_quote(script)}\nPath={game}\n")
+    assert cleanup._is_orphan_desktop_file(df) is False
+    assert standalone._desktop_points_to_game_dir(df, game)
+
+
+def _make_steam_p1(root: Path) -> SteamPaths:
+    steam = root / "Steam"
+    user = steam / "userdata" / "10"
+    (user / "config").mkdir(parents=True)
+    (steam / "config").mkdir(parents=True)
+    (steam / "steamapps" / "compatdata").mkdir(parents=True)
+    return SteamPaths(
+        steam_root=steam,
+        user_id="10",
+        userdata_dir=user,
+        shortcuts_vdf=user / "config" / "shortcuts.vdf",
+        grid_dir=user / "config" / "grid",
+        config_vdf=steam / "config" / "config.vdf",
+        compatdata_dir=steam / "steamapps" / "compatdata",
+    )
+
+
+def test_cleanup_protects_active_external_prefixes_and_unmounted_steam_apps(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    paths = _make_steam_p1(tmp_path)
+    # Libraryfolders records app 777777 on an unmounted SD card.
+    (paths.steam_root / "steamapps" / "libraryfolders.vdf").write_text(
+        '"libraryfolders"\n{\n\t"1"\n\t{\n\t\t"path"\t"/run/media/deck/RemovedSD"\n'
+        '\t\t"apps"\n\t\t{\n\t\t\t"777777"\t"1000"\n\t\t}\n\t}\n}\n',
+        encoding="utf-8",
+    )
+    (paths.compatdata_dir / "777777" / "pfx" / "drive_c").mkdir(parents=True)
+    # Heroic game with active prefix inside prefix_roots.
+    pfx_root = tmp_path / "HeroicPfx"
+    active_pfx = pfx_root / "ActiveGame"
+    (active_pfx / "drive_c" / "users" / "steamuser").mkdir(parents=True)
+    ext = launcher_scan.ExternalLauncherGame("heroic", "ActiveGame", tmp_path / "g.exe", tmp_path, active_pfx, "wine")
+    with (
+        mock.patch("deckinstall.launcher_scan.scan_external_launcher_games", return_value=[ext]),
+        mock.patch("deckinstall.adopt._scan_hydra", return_value=[]),
+        mock.patch.object(cleanup, "external_prefix_roots", return_value=[pfx_root]),
+    ):
+        cands = cleanup.find_cleanup_candidates(paths, extra_external_roots=[pfx_root], home_dir=home)
+    cand_paths = {c.path.resolve() for c in cands}
+    assert (paths.compatdata_dir / "777777").resolve() not in cand_paths
+    assert active_pfx.resolve() not in cand_paths
+
+
+def test_cleanup_fails_closed_when_external_launcher_scan_raises(tmp_path: Path) -> None:
+    ext_root = tmp_path / "ext_prefixes"
+    pfx = ext_root / "my_active_game"
+    (pfx / "drive_c" / "users" / "steamuser").mkdir(parents=True)
+    with mock.patch("deckinstall.adopt._scan_hydra", side_effect=RuntimeError("db locked")):
+        ctx = cleanup._ScanContext(
+            paths=None,
+            home_dir=tmp_path,
+            extra_external_roots=[ext_root],
+            selected_paths=None,
+        )
+        assert ctx.external_scan_failed is True
+        found = list(cleanup._find_launcher_prefixes(ctx))
+        assert found == []
+
+
+def _make_steam_paths_nf(tmp_path: Path) -> SteamPaths:
+    steam_root = tmp_path / "Steam"
+    userdata = steam_root / "userdata" / "123456"
+    (userdata / "config").mkdir(parents=True, exist_ok=True)
+    (steam_root / "config").mkdir(parents=True, exist_ok=True)
+    (steam_root / "steamapps" / "compatdata").mkdir(parents=True, exist_ok=True)
+    return SteamPaths(
+        steam_root=steam_root,
+        user_id="123456",
+        userdata_dir=userdata,
+        shortcuts_vdf=userdata / "config" / "shortcuts.vdf",
+        grid_dir=userdata / "config" / "grid",
+        config_vdf=steam_root / "config" / "config.vdf",
+        compatdata_dir=steam_root / "steamapps" / "compatdata",
+    )
+
+
+class TestCleanupNewFeatures(unittest.TestCase):
+    # 8. "Prefix Cache" in find_cleanup_candidates + delete_cleanup_candidates_checked recreating Temp
+    def test_prefix_cache_cleanup_recreates_temp(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            paths = _make_steam_paths_nf(tmp_path)
+            appid = 555111
+            manifest = paths.steam_root / "steamapps" / f"appmanifest_{appid}.acf"
+            manifest.write_text(
+                f'"AppState"\n{{\n\t"appid"\t\t"{appid}"\n\t"name"\t\t"Cached Game"\n}}\n',
+                encoding="utf-8",
+            )
+            temp_dir = (
+                paths.compatdata_dir / str(appid) / "pfx" / "drive_c" / "users" / "steamuser" / "AppData" / "Local" / "Temp"
+            )
+            temp_dir.mkdir(parents=True)
+            junk = temp_dir / "shader_junk.tmp"
+            junk.write_bytes(b"1234567890")
+
+            home_dir = tmp_path / "home"
+            home_dir.mkdir()
+
+            candidates = find_cleanup_candidates(paths, include_system_caches=True, home_dir=home_dir)
+            prefix_caches = [c for c in candidates if c.category == "Prefix Cache"]
+            self.assertEqual(len(prefix_caches), 1)
+            self.assertEqual(prefix_caches[0].path, temp_dir)
+            self.assertEqual(prefix_caches[0].size_bytes, 10)
+
+            deleted, freed, errors = delete_cleanup_candidates_checked(
+                paths=paths,
+                candidates=prefix_caches,
+                include_system_caches=True,
+                home_dir=home_dir,
+            )
+            self.assertEqual(deleted, 1)
+            self.assertEqual(freed, 10)
+            self.assertEqual(errors, [])
+            self.assertTrue(temp_dir.is_dir())
+            self.assertFalse(junk.exists())
+
+
+PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
+
+
+def _home_pa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    h = tmp_path / "home"
+    h.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("XDG_DATA_HOME", str(h / ".local" / "share"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(h / ".cache"))
+    monkeypatch.setenv("STEAM_EXTRA_COMPAT_TOOLS_PATHS", "")
+    return h
+
+
+def _steam_paths_pa(root: Path, uid: str = "42", extra_uids: tuple[str, ...] = ()) -> SteamPaths:
+    for u in (uid, *extra_uids):
+        (root / "userdata" / u / "config" / "grid").mkdir(parents=True, exist_ok=True)
+    (root / "config").mkdir(parents=True, exist_ok=True)
+    (root / "steamapps" / "compatdata").mkdir(parents=True, exist_ok=True)
+    ud = root / "userdata" / uid
+    return SteamPaths(
+        steam_root=root,
+        user_id=uid,
+        userdata_dir=ud,
+        shortcuts_vdf=ud / "config" / "shortcuts.vdf",
+        grid_dir=ud / "config" / "grid",
+        config_vdf=root / "config" / "config.vdf",
+        compatdata_dir=root / "steamapps" / "compatdata",
+    )
+
+
+def _write_pe_pa(exe: Path) -> Path:
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_bytes(PE)
+    return exe
+
+
+def test_cleanup_protects_v2_library_proton_and_steamrt3(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _home_pa(tmp_path, monkeypatch)
+    lib = library.ensure_library(library.internal_library_root(), internal=True)
+    game_dir = lib.games_dir / "Alpha"
+    exe = _write_pe_pa(game_dir / "alpha.exe")
+    (lib.prefixes_dir / "uid-alpha" / "drive_c").mkdir(parents=True)
+
+    compat_dir = home / ".local" / "share" / "Steam" / "compatibilitytools.d"
+    ge10 = compat_dir / "GE-Proton10-2"
+    ge11 = compat_dir / "GE-Proton11-5"
+    for tool in (ge10, ge11):
+        tool.mkdir(parents=True)
+        (tool / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
+        (tool / "big.bin").write_bytes(b"x" * 16)
+
+    umu_dir = home / ".local" / "share" / "umu"
+    (umu_dir / "steamrt4").mkdir(parents=True)
+    (umu_dir / "steamrt4" / "toolmanifest.vdf").write_text('"manifest"\n{}\n', encoding="utf-8")
+    (umu_dir / "steamrt3").mkdir(parents=True)
+    (umu_dir / "steamrt3" / "big.bin").write_bytes(b"x" * 16)
+
+    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
+        standalone.install_standalone_game(
+            "Alpha",
+            exe,
+            game_dir=game_dir,
+            proton_name="GE-Proton10-2",
+            create_desktop_shortcut=False,
+            create_menu_shortcut=False,
+            library=lib,
+            uid="uid-alpha",
+        )
+    assert (game_dir / MANIFEST_V2).is_file()
+
+    candidates = cleanup.find_cleanup_candidates(None, include_system_caches=False)
+    labels = {c.label for c in candidates}
+    assert "compatibilitytools.d/GE-Proton10-2" not in labels
+    assert "umu/steamrt3" not in labels
+
+
+def test_cleanup_corrupt_shortcuts_skips_orphan_compatdata_and_shadercache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _home_pa(tmp_path, monkeypatch)
+    paths = _steam_paths_pa(tmp_path / "steam", uid="42", extra_uids=("99",))
+    paths.shortcuts_vdf.write_bytes(vdf.binary_dumps({"shortcuts": {}}))
+    (paths.steam_root / "userdata" / "99" / "config" / "shortcuts.vdf").write_bytes(b"\xff\xfe\x00bad")
+
+    orphan_compat = paths.compatdata_dir / "999999"
+    (orphan_compat / "pfx" / "drive_c").mkdir(parents=True)
+    orphan_shader = paths.steam_root / "steamapps" / "shadercache" / "999999"
+    orphan_shader.mkdir(parents=True)
+    (orphan_shader / "cache.bin").write_bytes(b"1234")
+
+    candidates = cleanup.find_cleanup_candidates(paths, include_system_caches=False)
+    labels = {c.label for c in candidates}
+    assert "compatdata/999999" not in labels
+    assert "shadercache/999999" not in labels
+
+
+def test_cleanup_preserves_desktop_files_for_unmounted_library(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = _home_pa(tmp_path, monkeypatch)
+    library.ensure_library(library.internal_library_root(), internal=True)
+    unmounted_root = tmp_path / "missing_disk" / "DeckInstall"
+    reg = library.registry_path()
+    reg_data = json.loads(reg.read_text(encoding="utf-8"))
+    reg_data["libraries"]["sd-unmounted"] = {
+        "root": str(unmounted_root),
+        "label": "SD",
+        "internal": False,
+        "games": [],
+    }
+    reg.write_text(json.dumps(reg_data), encoding="utf-8")
+
+    apps_dir = home / ".local" / "share" / "applications"
+    apps_dir.mkdir(parents=True, exist_ok=True)
+    sd_desktop = apps_dir / "deckinstall-sdgame.desktop"
+    sd_desktop.write_text(
+        f"[Desktop Entry]\nName=SDGame\nExec={unmounted_root}/Games/SDGame/launch.sh\nPath={unmounted_root}/Games/SDGame\n",
+        encoding="utf-8",
+    )
+    dead_desktop = apps_dir / "deckinstall-dead.desktop"
+    dead_desktop.write_text(
+        "[Desktop Entry]\nName=Dead\nExec=/nonexistent/dead_dir/launch.sh\nPath=/nonexistent/dead_dir\n",
+        encoding="utf-8",
+    )
+
+    candidates = cleanup.find_cleanup_candidates(None, include_system_caches=False)
+    paths_found = {c.path for c in candidates}
+    assert sd_desktop not in paths_found
+    assert dead_desktop in paths_found
+
+
+class TestCleanupRegressions(unittest.TestCase):
+    def test_find_cleanup_candidates_protects_keep_in_place_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home_dir = root / "home"
+            steam_root = root / "Steam"
+            (steam_root / "userdata" / "1" / "config").mkdir(parents=True)
+            (steam_root / "steamapps" / "compatdata").mkdir(parents=True)
+            paths = SteamPaths(
+                steam_root=steam_root,
+                user_id="1",
+                userdata_dir=steam_root / "userdata" / "1",
+                shortcuts_vdf=steam_root / "userdata" / "1" / "config" / "shortcuts.vdf",
+                grid_dir=steam_root / "userdata" / "1" / "config" / "grid",
+                config_vdf=steam_root / "config" / "config.vdf",
+                compatdata_dir=steam_root / "steamapps" / "compatdata",
+            )
+
+            games_dir = home_dir / "Games"
+            prefixes_dir = games_dir / ".prefixes"
+            keep_game_dir = home_dir / "ExternalDrive" / "KeepGame"
+            keep_game_dir.mkdir(parents=True)
+            keep_prefix = prefixes_dir / "KeepGame"
+            (keep_prefix / "drive_c" / "users").mkdir(parents=True)
+
+            (keep_game_dir / ".deckinstall_standalone.json").write_text(
+                json.dumps(
+                    {
+                        "name": "KeepGame",
+                        "exe_path": str(keep_game_dir / "game.exe"),
+                        "prefix_dir": str(keep_prefix),
+                    }
+                ),
+                encoding="utf-8",
+            )
+            apps_dir = home_dir / ".local" / "share" / "applications"
+            apps_dir.mkdir(parents=True)
+            (apps_dir / "deckinstall-keepgame.desktop").write_text(
+                f"[Desktop Entry]\nName=KeepGame\nPath={keep_game_dir}\n",
+                encoding="utf-8",
+            )
+
+            orphan_prefix = prefixes_dir / "OrphanGame"
+            (orphan_prefix / "drive_c" / "users").mkdir(parents=True)
+
+            with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(home_dir / ".local" / "share")}):
+                candidates = find_cleanup_candidates(
+                    paths,
+                    extra_external_roots=[prefixes_dir],
+                    home_dir=home_dir,
+                )
+            candidate_paths = {c.path.resolve() for c in candidates}
+            self.assertNotIn(keep_prefix.resolve(), candidate_paths)
+            self.assertIn(orphan_prefix.resolve(), candidate_paths)
+
+
+def test_cleanup_protects_empty_bottles_unmounted_heroic_lutris_and_trash(tmp_path: Path) -> None:
+    home = Path.home()
+    # 1. Empty Bottles prefix (bottle.yml present, no External_Programs) is protected
+    empty_bottle = home / ".local" / "share" / "bottles" / "bottles" / "EmptyBottle"
+    (empty_bottle / "drive_c" / "users" / "steamuser").mkdir(parents=True)
+    (empty_bottle / "bottle.yml").write_text("Name: EmptyBottle\nRunner: soda\n", encoding="utf-8")
+
+    # 2. Heroic Prefixes/default containing active Prefixes/default/MyHeroicGame on unmounted disk
+    heroic_cfg = home / ".config" / "heroic"
+    (heroic_cfg / "GamesConfig").mkdir(parents=True)
+    h_default = home / "Games" / "Heroic" / "Prefixes" / "default"
+    h_game_pfx = h_default / "MyHeroicGame"
+    (h_game_pfx / "drive_c" / "users" / "steamuser").mkdir(parents=True)
+    (heroic_cfg / "GamesConfig" / "app1.json").write_text(
+        json.dumps({"app1": {"winePrefix": str(h_game_pfx)}}), encoding="utf-8"
+    )
+
+    # 3. Lutris YAML configured prefix whose game exe is on an unmounted disk
+    lutris_games = home / ".config" / "lutris" / "games"
+    lutris_games.mkdir(parents=True)
+    lutris_pfx = home / "Games" / "Lutris" / "unmounted-rpg"
+    (lutris_pfx / "drive_c" / "users" / "steamuser").mkdir(parents=True)
+    (lutris_games / "unmounted-rpg-1700000000.yml").write_text(
+        f"game:\n  exe: /media/unmounted/RPG/game.exe\n  prefix: {lutris_pfx}\n",
+        encoding="utf-8",
+    )
+
+    # 4. The orphan prefix is found. Trash and its metadata are out of scope.
+    orphan_pfx = home / "Games" / "Heroic" / "Prefixes" / "OrphanGame"
+    (orphan_pfx / "drive_c" / "users" / "steamuser").mkdir(parents=True)
+
+    trash_files = home / ".local" / "share" / "Trash" / "files"
+    trash_info = home / ".local" / "share" / "Trash" / "info"
+    trash_files.mkdir(parents=True)
+    trash_info.mkdir(parents=True)
+    (trash_files / "junk.dat").write_bytes(b"Z" * 16)
+    (trash_info / "junk.dat.trashinfo").write_text("[Trash Info]\nPath=/tmp/junk.dat\n", encoding="utf-8")
+
+    cands = cleanup.find_cleanup_candidates(
+        extra_external_roots=[home / "Games" / "Heroic" / "Prefixes", home / "Games" / "Lutris"],
+        include_system_caches=True,
+    )
+    cand_paths = {c.path.resolve() for c in cands}
+    assert empty_bottle.resolve() not in cand_paths
+    assert h_game_pfx.resolve() not in cand_paths
+    assert h_default.resolve() not in cand_paths
+    assert lutris_pfx.resolve() not in cand_paths
+    assert orphan_pfx.resolve() in cand_paths
+
+    assert trash_files not in cand_paths
+    assert (trash_files / "junk.dat").is_file()
+    assert (trash_info / "junk.dat.trashinfo").is_file()
 
 

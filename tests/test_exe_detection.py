@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
+import unittest
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -12,6 +15,8 @@ from conftest import pe_exe_bytes
 
 from deckinstall import extractor, scanner, standalone
 from deckinstall.manifest import MANIFEST_V2
+from deckinstall.scanner import scan_game_folder
+from deckinstall.steam_paths import dir_size_bytes
 
 PE = pe_exe_bytes()
 
@@ -154,3 +159,30 @@ def test_configure_dialog_switches_exe(tmp_path: Path, monkeypatch: pytest.Monke
     assert "Binaries/Win64/Game-Win64-Shipping.exe" in seen["items"]
     data = json.loads((game.game_dir / MANIFEST_V2).read_text(encoding="utf-8"))
     assert data["game"]["exe"] == "Binaries/Win64/Game-Win64-Shipping.exe"
+
+
+class TestScannerNewFeatures(unittest.TestCase):
+    # 10. dir_size_bytes + single-pass scanner.scan_game_folder
+    def test_dir_size_bytes_and_scan_game_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            folder = tmp_path / "My.Cool.Game.v1.2"
+            (folder / "bin").mkdir(parents=True)
+            (folder / "bin" / "CoolGame.exe").write_bytes(pe_exe_bytes(extra=b"x" * 30))
+            (folder / "bin" / "unins000.exe").write_bytes(b"y" * 50)
+            (folder / "steam_appid.txt").write_text("480\n", encoding="utf-8")
+            # Symlink should be skipped by dir_size_bytes
+            outside = tmp_path / "outside.bin"
+            outside.write_bytes(b"z" * 1000)
+            os.symlink(outside, folder / "link.bin")
+
+            expected_size = 100 + 50 + len("480\n")
+            self.assertEqual(dir_size_bytes(folder), expected_size)
+
+            detected = scan_game_folder(folder)
+            self.assertIsNotNone(detected)
+            assert detected is not None
+            self.assertEqual(detected.name, "My Cool Game v1 2")
+            self.assertEqual(detected.steam_appid, 480)
+            self.assertEqual(detected.primary_exe, folder / "bin" / "CoolGame.exe")
+            self.assertEqual(detected.executables, [folder / "bin" / "CoolGame.exe"])
