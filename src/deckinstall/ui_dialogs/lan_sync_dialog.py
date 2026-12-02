@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QHideEvent, QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
     QFormLayout,
@@ -58,6 +59,7 @@ LAN_REPLICA_DIR = DEFAULT_SAVES_DIR / "lan_sync_replica"
 
 class _PairPrompt(QWidget):
     decided = Signal(bool)
+    visibility = Signal(bool)  # lets the dialog hide the other card while a code is being compared
 
     def __init__(self) -> None:
         super().__init__()
@@ -82,6 +84,14 @@ class _PairPrompt(QWidget):
         buttons.addStretch()
         layout.addLayout(buttons)
         self.hide()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self.visibility.emit(True)
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        super().hideEvent(event)
+        self.visibility.emit(False)
 
     def show_code(self, device: str, sas: str) -> None:
         self.message.setText(tr("lan_sync.pair_compare", device=device))
@@ -225,6 +235,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     peers_list = QListWidget()
     peers_list.setMaximumHeight(100)
+    peers_list.setWordWrap(True)
+    peers_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     c_lay.addWidget(peers_list)
 
     form = QFormLayout()
@@ -241,6 +253,27 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     c_lay.addWidget(lbl_connect_status)
     client_prompt = _ClientPairPrompt()
     c_lay.addWidget(client_prompt)
+
+    # While a code is being compared, show only that card: nothing else needs attention, and on a
+    # small screen (Steam Deck) the prompt would otherwise be squeezed between the other widgets.
+    def _fit_height() -> None:
+        # Shrink/grow with the cards shown, keeping the width the user chose.
+        if state["open"]:
+            dlg.resize(dlg.width(), dlg.sizeHint().height())
+
+    def _host_prompt_visible(shown: bool) -> None:
+        connect_card.setVisible(not shown)
+        QTimer.singleShot(0, dlg, _fit_height)
+
+    def _client_prompt_visible(shown: bool) -> None:
+        share_card.setVisible(not shown)
+        peers_list.setVisible(not shown)
+        lbl_connect_status.setVisible(not shown)
+        QTimer.singleShot(0, dlg, _fit_height)
+
+    host_prompt.visibility.connect(_host_prompt_visible)
+
+    client_prompt.visibility.connect(_client_prompt_visible)
 
     btn_connect = QPushButton(tr("lan_sync.btn_connect"))
     btn_connect.setObjectName("primaryBtn")
