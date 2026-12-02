@@ -26,7 +26,6 @@ import shutil
 import socket
 import ssl
 import subprocess
-import tempfile
 import threading
 import time
 import urllib.parse
@@ -1042,7 +1041,6 @@ class LanSyncServer:
         self.code = f"{secrets.randbelow(1_000_000):06d}"
         self.salt = secrets.token_bytes(16)
         self.key = derive_session_key(self.code, self.salt)
-        self._tmp_dir: tempfile.TemporaryDirectory[str] | None = None
         self._httpd: _SyncHTTPServer | None = None
         self._srv_thread: threading.Thread | None = None
         self._beacon_thread: threading.Thread | None = None
@@ -1153,12 +1151,6 @@ class LanSyncServer:
             except OSError:
                 pass
             self._httpd = None
-        if self._tmp_dir is not None:
-            try:
-                self._tmp_dir.cleanup()
-            except OSError:
-                pass
-            self._tmp_dir = None
 
     def __enter__(self) -> LanSyncServer:
         self.start()

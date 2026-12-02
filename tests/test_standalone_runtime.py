@@ -11,10 +11,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
 try:
     import vdf  # type: ignore  # noqa: F401
 except ImportError:
@@ -25,12 +21,12 @@ except ImportError:
     fake_vdf.dumps = lambda d, pretty=True: "{}"
     sys.modules["vdf"] = fake_vdf
 
-from deckinstall import runtime_manager, standalone  # noqa: E402
-from deckinstall.cleanup import find_cleanup_candidates  # noqa: E402
-from deckinstall.fsutil import copy_or_move_dir_contents  # noqa: E402
-from deckinstall.scanner import detect_exe_kind, detect_steam_appid  # noqa: E402
-from deckinstall.steam_paths import SteamPaths  # noqa: E402
-from deckinstall.steam_vdf import (  # noqa: E402
+from deckinstall import runtime_manager, standalone
+from deckinstall.cleanup import find_cleanup_candidates
+from deckinstall.fsutil import copy_or_move_dir_contents
+from deckinstall.scanner import detect_exe_kind, detect_steam_appid
+from deckinstall.steam_paths import SteamPaths
+from deckinstall.steam_vdf import (
     apply_launch_presets,
 )
 

@@ -4,20 +4,15 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from deckinstall import standalone  # noqa: E402
-from deckinstall.cleanup import find_cleanup_candidates  # noqa: E402
-from deckinstall.manifest import MANIFEST_V2  # noqa: E402
-from deckinstall.steam_paths import SteamPaths  # noqa: E402
+from deckinstall import standalone
+from deckinstall.cleanup import find_cleanup_candidates
+from deckinstall.manifest import MANIFEST_V2
+from deckinstall.steam_paths import SteamPaths
 
 APPID = 3000000001
 

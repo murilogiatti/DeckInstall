@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import time
 import zipfile
 from pathlib import Path
@@ -12,11 +11,7 @@ from unittest import mock
 
 import pytest
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from deckinstall import (  # noqa: E402
+from deckinstall import (
     app_updater,
     classify,
     gameinfo,
@@ -26,7 +21,7 @@ from deckinstall import (  # noqa: E402
     save_sync,
     theme,
 )
-from deckinstall.steam_paths import SteamPaths  # noqa: E402
+from deckinstall.steam_paths import SteamPaths
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
 

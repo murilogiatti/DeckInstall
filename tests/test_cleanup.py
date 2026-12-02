@@ -2,16 +2,11 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from unittest import mock
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from deckinstall import cleanup, library, runtime_manager  # noqa: E402
-from deckinstall.cleanup import (  # noqa: E402
+from deckinstall import cleanup, library, runtime_manager
+from deckinstall.cleanup import (
     GROUP_DEFAULT_CHECKED,
     GROUP_ORDER,
     RULES,

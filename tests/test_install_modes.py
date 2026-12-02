@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from unittest import mock
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtWidgets import QApplication
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
-
-from deckinstall import ui  # noqa: E402
-from deckinstall.i18n import tr  # noqa: E402
-from deckinstall.modes import STANDALONE, STEAM  # noqa: E402
-from tests.test_audit_phase2 import _drain, _make_window, _steam_paths  # noqa: E402
+from deckinstall import ui
+from deckinstall.i18n import tr
+from deckinstall.modes import STANDALONE, STEAM
+from tests.test_audit_phase2 import _drain, _make_window, _steam_paths
 
 
 def _with_steam(win: ui.MainWindow, tmp_path: Path, steamos: bool = False) -> None:

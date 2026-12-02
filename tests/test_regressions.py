@@ -7,40 +7,35 @@ import os
 import re
 import shlex
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from deckinstall.cleanup import find_cleanup_candidates  # noqa: E402
-from deckinstall.extractor import _is_non_game_helper_exe  # noqa: E402
-from deckinstall.fsutil import file_sha256  # noqa: E402
-from deckinstall.optiscaler import (  # noqa: E402
+from deckinstall.cleanup import find_cleanup_candidates
+from deckinstall.extractor import _is_non_game_helper_exe
+from deckinstall.fsutil import file_sha256
+from deckinstall.optiscaler import (
     OPTISCALER_MANIFEST,
     inspect_optiscaler_state,
     install_optiscaler_for_game,
     uninstall_optiscaler_for_game,
 )
-from deckinstall.runtime_manager import (  # noqa: E402
+from deckinstall.runtime_manager import (
     is_win32_prefix,
     list_ge_proton10_dirs,
     run_exe_in_prefix,
 )
-from deckinstall.save_sync import pull_game_saves, push_game_saves  # noqa: E402
-from deckinstall.scanner import default_scan_roots, scan_all_games  # noqa: E402
-from deckinstall.standalone import (  # noqa: E402
+from deckinstall.save_sync import pull_game_saves, push_game_saves
+from deckinstall.scanner import default_scan_roots, scan_all_games
+from deckinstall.standalone import (
     StandaloneGame,
     install_standalone_game,
     remove_standalone_game,
     resolve_standalone_proton_fallback,
 )
-from deckinstall.steam_paths import SteamPaths  # noqa: E402
-from deckinstall.steam_vdf import (  # noqa: E402
+from deckinstall.steam_paths import SteamPaths
+from deckinstall.steam_vdf import (
     _format_launch_token,
     infer_game_root_from_exe,
 )

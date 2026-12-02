@@ -41,6 +41,7 @@ from deckinstall.ui_dialogs import (
     proton_bulk_dialog,
     relocate_dialog,
 )
+from tests import dialog_hosts
 
 
 @pytest.fixture
@@ -207,7 +208,7 @@ def test_launch_presets_applies_checkbox_with_real_dialog(
         apply.click()
         return True
 
-    result = _modal(lambda: launch_presets_dialog.open_launch_presets_dialog(window, "Game", "standalone", "", ""),
+    result = _modal(lambda: dialog_hosts.open_launch_presets_dialog(window, "Game", "standalone", "", ""),
                     [edit])
     assert isinstance(result, tuple) and "PROTON_LOG=1" in result[0]
 
@@ -374,7 +375,7 @@ def test_single_optiscaler_queues_steam_options_and_keeps_other_overrides(
             return False
         return _escape(dialog)
 
-    _modal(lambda: prefix_tools_dialogs.open_optiscaler_dialog(window, "steam", entry, on_saved=on_saved),
+    _modal(lambda: dialog_hosts.open_optiscaler_dialog(window, "steam", entry, on_saved=on_saved),
            [install, finish])
     edit, = window._vdf_queue.list_pending()
     options = edit.payload["launch_options"]
@@ -400,7 +401,7 @@ def test_optiscaler_dialog_hides_install_controls_when_game_has_no_upscaler(
         assert btn_remove.isHidden() and not btn_remove.isEnabled()
         return _escape(dialog)
 
-    _modal(lambda: prefix_tools_dialogs.open_optiscaler_dialog(window, "steam", entry), [verify_hidden])
+    _modal(lambda: dialog_hosts.open_optiscaler_dialog(window, "steam", entry), [verify_hidden])
 
 
 def test_bulk_optiscaler_refreshes_before_returning_from_gaming_mode(
@@ -493,7 +494,7 @@ def test_launch_editor_drops_old_mangohud_in_steam_mode(window: ui.MainWindow) -
         dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply).click()
         return True
 
-    result = _modal(lambda: launch_presets_dialog.open_launch_presets_dialog(
+    result = _modal(lambda: dialog_hosts.open_launch_presets_dialog(
         window, "Game", "steam", "MANGOHUD=1 %command%", "", mode="steam"), [edit])
     assert isinstance(result, tuple)
     assert "MANGOHUD" not in result[0] and "PROTON_LOG=1" in result[0]
@@ -511,7 +512,7 @@ def test_launch_editor_moves_standalone_dll_token_to_its_field(window: ui.MainWi
         dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply).click()
         return True
 
-    result = _modal(lambda: launch_presets_dialog.open_launch_presets_dialog(
+    result = _modal(lambda: dialog_hosts.open_launch_presets_dialog(
         window, "Game", "standalone", "WINEDLLOVERRIDES=dxgi=n,b %command%", ""), [edit])
     assert result == ("PROTON_LOCAL_SHADER_CACHE=1 %command%", "")  # only the default-on shader cache left
 
@@ -535,7 +536,7 @@ def test_launch_editor_enforces_optiscaler_dxgi_without_more_options(
         dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply).click()
         return True
 
-    result = _modal(lambda: launch_presets_dialog.open_launch_presets_dialog(
+    result = _modal(lambda: dialog_hosts.open_launch_presets_dialog(
         window, "Game", "standalone", "%command%", "", game_obj=game), [edit])
     assert isinstance(result, tuple) and "dxgi=n,b" in result[1]
 

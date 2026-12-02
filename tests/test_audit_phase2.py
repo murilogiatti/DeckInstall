@@ -2,30 +2,21 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 import vdf
+from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QPushButton
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from PySide6.QtCore import QSettings, QTimer  # noqa: E402
-from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QPushButton  # noqa: E402
-
-from deckinstall import optiscaler as opti  # noqa: E402
-from deckinstall import standalone, steam_vdf, ui, ui_workers_library  # noqa: E402
-from deckinstall.launcher_scan import ExternalLauncherGame  # noqa: E402
-from deckinstall.steam_paths import SteamPaths  # noqa: E402
-from deckinstall.steam_vdf import ShortcutEntry  # noqa: E402
-from deckinstall.ui_dialogs import configure_game_dialog, optiscaler_bulk_dialog, save_sync_dialog  # noqa: E402
-from deckinstall.vdf_queue import QueuedVdfEdit  # noqa: E402
+from deckinstall import optiscaler as opti
+from deckinstall import standalone, steam_vdf, ui, ui_workers_library
+from deckinstall.launcher_scan import ExternalLauncherGame
+from deckinstall.steam_paths import SteamPaths
+from deckinstall.steam_vdf import ShortcutEntry
+from deckinstall.ui_dialogs import configure_game_dialog, optiscaler_bulk_dialog, save_sync_dialog
+from deckinstall.vdf_queue import QueuedVdfEdit
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
 

@@ -778,3 +778,41 @@ def test_put_returns_507_on_low_disk_or_session_quota(
         assert (repo_host / "kiborg" / "revs" / "rev-cli-1.zip").is_file()
         assert not (repo_host / "kiborg" / "revs" / "rev-cli-2.zip").exists()
 
+
+
+def test_put_body_that_differs_from_its_signed_sha256_is_rejected(tmp_path: Path) -> None:
+    """The signature covers the declared SHA-256; a body swapped behind it must not be stored."""
+    import hashlib
+    import http.client
+    import secrets
+
+    repo_host, repo_client = tmp_path / "host", tmp_path / "client"
+    _make_rev(repo_host, "kiborg", "rev-1", b"ok")
+    t_host, t_cli = tmp_path / "t_host.json", tmp_path / "t_cli.json"
+    with lan_sync.LanSyncServer(repo_host, "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv:
+        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
+        lan_sync.sync_with_peer(peer, srv.code, repo_client, trusted_path=t_cli, confirm_sas=_confirm_codes(srv))
+        client_id, token = _token_credentials(srv, t_cli)
+
+        def _zip(payload: bytes) -> bytes:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr("save.dat", payload)
+            return buf.getvalue()
+
+        signed, swapped = _zip(b"AAAA"), _zip(b"BBBB")
+        assert len(signed) == len(swapped) and signed != swapped
+        path, nonce = "/rev/kiborg/rev-swap", secrets.token_hex(16)
+        declared = hashlib.sha256(signed).hexdigest()
+        conn = http.client.HTTPSConnection("127.0.0.1", srv.port, context=lan_sync._client_ssl_context(), timeout=15)
+        try:
+            conn.request("PUT", path, body=swapped, headers={
+                "X-Nonce": nonce, "X-Body-SHA256": declared, "X-Peer-Id": client_id,
+                "X-Sig": lan_sync.sign_request(token, "PUT", path, nonce, srv.cert_fp, declared),
+                "Content-Length": str(len(swapped)),
+            })
+            status = conn.getresponse().status
+        finally:
+            conn.close()
+        assert status == 400
+        assert not (repo_host / "kiborg" / "revs" / "rev-swap.zip").exists()

@@ -12,10 +12,6 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
 try:
     import vdf  # type: ignore  # noqa: F401
 except ImportError:
@@ -28,9 +24,9 @@ except ImportError:
     fake_vdf.dumps = lambda d, pretty=True: "{}"
     sys.modules["vdf"] = fake_vdf
 
-from deckinstall import cleanup, runtime_manager, standalone, steam_vdf  # noqa: E402
-from deckinstall.cleanup import delete_cleanup_candidates_checked, find_cleanup_candidates  # noqa: E402
-from deckinstall.steam_vdf import (  # noqa: E402
+from deckinstall import cleanup, runtime_manager, standalone, steam_vdf
+from deckinstall.cleanup import delete_cleanup_candidates_checked, find_cleanup_candidates
+from deckinstall.steam_vdf import (
     backup_all_saves,
 )
 

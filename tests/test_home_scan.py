@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
-import sys
 import time
 from pathlib import Path
 from unittest import mock
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
+from conftest import pe_exe_bytes
 
-from conftest import pe_exe_bytes  # noqa: E402
-
-from deckinstall import scanner  # noqa: E402
+from deckinstall import scanner
 
 
 def _exe(path: Path) -> None:

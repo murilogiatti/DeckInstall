@@ -1,10 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-import sys
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from deckinstall import fsutil  # noqa: E402
 from deckinstall.steam_paths import read_library_paths, resolve_proton_dir  # noqa: E402

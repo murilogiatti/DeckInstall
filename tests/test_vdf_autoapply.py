@@ -2,22 +2,14 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtWidgets import QApplication
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from PySide6.QtWidgets import QApplication  # noqa: E402
-
-from deckinstall import ui, ui_workers_library  # noqa: E402
-from deckinstall.vdf_queue import QueuedVdfEdit  # noqa: E402
+from deckinstall import ui, ui_workers_library
+from deckinstall.vdf_queue import QueuedVdfEdit
 
 
 def _window(app: QApplication) -> ui.MainWindow:

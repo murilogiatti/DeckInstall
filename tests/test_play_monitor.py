@@ -3,22 +3,15 @@
 from __future__ import annotations
 
 import os
-import sys
 import time
 from pathlib import Path
 from unittest import mock
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import pytest
+from PySide6.QtCore import QObject
+from PySide6.QtWidgets import QApplication
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-import pytest  # noqa: E402
-from PySide6.QtCore import QObject  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
-
-from deckinstall import play_monitor as pm  # noqa: E402
+from deckinstall import play_monitor as pm
 
 
 @pytest.fixture(autouse=True)

@@ -3,18 +3,13 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from deckinstall import proton_policy, runtime_manager, standalone  # noqa: E402
-from deckinstall.manifest import MANIFEST_V1, MANIFEST_V2  # noqa: E402
+from deckinstall import proton_policy, runtime_manager, standalone
+from deckinstall.manifest import MANIFEST_V1, MANIFEST_V2
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 

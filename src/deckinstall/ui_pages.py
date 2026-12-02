@@ -277,7 +277,6 @@ def build_add_page(win: MainWindow) -> QWidget:
     run_form.addRow(tr("mode.label"), mode_box)
 
     win._add_launch_options = ""
-    win._add_winedlloverrides = ""
     # New games start with the options used last; they are changed in the Library's Configure.
     win.lbl_add_presets = QLabel()
     win.lbl_add_presets.setObjectName("MutedText")

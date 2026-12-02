@@ -875,15 +875,12 @@ def _open_folder(win: MainWindow) -> None:
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
 
-def _import_to_snapshots(win: MainWindow, root: Path, row: SaveRow | None) -> None:
+def _import_to_snapshots(win: MainWindow, root: Path) -> None:
     """Ludusavi backup of games that are not installed: keep it as snapshots to restore later."""
     if win._steam_busy or win._closing_pending:
         return
 
     def _scan_job() -> object:
-        if row is not None:
-            folder = lds.find_game_folder(root, row.name)
-            return [(row.name, folder)] if folder is not None else []
         return lds.list_backup_games(root)
 
     win._begin_busy()
@@ -1148,7 +1145,7 @@ def _ludusavi_pick(win: MainWindow, *, export: bool) -> None:
                 return
             root = Path(chosen)
             win.settings.setValue(LUDUSAVI_DIR_KEY, _ludusavi_import_setting_dir(root))
-            _import_to_snapshots(win, root, None)
+            _import_to_snapshots(win, root)
 
         _pick_dir_async(_dialog_parent(win), tr("saves.pick_import"), start_dir, _picked_root)
         return

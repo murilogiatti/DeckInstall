@@ -2,28 +2,19 @@
 
 from __future__ import annotations
 
-import os
-import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
 import pytest
+from PySide6.QtCore import QEvent
+from PySide6.QtWidgets import QApplication
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from PySide6.QtCore import QEvent  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
-
-from deckinstall import adopt as ad  # noqa: E402
-from deckinstall import library, standalone, ui_workers_adopt  # noqa: E402
-from deckinstall.i18n import tr  # noqa: E402
-from deckinstall.ui_dialogs import adopt_wizard as aw  # noqa: E402
+from deckinstall import adopt as ad
+from deckinstall import library, standalone, ui_workers_adopt
+from deckinstall.i18n import tr
+from deckinstall.ui_dialogs import adopt_wizard as aw
 
 EXE = b"MZ" + b"\0" * 128
 

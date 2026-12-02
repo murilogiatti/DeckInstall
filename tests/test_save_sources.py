@@ -3,20 +3,12 @@
 from __future__ import annotations
 
 import json
-import os
-import sys
 import zipfile
 from pathlib import Path
 from unittest import mock
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from deckinstall import save_sources, save_sync  # noqa: E402
-from deckinstall.steam_paths import SteamPaths  # noqa: E402
+from deckinstall import save_sources, save_sync
+from deckinstall.steam_paths import SteamPaths
 
 USERS = Path("drive_c") / "users" / "steamuser"
 

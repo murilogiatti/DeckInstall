@@ -1,23 +1,14 @@
-"""Bulk Proton/OptiScaler live in their Runtimes cards; the Library keeps the legacy migration."""
+"""Bulk Proton and OptiScaler changes live once, in the Library's "All games" card."""
 
 from __future__ import annotations
 
-import os
-import sys
-from pathlib import Path
 from unittest import mock
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QApplication, QPushButton
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from PySide6.QtGui import QAction  # noqa: E402
-from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
-
-from deckinstall import ui  # noqa: E402
-from deckinstall.i18n import tr  # noqa: E402
+from deckinstall import ui
+from deckinstall.i18n import tr
 
 
 def test_batch_actions_are_grouped_in_the_library() -> None:

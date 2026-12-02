@@ -6,20 +6,14 @@ import errno
 import json
 import os
 import sqlite3
-import sys
 from pathlib import Path
 
 import pytest
+from conftest import pe_exe_bytes
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from conftest import pe_exe_bytes  # noqa: E402
-
-from deckinstall import adopt, launcher_scan, library, standalone, steam_vdf  # noqa: E402
-from deckinstall.manifest import MANIFEST_V2  # noqa: E402
-from deckinstall.steam_paths import SteamPaths  # noqa: E402
+from deckinstall import adopt, launcher_scan, library, standalone, steam_vdf
+from deckinstall.manifest import MANIFEST_V2
+from deckinstall.steam_paths import SteamPaths
 
 EXE = pe_exe_bytes(extra=b"\0" * 64)
 

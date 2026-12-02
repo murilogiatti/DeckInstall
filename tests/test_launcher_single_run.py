@@ -5,17 +5,12 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
-import sys
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from deckinstall import fsutil, standalone  # noqa: E402
+from deckinstall import fsutil, standalone
 
 # A fake systemd-inhibit for each case. "works" behaves like the real one: options, then runs the command.
 FAKE_INHIBIT = {

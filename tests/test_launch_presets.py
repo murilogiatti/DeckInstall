@@ -2,18 +2,11 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from pathlib import Path
 from unittest import mock
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from deckinstall import launch_presets as lp  # noqa: E402
+from deckinstall import launch_presets as lp
+from tests import dialog_hosts
 
 FULL = (
     "PROTON_NO_FSYNC=1 PROTON_LOCAL_SHADER_CACHE=1 PROTON_NO_NTSYNC=1 "
@@ -96,7 +89,6 @@ def test_install_form_has_one_presets_button_with_summary(tmp_path: Path) -> Non
     try:
         assert not hasattr(win, "chk_add_gamemode") and not hasattr(win, "chk_add_dlss")
         win._add_launch_options = ""
-        win._add_winedlloverrides = ""
         win._update_add_presets_summary()
         assert win.lbl_add_presets.text() == tr("add.presets_after", opts=tr("presets.none"))
         assert not hasattr(win, "btn_add_launch_adv")  # changed later in Configure, never twice
@@ -104,8 +96,7 @@ def test_install_form_has_one_presets_button_with_summary(tmp_path: Path) -> Non
         win._add_launch_options = "MANGOHUD=1 %command%"  # what was used last
         win._update_add_presets_summary()
         assert win.lbl_add_presets.text() == tr("add.presets_after", opts=tr("opt.mangohud"))
-        opts, dll = win._resolve_add_launch_options()
-        assert "MANGOHUD=1" in opts and dll == ""
+        assert "MANGOHUD=1" in win._resolve_add_launch_options()
         win._add_launch_options = "PROTON_LOCAL_SHADER_CACHE=0 %command%"  # the default turned off shows
         win._update_add_presets_summary()
         assert win.lbl_add_presets.text() == tr("add.presets_after", opts=tr("presets.short_local_shader_cache_off"))
@@ -208,7 +199,7 @@ def test_presets_window_follows_the_gpu_the_game_runs_on() -> None:
     try:
         with mock.patch.object(lpd, "hardware", return_value=laptop):
             QTimer.singleShot(0, inspect)
-            res = lpd.open_launch_presets_dialog(
+            res = dialog_hosts.open_launch_presets_dialog(
                 mock.Mock(), "Game", "standalone", "", "", parent=parent, proton="umu"
             )
         assert res is None
@@ -258,8 +249,7 @@ def test_load_last_launch_prefs_strips_removed_fps_and_gamemode() -> None:
         ),
     }
     fake_win = SimpleNamespace(settings=SimpleNamespace(value=saved.get))
-    opts, dll = MainWindow._load_last_launch_prefs(fake_win)  # type: ignore[arg-type]
-    assert dll == ""
+    opts = MainWindow._load_last_launch_prefs(fake_win)  # type: ignore[arg-type]
     assert "MANGOHUD=1" in opts
     assert "gamemoderun" not in opts
     assert "VKD3D_FRAME_RATE" not in opts

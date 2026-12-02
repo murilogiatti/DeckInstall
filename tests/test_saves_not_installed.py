@@ -4,22 +4,15 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import zipfile
 from pathlib import Path
 from unittest import mock
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import pytest
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-import pytest  # noqa: E402
-
-from deckinstall import ludusavi as lds  # noqa: E402
-from deckinstall import save_sync  # noqa: E402
-from deckinstall.ui_dialogs import save_sync_dialog as ssd  # noqa: E402
+from deckinstall import ludusavi as lds
+from deckinstall import save_sync
+from deckinstall.ui_dialogs import save_sync_dialog as ssd
 
 SAVE_REL = "drive_c/users/steamuser/Documents/My Game/slot1.sav"
 
@@ -119,7 +112,7 @@ def test_page_imports_backup_of_games_not_installed(tmp_path: Path) -> None:
                     ),
                     mock.patch.object(ssd, "show_import_result") as shown,
                 ):
-                    ssd._import_to_snapshots(win, tmp_path / "ludusavi", None)
+                    ssd._import_to_snapshots(win, tmp_path / "ludusavi")
                     deadline = time.monotonic() + 10
                     while not shown.called and time.monotonic() < deadline:
                         app.processEvents()
@@ -278,7 +271,6 @@ def test_find_import_duplicates_keeps_the_newest(tmp_path: Path) -> None:
 
 def test_reimport_of_an_older_state_becomes_the_newest(tmp_path: Path) -> None:
     """A, B, then A again: Restore must bring back A, so the third import is a new snapshot."""
-    import os
 
     snaps = tmp_path / "snaps"
     a = _backup(tmp_path / "a")

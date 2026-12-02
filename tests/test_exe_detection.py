@@ -3,21 +3,15 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from typing import Any
 from unittest import mock
 
 import pytest
+from conftest import pe_exe_bytes
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from conftest import pe_exe_bytes  # noqa: E402
-
-from deckinstall import extractor, scanner, standalone  # noqa: E402
-from deckinstall.manifest import MANIFEST_V2  # noqa: E402
+from deckinstall import extractor, scanner, standalone
+from deckinstall.manifest import MANIFEST_V2
 
 PE = pe_exe_bytes()
 

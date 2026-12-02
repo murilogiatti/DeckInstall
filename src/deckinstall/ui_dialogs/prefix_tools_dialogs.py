@@ -355,47 +355,6 @@ def optiscaler_exe(win: MainWindow, kind: str, obj: object) -> Path | None:
     return exe_path
 
 
-def open_optiscaler_dialog(
-    win: MainWindow, kind: str | None = None, obj: object | None = None, *,
-    on_saved: Callable[[str], None] | None = None,
-) -> None:
-    """Open OptiScaler install/configure/uninstall dialog for the selected game."""
-    if kind is None or obj is None:
-        sel = win._selected_library_item()
-        if not sel:
-            return
-        kind, obj = sel
-    if _is_native_linux_game(kind, obj) or (kind == "steam" and not win.paths):
-        return
-    if optiscaler_exe(win, kind, obj) is None:
-        exe_path = _resolve_game_exe_path(kind, obj)
-        QMessageBox.warning(
-            win,
-            __app_name__,
-            tr("optiscaler.invalid_exe_dir", path=str(exe_path.parent) if exe_path else ""),
-        )
-        return
-    title_name = obj.app_name if isinstance(obj, ShortcutEntry) else str(getattr(obj, "name", "") or "")
-    operation = {"busy": False, "refresh_id": 0}
-    dlg = _BusyGuardedDialog(_dialog_parent(win), lambda: bool(operation["busy"]))
-    dlg.setWindowTitle(tr("optiscaler.title", name=title_name))
-    dlg.resize(560, 460)
-    lay = QVBoxLayout(dlg)
-    lay.setSpacing(12)
-    btn_close = QPushButton(tr("optiscaler.btn_close"))
-    btn_close.clicked.connect(dlg.accept)
-    card, card_lay, _top = section_card(tr("launch.optiscaler_title"), tr("optiscaler.options_hint"))
-    card_lay.addWidget(build_optiscaler_panel(
-        win, dlg, kind, obj, on_saved=on_saved, operation=operation,
-        on_busy=lambda busy: btn_close.setEnabled(not busy),
-    ))
-    lay.addWidget(card)
-    lay.addStretch(1)
-    lay.addLayout(dialog_footer(btn_close))
-    dlg.exec()
-    dlg.deleteLater()
-
-
 def build_optiscaler_panel(
     win: MainWindow, dlg: QDialog, kind: str, obj: object, *,
     on_saved: Callable[[str], None] | None = None,

@@ -233,11 +233,6 @@ INSTALL_MODE_KEY = "install/mode"  # the mode chosen last, offered first on the 
 _VDF_WATCH_MS = 5000  # how often queued Steam edits check whether Steam has closed
 
 # How versions before 0.32 stored the last presets (one setting each); still read once.
-_OLD_LAST_PREFS_FLAGS = (
-    "mangohud", "prime", "wined3d", "no_fsync",
-)
-
-
 def _inside_any(path: Path, dirs: set[str] | list[str]) -> bool:
     if not dirs:
         return False
@@ -290,7 +285,6 @@ class MainWindow(QMainWindow):
     _install_mode_chosen: bool
     _standalone_launchers: tuple[bool, ...]
     _add_launch_options: str
-    _add_winedlloverrides: str
     _install_mode_group: QButtonGroup
     _lib_filter_group: QButtonGroup
     _match_install_timer: QTimer
@@ -1701,9 +1695,8 @@ class MainWindow(QMainWindow):
         "prime",
     })
 
-    def _save_last_launch_prefs(self, launch_opts: str, winedll: str) -> None:
+    def _save_last_launch_prefs(self, launch_opts: str) -> None:
         """Remember only general user preferences (never per-game compatibility workarounds or DLL overrides)."""
-        _ = winedll
         try:
             parsed = parse_presets(launch_opts)
             filtered = {k: v for k, v in parsed.items() if k in MainWindow._INHERITED_LAUNCH_KEYS}
@@ -1712,38 +1705,20 @@ class MainWindow(QMainWindow):
             return
         self.settings.setValue("last_launch_opts/has_saved", True)
         self.settings.setValue("last_launch_opts/presets", presets_only)
-        self.settings.setValue("last_launch_opts/winedll", "")
 
-    def _load_last_launch_prefs(self) -> tuple[str, str]:
-        """The presets chosen last (empty on a first install)."""
+    def _load_last_launch_prefs(self) -> str:
+        """The general presets chosen last (empty on a first install)."""
         if not _setting_bool(self.settings, "last_launch_opts/has_saved", False):
-            return "", ""
-        saved = self.settings.value("last_launch_opts/presets", None)
-        if saved is not None:
-            try:
-                parsed = parse_presets(str(saved))
-                filtered = {k: v for k, v in parsed.items() if k in MainWindow._INHERITED_LAUNCH_KEYS}
-                opts = apply_presets("", filtered, winedlloverrides="")
-            except ValueError:
-                opts = ""
-        else:  # saved by an older version, one setting per preset
-            state: dict[str, object] = {
-                key: _setting_bool(self.settings, f"last_launch_opts/{key}", False) for key in _OLD_LAST_PREFS_FLAGS
-            }
-            state["mh_level"] = _setting_int(self.settings, "last_launch_opts/mh_level", 0)
-            state["mh_position"] = str(self.settings.value("last_launch_opts/mh_position", "") or "")
-            filtered = {k: v for k, v in state.items() if k in MainWindow._INHERITED_LAUNCH_KEYS}
-            try:
-                opts = apply_presets("", filtered, winedlloverrides="")
-            except ValueError:
-                opts = ""
-        winedll = str(self.settings.value("last_launch_opts/winedll", "") or "").strip()
-        return opts, winedll
+            return ""
+        try:
+            parsed = parse_presets(str(self.settings.value("last_launch_opts/presets", "") or ""))
+            filtered = {k: v for k, v in parsed.items() if k in MainWindow._INHERITED_LAUNCH_KEYS}
+            return apply_presets("", filtered, winedlloverrides="")
+        except ValueError:
+            return ""
 
     def _reset_add_launch_options(self) -> None:
-        opts, winedll = self._load_last_launch_prefs()
-        self._add_launch_options = opts
-        self._add_winedlloverrides = winedll
+        self._add_launch_options = self._load_last_launch_prefs()
         self._update_add_presets_summary()
 
     def _update_add_presets_summary(self) -> None:
@@ -1763,8 +1738,6 @@ class MainWindow(QMainWindow):
         active = list(dict.fromkeys(names[k] for k in active_flags(self._add_launch_options) if k in names))
         turned_off = {"local_shader_cache": tr("presets.short_local_shader_cache_off")}  # on by default
         active += [turned_off[k] for k in turned_off_defaults(self._add_launch_options) if k in turned_off]
-        if self._add_winedlloverrides.strip():
-            active.append(tr("presets.short_dll"))
         self.lbl_add_presets.setText(tr("add.presets_after", opts=", ".join(active) if active else tr("presets.none")))
 
     def _is_add_exe_native(self) -> bool:
@@ -1774,14 +1747,12 @@ class MainWindow(QMainWindow):
         exe_path = Path(exe_text)
         return exe_path.is_file() and is_native_linux_exe(exe_path)
 
-    def _resolve_add_launch_options(self) -> tuple[str, str]:
+    def _resolve_add_launch_options(self) -> str:
         is_native = self._is_add_exe_native()
         try:
-            merged_opts = apply_presets(self._add_launch_options, winedlloverrides="", native_linux=is_native)
+            return apply_presets(self._add_launch_options, winedlloverrides="", native_linux=is_native)
         except ValueError:
-            merged_opts = self._add_launch_options.strip()
-        winedll = "" if is_native else self._add_winedlloverrides.strip()
-        return merged_opts, winedll
+            return self._add_launch_options.strip()
 
     def _auto_search_steam_art(self) -> None:
         """Auto-fetch Steam artwork in the background when the Add form is active."""
@@ -2034,8 +2005,8 @@ class MainWindow(QMainWindow):
         restart_steam = self.chk_restart.isChecked()
         app_name, exe_path = validated
         steam_appid = self._resolve_selected_steam_appid()
-        launch_opts, winedll = self._resolve_add_launch_options()
-        self._save_last_launch_prefs(launch_opts, winedll)
+        launch_opts = self._resolve_add_launch_options()
+        self._save_last_launch_prefs(launch_opts)
 
         keep_in_place = self.chk_keep_in_place.isChecked()
         single_exe_only = False
@@ -2102,7 +2073,7 @@ class MainWindow(QMainWindow):
                 create_desktop_shortcut=create_desktop,
                 keep_in_place=final_keep_in_place,
                 launch_options=launch_opts,
-                winedlloverrides=winedll,
+                winedlloverrides="",
                 game_dir=game_dir,
                 single_exe_only=final_single_exe_only,
                 library=target_library,

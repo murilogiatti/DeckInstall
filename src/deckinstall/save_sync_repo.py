@@ -494,24 +494,6 @@ def apply_cleanup(plan: CleanupPlan) -> int:
     return freed
 
 
-def folder_usage(sync_root: Path) -> tuple[int, int]:
-    """(bytes used by revisions, bytes a cleanup would free) for the whole sync folder."""
-    used = freed = 0
-    try:
-        games = [
-            Path(e.path)
-            for e in os.scandir(sync_root)
-            if e.is_dir(follow_symlinks=False) and not e.name.startswith(".")
-        ]
-    except OSError:
-        return 0, 0
-    for game_dir in games:
-        state = scan_game_folder(game_dir)
-        used += sum(r.stored_bytes for r in state.revisions.values() if not r.legacy)
-        freed += plan_cleanup(game_dir).freed_bytes
-    return used, freed
-
-
 # --- verifying a copy ------------------------------------------------------------------------
 
 

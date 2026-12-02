@@ -19,8 +19,8 @@ from deckinstall import runtime_manager as rm
 from deckinstall.i18n import tr
 from deckinstall.optiscaler import OptiScalerState
 from deckinstall.standalone import StandaloneGame
-from deckinstall.ui_dialogs import launch_presets_dialog as presets
 from deckinstall.ui_dialogs import prefix_tools_dialogs as tools
+from tests import dialog_hosts
 
 
 def test_concurrent_cold_cache_downloads_once_then_reuses_payload(tmp_path: Path) -> None:
@@ -100,9 +100,9 @@ def test_presets_and_optiscaler_are_children_of_active_configuration(tmp_path: P
     game = SimpleNamespace(name="KIBORG", exe_path=exe, native_linux=False)
     try:
         QTimer.singleShot(0, inspect_and_close)
-        presets.open_launch_presets_dialog(win, "KIBORG", "standalone", "", "")
+        dialog_hosts.open_launch_presets_dialog(win, "KIBORG", "standalone", "", "")
         QTimer.singleShot(0, inspect_and_close)
-        tools.open_optiscaler_dialog(win, "standalone", game)
+        dialog_hosts.open_optiscaler_dialog(win, "standalone", game)
         assert observed == [True, True]
         assert app.activeModalWidget() is configuration
     finally:
@@ -184,7 +184,7 @@ def test_repeated_click_and_stale_inspection_cannot_start_parallel_operations(tm
             poll.timeout.connect(close_when_done)
             poll.start()
             watchdog.start(2000)
-            tools.open_optiscaler_dialog(win, "standalone", game)
+            dialog_hosts.open_optiscaler_dialog(win, "standalone", game)
             assert installer.call_count == 1
             assert observations == [True]
             assert "v1" in win.status_label.text()

@@ -3,27 +3,19 @@
 from __future__ import annotations
 
 import json
-import os
-import sys
 from pathlib import Path
 from unittest import mock
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
+from PySide6.QtWidgets import QApplication, QDialog, QPushButton
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-from PySide6.QtWidgets import QApplication, QDialog, QPushButton  # noqa: E402
-
-from deckinstall import mode_switch, standalone, ui  # noqa: E402
-from deckinstall.i18n import tr  # noqa: E402
-from deckinstall.manifest import MANIFEST_V2  # noqa: E402
-from deckinstall.modes import STANDALONE, STEAM  # noqa: E402
-from deckinstall.steam_paths import SteamPaths  # noqa: E402
-from deckinstall.steam_vdf import load_shortcuts  # noqa: E402
-from deckinstall.ui_dialogs import configure_game_dialog as cgd  # noqa: E402
-from tests.test_audit_phase2 import _drain, _make_window, _steam_paths  # noqa: E402
+from deckinstall import mode_switch, standalone, ui
+from deckinstall.i18n import tr
+from deckinstall.manifest import MANIFEST_V2
+from deckinstall.modes import STANDALONE, STEAM
+from deckinstall.steam_paths import SteamPaths
+from deckinstall.steam_vdf import load_shortcuts
+from deckinstall.ui_dialogs import configure_game_dialog as cgd
+from tests.test_audit_phase2 import _drain, _make_window, _steam_paths
 
 
 def _steam(root: Path) -> SteamPaths:

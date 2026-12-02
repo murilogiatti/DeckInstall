@@ -13,10 +13,6 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
 try:
     import vdf  # type: ignore  # noqa: F401
 except ImportError:
@@ -27,29 +23,28 @@ except ImportError:
     fake_vdf.dumps = lambda d, pretty=True: "{}"
     sys.modules["vdf"] = fake_vdf
 
-from conftest import pe_exe_bytes  # noqa: E402
+from conftest import pe_exe_bytes
 
-from deckinstall.cleanup import find_cleanup_candidates  # noqa: E402
-from deckinstall.extractor import (  # noqa: E402
+from deckinstall.cleanup import find_cleanup_candidates
+from deckinstall.extractor import (
     extract_archive_to_dir,
     is_archive,
     sanitize_folder_name,
     suggest_target_name,
 )
-from deckinstall.scanner import (  # noqa: E402
+from deckinstall.scanner import (
     clean_game_name,
     detect_steam_appid,
     scan_all_games,
     scan_game_folder,
 )
-from deckinstall.steam_paths import SteamPaths, find_default_proton_name, list_steam_users  # noqa: E402
-from deckinstall.steam_vdf import (  # noqa: E402
+from deckinstall.steam_paths import SteamPaths, find_default_proton_name, list_steam_users
+from deckinstall.steam_vdf import (
     ShortcutEntry,
     _backup_file,
     compute_shortcut_appid,
     import_external_prefix_saves,
     infer_game_root_from_exe,
-    plan_bulk_migration,
     sync_all_external_saves,
 )
 
@@ -158,43 +153,6 @@ class CoreTests(unittest.TestCase):
             finally:
                 os.chmod(locked, 0o755)
 
-    def test_plan_bulk_migration_and_compatdata_preserve(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            src_game = root / "Downloads" / "Stellar.Blade.Complete.Edition-InsaneRamZes"
-            src_game.mkdir(parents=True)
-            old_exe = src_game / "SB.exe"
-            old_exe.write_bytes(b"MZ")
-            (src_game / "steam_appid.txt").write_text("3489700\n", encoding="utf-8")
-
-            games_root = root / "Games"
-            steam_root = root / "Steam"
-            (steam_root / "steamapps" / "common" / "Proton 11.0").mkdir(parents=True)
-            (steam_root / "steamapps" / "common" / "Proton 11.0" / "proton").write_text("", encoding="utf-8")
-            compat_dir = steam_root / "steamapps" / "compatdata"
-            grid_dir = steam_root / "userdata" / "123" / "config" / "grid"
-            grid_dir.mkdir(parents=True)
-            config_vdf = steam_root / "config" / "config.vdf"
-            config_vdf.parent.mkdir(parents=True)
-            config_vdf.write_text("{}", encoding="utf-8")
-
-            old_appid, _ = compute_shortcut_appid(f'"{old_exe}"', "SB.exe")
-            (compat_dir / str(old_appid) / "pfx").mkdir(parents=True)
-            (compat_dir / str(old_appid) / "pfx" / "save.dat").write_text("my-save", encoding="utf-8")
-
-            entry = ShortcutEntry(
-                index="0",
-                appid_u32=old_appid,
-                app_name="SB.exe",
-                exe=f'"{old_exe}"',
-                start_dir=f'"{src_game}"',
-                icon="",
-                launch_options="",
-            )
-            plan = plan_bulk_migration([entry], games_root, compat_dir)
-            self.assertEqual(len(plan), 1)
-            self.assertEqual(plan[0].new_root.name, "Stellar Blade")
-
     def test_sanitize_folder_name_and_tar_priority(self) -> None:
         self.assertEqual(sanitize_folder_name("My Game"), "My Game")
         with self.assertRaises(ValueError):
@@ -245,7 +203,7 @@ class CoreTests(unittest.TestCase):
                 ordered = list_steam_users(steam_root)
             self.assertEqual(ordered[0], "200")
 
-    def test_heroic_lutris_prefix_import_and_plan_detects_pending_saves(self) -> None:
+    def test_heroic_lutris_prefix_import(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             games_root = root / "Games"
@@ -261,19 +219,6 @@ class CoreTests(unittest.TestCase):
 
             compat_dir = root / "Steam" / "steamapps" / "compatdata"
             appid_u32, _ = compute_shortcut_appid(f'"{exe}"', "My Indie Game")
-            entry = ShortcutEntry(
-                index="0",
-                appid_u32=appid_u32,
-                app_name="My Indie Game",
-                exe=f'"{exe}"',
-                start_dir=f'"{game_dir}"',
-                icon="",
-                launch_options="",
-            )
-            plan = plan_bulk_migration([entry], games_root, compat_dir, search_roots=[lutris_root])
-            self.assertEqual(len(plan), 1)
-            self.assertEqual(plan[0].new_root.name, "My Indie Game")
-
             paths = SteamPaths(
                 steam_root=root / "Steam",
                 user_id="1",
@@ -290,10 +235,6 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(
                 (compat_dir / str(appid_u32) / "pfx" / "drive_c" / "users" / "steamuser" / "Documents" / "save.sav").read_bytes(),
                 b"lutris-save",
-            )
-            self.assertEqual(
-                plan_bulk_migration([entry], games_root, compat_dir, search_roots=[lutris_root]),
-                [],
             )
 
     def test_find_and_delete_cleanup_candidates_protects_active_games(self) -> None:
@@ -389,28 +330,6 @@ class CoreTests(unittest.TestCase):
             self.assertNotIn(other_compat, {c.path for c in cands})
             bak_cand = next(c for c in cands if c.path == bak_with_save)
             self.assertTrue(bak_cand.has_saves)
-
-    def test_missing_proton_triggers_bulk_plan(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            new_root = root / "Games" / "My Game"
-            new_root.mkdir(parents=True)
-            exe = new_root / "Game.exe"
-            exe.write_bytes(b"MZ")
-            appid_u32, _ = compute_shortcut_appid(f'"{exe}"', "My Game")
-            entry = ShortcutEntry("0", appid_u32, "My Game", f'"{exe}"', f'"{new_root}"', "", "")
-            cfg = root / "config.vdf"
-            cfg.write_text('{"InstallConfigStore":{}}', encoding="utf-8")
-            with mock.patch(
-                "vdf.loads",
-                return_value={
-                    "InstallConfigStore": {
-                        "Software": {"Valve": {"Steam": {"CompatToolMapping": {str(appid_u32): {"name": ""}}}}}
-                    }
-                },
-            ):
-                plan = plan_bulk_migration([entry], root / "Games", root / "compat", search_roots=[], config_vdf=cfg)
-            self.assertEqual(len(plan), 1)
 
     def test_sync_all_external_saves_and_verified_cleanup(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

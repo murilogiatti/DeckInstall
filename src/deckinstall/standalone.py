@@ -2583,16 +2583,15 @@ def _unlink_steam_compatdata(game: StandaloneGame) -> None:
         logging.warning("Failed to remove Steam compatdata link %s: %s", link, exc)
 
 
-def _copy_import_prefix(source: Path, compat: Path, convert_link: bool) -> None:
+def _copy_import_prefix(source: Path, compat: Path) -> None:
     """Commit the merged prefix after copying, while keeping the original recoverable."""
     if source.is_symlink():
         raise ValueError(f"Refusing to copy a symlinked source prefix: {source}")
     if not compat.is_symlink() and source.resolve() == (compat / "pfx").resolve():
         return
     if compat.is_symlink():
-        if not convert_link or not symlink_points_to(compat, source):
-            raise ValueError(f"Refusing to replace a foreign prefix link: {compat}")
-    elif compat.exists() and not compat.is_dir():
+        raise ValueError(f"Refusing to replace a foreign prefix link: {compat}")
+    if compat.exists() and not compat.is_dir():
         raise ValueError(f"Steam compatdata is not a directory: {compat}")
     compat.parent.mkdir(parents=True, exist_ok=True)
     backup: Path | None = None
@@ -2631,7 +2630,6 @@ def import_standalone_to_steam(
     paths: SteamPaths,
     game: StandaloneGame,
     compat_tool: str = "",
-    remove_standalone_files: bool = False,
     *,
     match_existing_name: bool = True,
 ) -> int:
@@ -2673,7 +2671,7 @@ def import_standalone_to_steam(
 
     manifest = game.game_dir / MANIFEST_V2
     tracked = [paths.shortcuts_vdf, paths.config_vdf]
-    link_prefix = game.schema >= 2 and not game.native_linux and not remove_standalone_files
+    link_prefix = game.schema >= 2 and not game.native_linux
     if link_prefix:
         tracked.append(manifest)
     with ExitStack() as locks, ExitStack() as rollback:
@@ -2739,17 +2737,9 @@ def import_standalone_to_steam(
             game.meta["mode"] = "steam"
             _write_manifest(game)
         elif not game.native_linux and game.prefix_dir.is_dir():
-            _copy_import_prefix(game.prefix_dir, target_compat, remove_standalone_files)
+            _copy_import_prefix(game.prefix_dir, target_compat)
 
         rollback.pop_all()
-
-    if remove_standalone_files:
-        if (
-            not game.native_linux and not is_within(game.prefix_dir, target_compat)
-            and not _prefix_used_by_other_game(game.prefix_dir, game.game_dir)
-        ):
-            _safe_remove_prefix_dir(game.prefix_dir, game.game_dir)
-        remove_standalone_game(game, delete_files=False, delete_cache=True)
 
     try:
         sync_prefix_symlinks(paths)

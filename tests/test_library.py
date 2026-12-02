@@ -3,18 +3,13 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from deckinstall import library, standalone  # noqa: E402
-from deckinstall.manifest import MANIFEST_V2  # noqa: E402
+from deckinstall import library, standalone
+from deckinstall.manifest import MANIFEST_V2
 
 
 @pytest.fixture

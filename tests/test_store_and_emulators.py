@@ -3,19 +3,14 @@
 from __future__ import annotations
 
 import json
-import sys
 import time
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from deckinstall import runtime_manager, scanner, standalone  # noqa: E402
-from deckinstall.manifest import MANIFEST_V2  # noqa: E402
+from deckinstall import runtime_manager, scanner, standalone
+from deckinstall.manifest import MANIFEST_V2
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 CSV = (

@@ -2,23 +2,15 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from pathlib import Path
 from unittest import mock
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PySide6.QtCore import QEvent
+from PySide6.QtWidgets import QApplication
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from PySide6.QtCore import QEvent  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
-
-from deckinstall import standalone  # noqa: E402
-from deckinstall import uninstall as un  # noqa: E402
-from deckinstall.manifest import encode_path  # noqa: E402
+from deckinstall import standalone
+from deckinstall import uninstall as un
+from deckinstall.manifest import encode_path
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 
@@ -271,3 +263,15 @@ def test_leftovers_offer_snapshots_and_rejects_replaced_paths(tmp_path: Path) ->
     assert un.PREFIX in clean.removed and not game.prefix_dir.exists()
     assert replacement.is_file() and clean.errors
     assert game.game_dir.is_dir()
+
+
+def test_prefix_shared_after_the_plan_is_still_kept(tmp_path: Path) -> None:
+    """Another game adopting the prefix between planning and running the uninstall keeps it."""
+    game = _install(tmp_path)
+    plan = un.plan_uninstall(game)
+    assert not _ids(plan)[un.PREFIX].locked  # not shared yet: the plan would delete it
+    other = _install(tmp_path, "Beta")
+    other.prefix_dir = game.prefix_dir
+    standalone._write_manifest(other)
+    un.execute_uninstall(plan, {un.PREFIX})
+    assert (game.prefix_dir / "drive_c" / "users" / "steamuser" / "Saved Games" / "slot1.sav").is_file()

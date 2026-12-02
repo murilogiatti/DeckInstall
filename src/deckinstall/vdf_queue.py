@@ -582,7 +582,3 @@ def load_queue_file(path: Path) -> tuple[list[QueuedVdfEdit], QueueLoadProblem |
             logging.warning("Could not rewrite the Steam edit queue %s: %s", path, exc)
     return edits, QueueLoadProblem("invalid_entries", kept, len(edits), len(bad), "; ".join(bad[:3]))
 
-
-def _load_edits(path: Path) -> list[QueuedVdfEdit]:
-    """Read a saved queue (bad files are preserved aside and logged), never fatal."""
-    return load_queue_file(path)[0]

@@ -16,7 +16,6 @@ from typing import Any
 
 from .fsutil import atomic_write_text, file_lock
 
-KIND_PACKAGE = "system_package"
 KIND_APPARMOR = "apparmor_profile"
 KIND_FLATPAK_ACCESS = "flatpak_filesystem"
 

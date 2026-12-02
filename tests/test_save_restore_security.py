@@ -3,23 +3,15 @@
 from __future__ import annotations
 
 import json
-import os
-import sys
 import zipfile
 from pathlib import Path
 from unittest import mock
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import pytest
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-import pytest  # noqa: E402
-
-from deckinstall import save_sync  # noqa: E402
-from deckinstall import save_sync_repo as repo  # noqa: E402
-from deckinstall.steam_vdf import restore_entry_blocked  # noqa: E402
+from deckinstall import save_sync
+from deckinstall import save_sync_repo as repo
+from deckinstall.steam_vdf import restore_entry_blocked
 
 
 def _publish_crafted_revision(

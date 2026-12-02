@@ -205,3 +205,16 @@ def test_orphan_cleanup_checks_other_accounts_and_rejects_corruption(tmp_path: P
     other_file.write_bytes(b"corrupt")
     with pytest.raises(ValueError, match="Could not read"):
         orphan_shortcut_mappings(paths)
+
+
+def test_shortcut_appid_matches_known_values() -> None:
+    """Pinned values (zlib CRC-32 of exe + name, high bit set), so a changed formula fails here.
+
+    Not computed with compute_shortcut_appid itself: the expected numbers are literals.
+    """
+    from deckinstall.steam_vdf import compute_shortcut_appid
+
+    assert compute_shortcut_appid('"/x/Game.exe"', "Game") == (3957193948, -337773348)
+    assert compute_shortcut_appid('"/home/deck/DeckInstall/Games/Game/launch.sh"', "My Game") == (
+        3175149192, -1119818104,
+    )

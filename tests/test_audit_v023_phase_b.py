@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import sys
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -14,15 +13,9 @@ from unittest import mock
 
 import pytest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from deckinstall import ludusavi as lds  # noqa: E402
-from deckinstall import save_sources, save_sync, steam_paths  # noqa: E402
-from deckinstall.ui_dialogs import save_sync_dialog as ssd  # noqa: E402
+from deckinstall import ludusavi as lds
+from deckinstall import save_sources, save_sync, steam_paths
+from deckinstall.ui_dialogs import save_sync_dialog as ssd
 
 
 def _sha1(data: bytes) -> str:

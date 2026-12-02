@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -12,20 +11,16 @@ from unittest import mock
 
 import pytest
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from deckinstall import standalone  # noqa: E402
-from deckinstall.cleanup import find_cleanup_candidates  # noqa: E402
-from deckinstall.manifest import (  # noqa: E402
+from deckinstall import standalone
+from deckinstall.cleanup import find_cleanup_candidates
+from deckinstall.manifest import (
     MANIFEST_V1,
     MANIFEST_V2,
     decode_path,
     encode_path,
     read_manifest_fields,
 )
-from deckinstall.steam_paths import SteamPaths  # noqa: E402
+from deckinstall.steam_paths import SteamPaths
 
 
 @contextmanager

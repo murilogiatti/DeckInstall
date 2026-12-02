@@ -441,7 +441,7 @@ def test_install_remembers_the_last_choices() -> None:
         win = _window(app, tmp)
         try:
             assert isinstance(win.btn_shortcut_menu, QCheckBox) and isinstance(win.btn_shortcut_desktop, QCheckBox)
-            win._save_last_launch_prefs("PROTON_LOCAL_SHADER_CACHE=1 MANGOHUD=1 %command% -game", "")
+            win._save_last_launch_prefs("PROTON_LOCAL_SHADER_CACHE=1 MANGOHUD=1 %command% -game")
             if win.btn_mode_standalone.isEnabled():
                 win.btn_mode_standalone.click()
                 win.btn_shortcut_desktop.setChecked(True)
@@ -450,7 +450,7 @@ def test_install_remembers_the_last_choices() -> None:
             _close(app, win)
         win = _window(app, tmp)  # a new start reads the same settings
         try:
-            opts, _dll = win._load_last_launch_prefs()
+            opts = win._load_last_launch_prefs()
             state = parse_presets(opts)
             assert state["local_shader_cache"] and state["mangohud"]
             assert "-game" not in opts  # a game's own arguments are not carried to the next one

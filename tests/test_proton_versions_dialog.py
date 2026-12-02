@@ -2,20 +2,12 @@
 
 from __future__ import annotations
 
-import os
-import sys
 from pathlib import Path
 from unittest import mock
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from deckinstall import proton_policy, runtime_manager, standalone  # noqa: E402
-from deckinstall.steam_vdf import ShortcutEntry  # noqa: E402
-from deckinstall.ui_dialogs import proton_bulk_dialog as pbd  # noqa: E402
+from deckinstall import proton_policy, runtime_manager, standalone
+from deckinstall.steam_vdf import ShortcutEntry
+from deckinstall.ui_dialogs import proton_bulk_dialog as pbd
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 

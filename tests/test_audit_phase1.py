@@ -6,20 +6,13 @@ import json
 import os
 import stat
 import subprocess
-import sys
 import zipfile
 from pathlib import Path
 from unittest import mock
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import vdf
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-import vdf  # noqa: E402
-
-from deckinstall import (  # noqa: E402
+from deckinstall import (
     cleanup,
     fsutil,
     launcher_scan,
@@ -31,7 +24,7 @@ from deckinstall import (  # noqa: E402
     standalone,
     steam_vdf,
 )
-from deckinstall.steam_paths import SteamPaths  # noqa: E402
+from deckinstall.steam_paths import SteamPaths
 
 
 def _make_steam(root: Path) -> SteamPaths:

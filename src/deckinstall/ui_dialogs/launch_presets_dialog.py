@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
-    QDialogButtonBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -20,7 +19,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QScrollArea,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -696,77 +694,6 @@ def build_launch_options(
 
     more_button.toggled.connect(_toggle_more)
     return editor
-
-
-def open_launch_presets_dialog(
-    win: MainWindow,
-    title: str,
-    kind: str,
-    initial_opts: str,
-    initial_winedll: str,
-    game_obj: object | None = None,
-    is_native_linux: bool = False,
-    parent: QWidget | None = None,
-    mode: str | None = None,
-    proton: str = "",
-    *,
-    proton_picker: QComboBox | None = None,
-    more: Callable[[QWidget, QVBoxLayout, LaunchOptions], None] | None = None,
-) -> tuple[str, str] | None:
-    """Edit the same launch controls before installing a game."""
-    from ..ui_cards import clamp_dialog_size
-
-    dlg = QDialog(parent if parent is not None else _dialog_parent(win))
-    dlg.setWindowTitle(tr("launch.title", name=title))
-    clamp_dialog_size(dlg, 620, 265, parent)
-    dlg_lay = QVBoxLayout(dlg)
-    scroll = QScrollArea(dlg)
-    scroll.setWidgetResizable(True)
-    body = QWidget(scroll)
-    layout = QVBoxLayout(body)
-    editor = build_launch_options(
-        win, dlg, kind, initial_opts, initial_winedll, game_obj, is_native_linux, mode, proton,
-        proton_control=proton_picker, more=more,
-    )
-    layout.addWidget(editor.widget)
-    layout.addStretch()
-    scroll.setWidget(body)
-    dlg_lay.addWidget(scroll, 1)
-    if proton_picker is not None:
-        proton_picker.currentIndexChanged.connect(
-            lambda: editor.set_proton(proton_kind(str(proton_picker.currentData() or "")) or proton)
-        )
-
-    btns = QDialogButtonBox(
-        QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Cancel
-    )
-    apply = btns.button(QDialogButtonBox.StandardButton.Apply)
-    apply.clicked.connect(dlg.accept)
-    original = editor.values()
-    original_proton = proton_picker.currentData() if proton_picker is not None else None
-
-    def update_apply() -> None:
-        apply.setEnabled(
-            editor.values() != original
-            or (proton_picker is not None and proton_picker.currentData() != original_proton)
-        )
-
-    editor.raw.textChanged.connect(update_apply)
-    editor.dll.textChanged.connect(update_apply)
-    if proton_picker is not None:
-        proton_picker.currentIndexChanged.connect(update_apply)
-    update_apply()
-    btns.rejected.connect(dlg.reject)
-    dlg_lay.addWidget(btns)
-
-    try:
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return None
-        new_opts_out, new_dll_out = editor.values()
-        win._save_last_launch_prefs(new_opts_out, new_dll_out)
-        return new_opts_out, new_dll_out
-    finally:
-        dlg.deleteLater()
 
 
 def launch_options_of(obj: object) -> tuple[str, str]:

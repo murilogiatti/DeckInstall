@@ -2,23 +2,17 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from unittest import mock
 
 import pytest
+import vdf
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-import vdf  # noqa: E402
-
-from deckinstall import optiscaler as opti  # noqa: E402
-from deckinstall import steam_vdf  # noqa: E402
-from deckinstall.steam_paths import SteamPaths  # noqa: E402
-from deckinstall.ui_dialogs import optiscaler_bulk_dialog as bulk  # noqa: E402
-from deckinstall.vdf_queue import QueuedVdfEdit, VdfEditQueue  # noqa: E402
+from deckinstall import optiscaler as opti
+from deckinstall import steam_vdf
+from deckinstall.steam_paths import SteamPaths
+from deckinstall.ui_dialogs import optiscaler_bulk_dialog as bulk
+from deckinstall.vdf_queue import QueuedVdfEdit, VdfEditQueue
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
 

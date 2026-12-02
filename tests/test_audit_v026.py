@@ -3,24 +3,16 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
-import sys
 import zipfile
 from pathlib import Path
 from unittest import mock
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import pytest
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-import pytest  # noqa: E402
-
-from deckinstall import cleanup, runtime_manager, save_sync, standalone  # noqa: E402
-from deckinstall.fsutil import desktop_exec_quote, desktop_exec_tokens  # noqa: E402
+from deckinstall import cleanup, runtime_manager, save_sync, standalone
+from deckinstall.fsutil import desktop_exec_quote, desktop_exec_tokens
 
 
 @pytest.mark.parametrize(

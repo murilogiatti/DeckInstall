@@ -4,26 +4,18 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import time
 from pathlib import Path
 from unittest import mock
 
 import pytest
 import vdf
+from PySide6.QtWidgets import QApplication
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from PySide6.QtWidgets import QApplication  # noqa: E402
-
-from deckinstall import adopt, library, relocate, standalone, steam_vdf, ui_workers_adopt, uninstall  # noqa: E402
-from deckinstall.manifest import MANIFEST_V2  # noqa: E402
-from deckinstall.steam_paths import SteamPaths  # noqa: E402
-from deckinstall.ui_dialogs import adopt_wizard  # noqa: E402
+from deckinstall import adopt, library, relocate, standalone, steam_vdf, ui_workers_adopt, uninstall
+from deckinstall.manifest import MANIFEST_V2
+from deckinstall.steam_paths import SteamPaths
+from deckinstall.ui_dialogs import adopt_wizard
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
 

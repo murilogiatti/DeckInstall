@@ -3,20 +3,15 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from deckinstall import optiscaler as opti  # noqa: E402
-from deckinstall import standalone  # noqa: E402
-from deckinstall.fsutil import atomic_copy_file  # noqa: E402
-from deckinstall.manifest import MANIFEST_V2  # noqa: E402
+from deckinstall import optiscaler as opti
+from deckinstall import standalone
+from deckinstall.fsutil import atomic_copy_file
+from deckinstall.manifest import MANIFEST_V2
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
 

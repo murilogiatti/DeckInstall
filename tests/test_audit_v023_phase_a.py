@@ -5,24 +5,16 @@ from __future__ import annotations
 import json
 import os
 import signal
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 import vdf
+from PySide6.QtCore import QEventLoop, QSettings, QTimer
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from PySide6.QtCore import QEventLoop, QSettings, QTimer  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
-
-from deckinstall import (  # noqa: E402
+from deckinstall import (
     adopt,
     cleanup,
     library,
@@ -33,10 +25,10 @@ from deckinstall import (  # noqa: E402
     steam_vdf,
     ui,
 )
-from deckinstall.manifest import MANIFEST_V2  # noqa: E402
-from deckinstall.steam_paths import SteamPaths  # noqa: E402
-from deckinstall.ui_dialogs import proton_bulk_dialog as pbd  # noqa: E402
-from deckinstall.ui_dialogs import save_sync_dialog  # noqa: E402
+from deckinstall.manifest import MANIFEST_V2
+from deckinstall.steam_paths import SteamPaths
+from deckinstall.ui_dialogs import proton_bulk_dialog as pbd
+from deckinstall.ui_dialogs import save_sync_dialog
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
 

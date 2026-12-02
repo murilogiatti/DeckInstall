@@ -4,24 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import sys
 import zipfile
 from pathlib import Path
 from unittest import mock
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import pytest
 
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-import pytest  # noqa: E402
-
-from deckinstall import fsutil, save_sync  # noqa: E402
-from deckinstall import ludusavi as lds  # noqa: E402
-from deckinstall.i18n import tr  # noqa: E402
-from deckinstall.ui_dialogs import save_sync_dialog as ssd  # noqa: E402
+from deckinstall import fsutil, save_sync
+from deckinstall import ludusavi as lds
+from deckinstall.i18n import tr
+from deckinstall.ui_dialogs import save_sync_dialog as ssd
 
 ALLOWED = ".local/share/Game/save.dat"
 BLOCKED = (

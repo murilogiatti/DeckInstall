@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import sys
 import time
 import zipfile
 from collections.abc import Callable
@@ -13,14 +12,8 @@ from unittest import mock
 
 import pytest
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-SRC = Path(__file__).resolve().parent.parent / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
-
-from deckinstall import ludusavi as lds  # noqa: E402
-from deckinstall import save_sync, standalone  # noqa: E402
+from deckinstall import ludusavi as lds
+from deckinstall import save_sync, standalone
 
 SAVE_REL = "drive_c/users/steamuser/Documents/My Game/slot1.sav"
 
