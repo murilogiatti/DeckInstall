@@ -16,19 +16,64 @@ For games that store saves under your home directory, DeckInstall restricts back
 
 Use direct sync when two devices can reach each other on a local network or through Tailscale. A shared folder works well when devices are online at different times and a file sync tool can deliver changes later. Close the game before syncing so its save files are ready to copy.
 
-### Option A. Direct LAN or Tailscale sync
+### Option A. Direct LAN or Tailscale sync (step by step)
 
-**Sync on LAN…** automatically publishes each device's newer local saves into its local LAN replica (`~/Games/saves/lan_sync_replica`) before exchanging revision ZIPs in both directions. It never overwrites local saves automatically; the standard Save Sync review window opens so you can apply incoming versions or resolve conflicts safely.
+Both devices need DeckInstall 0.46 or newer and must be on the same Wi-Fi/network, or both on Tailscale. Close your games first. The example below syncs a **Steam Deck** with a PC (**Living-room PC**); it works the same between two PCs.
 
-![DeckInstall LAN Save Sync dialog](screenshots/lan_sync.png)
+**Step 1. Open Sync on LAN on both devices.** Go to the **Saves** tab and click **Sync on LAN…**. Do this on the Deck *and* on the PC, and leave both windows open until the end.
 
-1. Open **Saves > Sync on LAN…** on both devices. Each device automatically publishes its newer local saves to its replica, starts a temporary encrypted server (TLS 1.3 with TLS 1.2 fallback via your system's `openssl`), and shows its six-digit code, `IP:port` addresses (LAN and Tailscale), and short **Device ID** right at the top.
-2. On whichever device you want to connect from, click the other device in the list below (or type its `IP:port` for Tailscale), enter the six-digit code shown at the top of the other screen, and click **Connect and sync**.
-3. On the first connection, both screens show the same 6-digit confirmation number (for example `482 915`). Compare them and click **The codes match** on both devices. If the numbers differ, cancel: another device on the network may be intercepting the connection. Only after both confirm do the devices exchange a 256-bit pairing token (stored with `0600` permissions in `~/.config/DeckInstall/lan_trusted_peers.json`) and pin the peer's TLS certificate fingerprint. Future syncs show a **✓ Paired** badge and reconnect with one click without re-entering a code. Use **Forget device** to revoke a saved pairing at any time.
-4. DeckInstall exchanges missing revisions in both directions over mutually authenticated TLS and opens the Save Sync review window directly on `~/Games/saves/lan_sync_replica` (without changing your configured shared-folder path). Review the plain-language plan (Receive, Send, Conflict, Up to date) and click **Sync Now** to apply incoming saves (games installed only on the other device stay safely stored in the replica as backups). When you close the LAN Sync window on the receiving device, its Save Sync review opens automatically if it received new revisions.
-5. For a third device or more, repeat the exchange one pair at a time. A revision can travel through a device that already has it. If you publish a new revision or resolve a conflict after an exchange, connect again to pass that update on.
+![Saves tab with the Sync on LAN button](screenshots/lan_step1_open.png)
 
-Devices running DeckInstall 0.45 or older must be updated to 0.46 before they can pair (the pairing protocol changed). Five failed pairing attempts from the same IP lock code pairing for that host. Click **New code** to generate a fresh code. Closing the window stops the server automatically. For connection problems, see [LAN or Tailscale Save Sync cannot connect](TROUBLESHOOTING.md#lan-or-tailscale-save-sync-cannot-connect).
+**Step 2. On the Deck, note the 6-digit code.** The top card, **This device (ready to connect)**, is already waiting. You only need the **6-digit code** (here `693-712`).
+
+![The Steam Deck showing its 6-digit code](screenshots/lan_step2_deck_code.png)
+
+**Step 3. On the PC, pick the Deck and type its code.** In **Connect to another device**, click the Deck in the list. Its address fills in by itself. If it doesn't show up (Tailscale, guest Wi-Fi), type the address shown on the Deck. Enter the Deck's code and click **Connect and sync**.
+
+![The PC choosing the Steam Deck and entering its code](screenshots/lan_step3_pc_connect.png)
+
+**Step 4. Compare the confirmation number on both screens.** The first time two devices connect, each one shows a new 6-digit number (here `005 900`).
+
+| On the PC | On the Steam Deck |
+|---|---|
+| ![Confirmation number on the PC](screenshots/lan_step4_pc_confirm.png) | ![Confirmation number on the Steam Deck](screenshots/lan_step4_deck_confirm.png) |
+
+- **Same number on both:** click **The codes match** on both devices.
+- **Different numbers:** click **Cancel** on both and start again. Something else on the network may be in the middle of the connection.
+
+You only do this once. Afterwards the device is remembered (**✓ Paired** in the list) and the next syncs need just one click on **Connect and sync**, with no code.
+
+**Step 5. Review what will change.** When the exchange ends, the review window opens. Nothing has been changed on this device yet. Each game shows what will happen:
+
+- **↓ Receive from other device**: the other device has newer saves; they will be copied here.
+- **↑ Send from this device**: this device has the newer saves.
+- **⚠ Conflict**: both devices played since the last sync; you choose which to keep.
+- **✓ Up to date**: nothing to do.
+
+![Review window after the exchange](screenshots/lan_step5_pc_review.png)
+
+Click **Sync Now** to apply it. **Preview (Dry-Run)** shows the same plan without changing anything.
+
+**Step 6. Choose which save to keep in a conflict.** For each conflict, DeckInstall asks which version to keep and shows the device, date and size of each. Pick one, or **Skip** to decide later. Before overwriting anything, DeckInstall keeps a safety copy of the save that was here, so you can still go back with **Restore a copy...**.
+
+![Choosing which save to keep](screenshots/lan_step6_pc_conflict.png)
+
+**Step 7. Done.** Every game shows **✓ Up to date**. Close the windows on both devices; the temporary connection closes with them. If the Deck also received saves, its own review window opens when you close Sync on LAN there: check it and click **Sync Now**.
+
+![Every game up to date](screenshots/lan_step7_pc_done.png)
+
+To sync a third device, repeat with one pair at a time. Use **Forget device** to undo a pairing, and **New code** if the code was typed wrong too many times (after five wrong tries the code stops working). For connection problems, see [LAN or Tailscale Save Sync cannot connect](TROUBLESHOOTING.md#lan-or-tailscale-save-sync-cannot-connect).
+
+<details>
+<summary>How it stays safe</summary>
+
+- The connection is encrypted (TLS 1.3, or TLS 1.2 through your system's `openssl`) and only exists while the window is open.
+- The confirmation number of step 4 proves both screens are talking to each other directly. Only after both confirm do the devices keep a 256-bit pairing token (`~/.config/DeckInstall/lan_trusted_peers.json`, permissions `0600`) and pin each other's certificate.
+- Incoming saves go first to `~/Games/saves/lan_sync_replica`; your real saves only change when you click **Sync Now**. Saves of games that are not installed here stay stored there as backups.
+- Saves are only written inside the game's own save folders; a backup with anything outside them is rejected whole.
+- Devices on DeckInstall 0.45 or older can't pair with 0.46: update both.
+
+</details>
 
 ### Option B. Sync with a shared folder
 

@@ -1,0 +1,678 @@
+"""Regenerate the documentation screenshots from the real app, with fictional data only.
+
+Usage (from the repo root, with the dev venv):
+    .venv/bin/python tools/docs_screenshots.py [OUT_DIR]
+
+Everything runs offscreen inside a throwaway HOME: fictional games (sparse files, so the sizes
+look real without using disk), fictional saves, a fictional Steam install. Nothing from this
+machine shows up in the images: hostnames, IPs, hardware and paths are all replaced.
+
+The LAN sync walkthrough starts two app processes ("Steam Deck" and "Living-room PC") that
+pair and sync with each other over 127.0.0.1, each taking its own screenshots.
+"""
+
+from __future__ import annotations
+
+import faulthandler
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+faulthandler.register(signal.SIGUSR1, all_threads=True)
+REPO = Path(__file__).resolve().parent.parent
+GAMES = [
+    # name, size GiB, mode (standalone|steam), favorite
+    ("Neon Drift 2088", 4.2, "steam", False),
+    ("Ironbound Chronicles", 42.1, "standalone", False),
+    ("Cindervale Tactics", 2.8, "standalone", False),
+    ("Starfall Odyssey", 68.4, "steam", True),
+    ("Hollow Spire", 8.6, "standalone", True),
+    ("Aetherblade Zero", 14.9, "standalone", False),
+]
+PROTON = "UMU-Proton-11.0-2e"
+STEAM_UID = "10000001"
+DEVICES = {
+    "pc": {"name": "Living-room PC", "ips": ["192.168.0.20", "100.64.12.20"]},
+    "deck": {"name": "Steam Deck", "ips": ["192.168.0.31", "100.64.12.31"]},
+}
+
+
+# --------------------------------------------------------------------------------------------
+# Fake home
+# --------------------------------------------------------------------------------------------
+def _sparse(path: Path, size: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.truncate(size)
+
+
+def _save_files(prefix: Path, game: str, device: str, stamp: float) -> None:
+    import random
+
+    saves = prefix / "drive_c" / "users" / "steamuser" / "Documents" / "My Games" / game
+    saves.mkdir(parents=True, exist_ok=True)
+    rng = random.Random(f"{game}/{device}")
+    for i in (1, 2):
+        f = saves / f"slot{i}.sav"
+        f.write_bytes(rng.randbytes(rng.randint(600_000, 3_500_000)))
+        os.utime(f, (stamp, stamp))
+
+
+# Saves on each device (game -> hours ago). The Deck played some games more recently.
+SAVES = {
+    "pc": {"Neon Drift 2088": 30, "Ironbound Chronicles": 5, "Cindervale Tactics": 50, "Starfall Odyssey": 26},
+    "deck": {"Neon Drift 2088": 2, "Hollow Spire": 3, "Starfall Odyssey": 1},
+}
+
+
+def _fake_runtimes(home: Path) -> None:
+    """Empty stand-ins so Settings > Components shows everything installed."""
+    share = home / ".local" / "share"
+    for f in (share / "Steam" / "compatibilitytools.d" / PROTON / "proton",
+              share / "Steam" / "steamapps" / "common" / "Proton - Experimental" / "proton",
+              share / "DeckInstall" / "runtime" / "umu" / "umu-run",
+              share / "umu" / "steamrt4" / "toolmanifest.vdf",
+              share / "umu" / "steamrt4" / "mtree.txt.gz",
+              share / "DeckInstall" / "runtime" / "optiscaler" / "current" / "OptiScaler.dll"):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.touch()
+    mh = share / "DeckInstall" / "runtime" / "mangohud"
+    layers = share / "vulkan" / "implicit_layer.d"
+    layers.mkdir(parents=True, exist_ok=True)
+    for lib, arch in (("lib64", "x86_64"), ("lib32", "x86")):
+        so = mh / lib / "libMangoHud.so"
+        so.parent.mkdir(parents=True, exist_ok=True)
+        so.touch()
+        (layers / f"MangoHud.{arch}.json").write_text(json.dumps({"layer": {"library_path": str(so)}}))
+    versions = share / "DeckInstall" / "runtime" / "versions.json"
+    data = json.loads(versions.read_text()) if versions.is_file() else {}
+    data.update({"mangohud_installed_version": "v0.8.1", "optiscaler_installed_version": "v0.7.7"})
+    versions.write_text(json.dumps(data))
+
+
+def build_home(base: Path, device: str) -> None:
+    """Fictional games, saves (with a couple of snapshots) and Steam install for one device."""
+    from deckinstall import library, save_sync, standalone, steam_paths, steam_vdf
+
+    now = time.time()
+    save_games = {name: now - hours * 3600 for name, hours in SAVES[device].items()}
+
+    home = base
+    lib_root = library.internal_library_root()
+    library.ensure_library(lib_root, internal=True)
+    games_dir = standalone.get_games_dir()
+    prefixes_dir = standalone.get_prefixes_dir()
+    steam_root = home / ".local" / "share" / "Steam"
+    (steam_root / "userdata" / STEAM_UID / "config").mkdir(parents=True, exist_ok=True)
+    (steam_root / "steamapps" / "compatdata").mkdir(parents=True, exist_ok=True)
+    paths = steam_paths.resolve_steam_paths(steam_root)
+    for name, gib, mode, _fav in GAMES:
+        slug = name.replace(" ", "")
+        gdir = games_dir / name
+        exe = gdir / f"{slug}.exe"
+        _sparse(exe, 48 * 1024 * 1024)
+        _sparse(gdir / "Data" / "content.pak", int(gib * 1024**3))
+        if mode == "standalone":
+            prefix = prefixes_dir / slug
+            (prefix / "drive_c").mkdir(parents=True, exist_ok=True)
+            game = standalone.StandaloneGame(
+                name=name, game_dir=gdir, exe_path=exe, prefix_dir=prefix, proton_name=PROTON,
+                steam_appid=None, winedlloverrides="", launch_options="",
+                launch_script=gdir / "launch.sh",
+                desktop_file=home / ".local" / "share" / "applications" / f"{slug}.desktop",
+                schema=2,
+            )
+            standalone._write_manifest(game)
+            library.record_game(lib_root, game.uid, name, gdir)
+        else:
+            assert paths is not None
+            appid = steam_vdf.add_or_update_shortcut(paths, name, exe, gdir)
+            prefix = steam_root / "steamapps" / "compatdata" / str(appid) / "pfx"
+            (prefix / "drive_c").mkdir(parents=True, exist_ok=True)
+        if name in save_games:
+            _save_files(prefix, name, DEVICES[device]["name"], save_games[name] - 86400)
+            save_sync.snapshot_prefix_saves(prefix, name, "after-play", game_dir=gdir)
+            _save_files(prefix, name, DEVICES[device]["name"] + " (later)", save_games[name])
+            save_sync.snapshot_prefix_saves(prefix, name, "after-play", game_dir=gdir)
+    _fake_runtimes(home)
+    # A game waiting to be installed, for the Install tab.
+    pending = home / "Downloads" / "Lumen Harbor"
+    _sparse(pending / "Data" / "assets.pak", int(11.3 * 1024**3))
+    exe = pending / "LumenHarbor.exe"
+    exe.write_bytes(b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + (0x8664).to_bytes(2, "little"))
+    with open(exe, "r+b") as fh:
+        fh.truncate(96 * 1024 * 1024)
+        fh.seek(64 + 24 + 68)  # PE optional header: Subsystem = 2 (window program)
+        fh.write((2).to_bytes(2, "little"))
+    (pending / "UnityPlayer.dll").write_bytes(b"MZ")  # a recognized engine, so it is listed as a game
+    (pending / "LumenHarbor_Data").mkdir(exist_ok=True)
+
+
+# --------------------------------------------------------------------------------------------
+# Process setup (must run before deckinstall is imported)
+# --------------------------------------------------------------------------------------------
+def isolate(home: Path) -> None:
+    os.environ["HOME"] = str(home)
+    for var, rel in (("XDG_CONFIG_HOME", ".config"), ("XDG_DATA_HOME", ".local/share"),
+                     ("XDG_CACHE_HOME", ".cache"), ("XDG_STATE_HOME", ".local/state")):
+        os.environ[var] = str(home / rel)
+    rt = home / ".run"
+    rt.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.environ["XDG_RUNTIME_DIR"] = str(rt)
+    os.environ["XDG_DATA_DIRS"] = str(home / ".sysdata")
+    os.environ["XDG_CONFIG_DIRS"] = str(home / ".sysconfig")
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    os.environ["DECKINSTALL_NO_UPDATE_CHECK"] = "1"
+    os.environ["DECKINSTALL_NO_WELCOME"] = "1"
+    os.environ["LANG"] = "C.UTF-8"
+    for var in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "WAYLAND_DISPLAY", "GAMESCOPE_WAYLAND_DISPLAY",
+                "SteamGamepadUI", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE",
+                "DESKTOP_SESSION", "STEAM_EXTRA_COMPAT_TOOLS_PATHS", "DECKINSTALL_STEAM_ROOT"):
+        os.environ.pop(var, None)
+    sys.path.insert(0, str(REPO / "src"))
+
+
+def patch_world(home: Path, device: str) -> None:
+    """Hide this machine: hardware, mounts, /proc, hostname, IPs, network."""
+    from deckinstall import (
+        hardware,
+        lan_sync,
+        modes,
+        play_monitor,
+        runtime_manager,
+        scanner,
+        steam_paths,
+        ui_cards,
+        ui_hardware,
+    )
+
+    gpu = hardware.Gpu(vendor=hardware.AMD, driver="amdgpu", pci="0000:04:00.0", name="AMD Radeon 780M",
+                       integrated=True, primary=True, generation="RDNA3", vram_mb=4096)
+    profile = hardware.HardwareProfile(cpu_vendor=hardware.AMD, cpu_model="AMD Ryzen 7 8840U",
+                                       device="", gpus=(gpu,), session="wayland")
+    for mod in (hardware, ui_hardware):
+        mod.hardware = lambda: profile  # type: ignore[assignment]
+        mod.mesa_version = lambda: None  # type: ignore[assignment]
+    scanner._read_mountinfo = lambda: ""  # type: ignore[assignment]
+    runtime_manager.ensure_umu_database = lambda *a, **k: None  # type: ignore[assignment]
+    proc = home / ".proc"
+    proc.mkdir(exist_ok=True)
+    steam_paths._PROC_ROOT = proc  # type: ignore[attr-defined]
+    play_monitor._PROC_ROOT = str(proc)  # type: ignore[attr-defined]
+    ui_cards._PROC_ROOT = proc  # type: ignore[attr-defined]
+    modes._OS_RELEASE = home / ".os-release"  # type: ignore[attr-defined]
+    name = DEVICES[device]["name"]
+    from deckinstall import save_sync_repo
+
+    save_sync_repo.device_label = lambda: name  # type: ignore[assignment]
+    socket.gethostname = lambda: name  # type: ignore[assignment]
+    ips = list(DEVICES[device]["ips"])
+    lan_sync.get_local_ips = lambda: ips  # type: ignore[assignment]
+
+    import shutil
+
+    real_which = shutil.which
+    shutil.which = lambda cmd, *a, **k: (  # type: ignore[assignment]
+        f"/usr/bin/{cmd}" if cmd in ("7z", "7zz", "innoextract") else real_which(cmd, *a, **k))
+
+    class _ShownPath(type(Path())):  # type: ignore[misc]
+        def is_file(self, *a, **k) -> bool:  # type: ignore[no-untyped-def, override]
+            return True
+
+    runtime_manager.find_system_umu_run = lambda: _ShownPath("~/.local/share/DeckInstall/runtime/umu/umu-run")  # type: ignore[assignment]
+
+
+def main_window():  # type: ignore[no-untyped-def]
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+
+    from deckinstall import ui
+
+    app = QApplication.instance() or QApplication(["DeckInstall"])
+    ini = Path(os.environ["HOME"]) / ".config" / "DeckInstall" / "DeckInstall.conf"
+    ini.parent.mkdir(parents=True, exist_ok=True)
+    if not ini.exists():
+        ini.write_text("[General]\ntheme=dark\n")
+    ui.QSettings = lambda *a, **k: QSettings(str(ini), QSettings.Format.IniFormat)  # type: ignore[assignment]
+    win = ui.MainWindow(app)
+    win.resize(1280, 800)
+    win.show()
+    ui._wait_for_workers(app, win, 30.0)
+    pump(0.5)
+    return app, win
+
+
+def pump(seconds: float) -> None:
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.processEvents()  # type: ignore[union-attr]
+        time.sleep(0.02)
+
+
+def wait_for(cond, timeout: float = 30.0, what: str = "") -> None:  # type: ignore[no-untyped-def]
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        pump(0.05)
+        if cond():
+            return
+    raise TimeoutError(what or "condition")
+
+
+def _tidy_paths(widget) -> list:  # type: ignore[no-untyped-def, type-arg]
+    """Show the throwaway HOME as a plausible /home/<user>; returns what to put back afterwards."""
+    from PySide6.QtWidgets import QLabel, QLineEdit
+
+    fake = os.environ["HOME"]
+    shown = "/home/deck" if "/deck/" in fake else "/home/alex"
+    changed = []
+    for cls in (QLineEdit, QLabel):
+        for w in [widget, *widget.findChildren(cls)]:
+            if isinstance(w, cls) and fake in w.text():
+                changed.append((w, w.text(), w.signalsBlocked()))
+                w.blockSignals(True)
+                w.setText(w.text().replace(fake, shown))
+    from PySide6.QtWidgets import QTableWidget
+
+    for table in widget.findChildren(QTableWidget):
+        for r in range(table.rowCount()):
+            for c in range(table.columnCount()):
+                item = table.item(r, c)
+                if item is not None and fake in item.text():
+                    changed.append((item, item.text(), None))
+                    item.setText(item.text().replace(fake, shown))
+    return changed
+
+
+def grab(widget, out: Path) -> None:  # type: ignore[no-untyped-def]
+    changed = _tidy_paths(widget)
+    pump(0.3)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    widget.grab().save(str(out))
+    for w, text, blocked in changed:  # the app reads some of these fields back
+        w.setText(text)
+        if blocked is not None:
+            w.blockSignals(blocked)
+    print("saved", out, flush=True)
+
+
+# --------------------------------------------------------------------------------------------
+# Main-window screenshots
+# --------------------------------------------------------------------------------------------
+def paint_cover(name: str, out: Path) -> None:
+    """A fictional 600x900 cover: gradient sky, layered hills, a sun and the title."""
+    from PySide6.QtCore import QPointF, QRectF, Qt
+    from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath
+
+    hue = (sum(map(ord, name)) * 37) % 360
+    img = QImage(600, 900, QImage.Format.Format_RGB32)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    sky = QLinearGradient(0, 0, 0, 900)
+    sky.setColorAt(0, QColor.fromHsl(hue, 140, 40))
+    sky.setColorAt(1, QColor.fromHsl((hue + 40) % 360, 160, 120))
+    p.fillRect(0, 0, 600, 900, sky)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor.fromHsl((hue + 20) % 360, 200, 200, 220))
+    p.drawEllipse(QPointF(420, 330), 90, 90)
+    for i, (base, amp) in enumerate(((620, 90), (700, 70), (780, 50))):
+        path = QPainterPath(QPointF(0, 900))
+        for x in range(0, 601, 50):
+            path.lineTo(x, base - amp * (((x * (i + 3) + hue) % 160) / 160))
+        path.lineTo(600, 900)
+        p.setBrush(QColor.fromHsl(hue, 90, 20 + i * 12))
+        p.drawPath(path)
+    font = QFont()
+    font.setPixelSize(64)
+    font.setBold(True)
+    p.setFont(font)
+    p.setPen(QColor("#ffffff"))
+    p.drawText(QRectF(40, 90, 520, 300), int(Qt.AlignmentFlag.AlignHCenter | Qt.TextFlag.TextWordWrap), name.upper())
+    p.end()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(str(out))
+
+
+def add_covers(win) -> None:  # type: ignore[no-untyped-def]
+    from PySide6.QtCore import Qt
+
+    from deckinstall.library_art import cover_file_id, covers_dir
+
+    names = {e.appid_u32: e.app_name for e in win._steam_shortcuts}
+    if win.paths is not None:
+        for appid, name in names.items():
+            paint_cover(name, win.paths.grid_dir / f"{appid}p.png")
+    table = win.shortcuts_list
+    for row in range(table.rowCount()):
+        item = table.item(row, 0)
+        key = str(item.data(Qt.ItemDataRole.UserRole + 1) or "")
+        if key and item.text().removeprefix("★ ") not in names.values():
+            paint_cover(item.text().removeprefix("★ "), covers_dir() / f"{cover_file_id(key)}p.png")
+
+
+def select_row(win, name: str) -> None:  # type: ignore[no-untyped-def]
+    table = win.shortcuts_list
+    for row in range(table.rowCount()):
+        if table.item(row, 0).text().removeprefix("★ ") == name:
+            table.setCurrentCell(row, 0)
+            return
+    raise KeyError(name)
+
+
+def shoot_main(out: Path) -> None:
+    from deckinstall import ui, ui_library_grid
+
+    app, win = main_window()
+    ui_library_grid.set_view(win, "list")
+    win._show_page(ui.PAGE_LIBRARY)
+    wait_for(lambda: win._library_loaded, what="library")
+    ui._wait_for_workers(app, win, 30.0)
+    for name, *_rest, fav in GAMES:
+        if fav:
+            select_row(win, name)
+            win._toggle_favorite()
+    add_covers(win)
+    select_row(win, "Neon Drift 2088")
+    grab(win, out / "library_list.png")
+    ui_library_grid.set_view(win, "grid")
+    pump(1.5)
+    grab(win, out / "library_grid.png")
+    ui_library_grid.set_view(win, "list")
+    for page, fname in ((ui.PAGE_INSTALL, "install_game.png"), (ui.PAGE_SAVES, "saves.png"),
+                        (ui.PAGE_SETTINGS, "settings.png")):
+        win._show_page(page)
+        ui._wait_for_workers(app, win, 30.0)
+        if page == ui.PAGE_INSTALL and win.games_list.rowCount():
+            win.games_list.setCurrentCell(0, 0)
+            ui._wait_for_workers(app, win, 30.0)
+        pump(1.0)
+        grab(win, out / fname)
+
+
+# --------------------------------------------------------------------------------------------
+# LAN pairing + sync walkthrough (two processes, one per device)
+# --------------------------------------------------------------------------------------------
+def _flag(name: str) -> Path:
+    return Path(os.environ["SHOTS_SYNC_DIR"]) / name
+
+
+def _wait_flag(name: str, timeout: float = 60.0) -> dict:  # type: ignore[type-arg]
+    wait_for(lambda: _flag(name).exists(), timeout, f"flag {name}")
+    return json.loads(_flag(name).read_text() or "{}")
+
+
+def _set_flag(name: str, data: dict | None = None) -> None:  # type: ignore[type-arg]
+    tmp = _flag(name + ".tmp")
+    tmp.write_text(json.dumps(data or {}))
+    tmp.replace(_flag(name))
+
+
+DIALOG_HOOKS: dict = {}  # type: ignore[type-arg]  # window title -> callback(dialog) run inside exec()
+
+
+def _non_blocking_dialogs() -> None:
+    """QDialog.exec(): just show it, unless a hook wants to drive it inside a real event loop."""
+    from PySide6.QtCore import QEventLoop, QTimer
+    from PySide6.QtWidgets import QDialog
+
+    def _exec(self):  # type: ignore[no-untyped-def]
+        hook = DIALOG_HOOKS.pop(self.windowTitle(), None)
+        self.show()
+        if hook is None:
+            return 0
+        loop = QEventLoop()
+        self.finished.connect(loop.quit)
+        QTimer.singleShot(0, lambda: hook(self))
+        loop.exec()
+        return self.result()
+
+    QDialog.exec = _exec  # type: ignore[method-assign]
+
+
+def _dialog(title: str):  # type: ignore[no-untyped-def]
+    from PySide6.QtWidgets import QApplication, QDialog
+
+    for w in QApplication.topLevelWidgets():
+        if isinstance(w, QDialog) and w.isVisible() and w.windowTitle() == title:
+            return w
+    return None
+
+
+def _button(parent, text: str):  # type: ignore[no-untyped-def]
+    from PySide6.QtWidgets import QPushButton
+
+    for b in parent.findChildren(QPushButton):
+        if b.text() == text and b.isVisible():
+            return b
+    return None
+
+
+def _patch_discovery(peers: list) -> None:  # type: ignore[type-arg]
+    from deckinstall.ui_dialogs import lan_sync_dialog
+
+    lan_sync_dialog.discover_peers = lambda *a, **k: list(peers)  # type: ignore[assignment]
+
+
+def shoot_lan_host(out: Path) -> None:
+    """The Steam Deck: just opens Sync on LAN and confirms the code."""
+    import re
+
+    from deckinstall import ui
+    from deckinstall.i18n import tr
+    from deckinstall.ui_dialogs.lan_sync_dialog import open_lan_sync_dialog
+
+    _patch_discovery([])
+    _non_blocking_dialogs()
+    app, win = main_window()
+    win._show_page(ui.PAGE_SAVES)
+    ui._wait_for_workers(app, win, 30.0)
+    open_lan_sync_dialog(win)
+    dlg = _dialog(tr("lan_sync.title"))
+    from PySide6.QtWidgets import QLabel
+
+    def _code() -> str:
+        for lbl in dlg.findChildren(QLabel):
+            if re.fullmatch(r"\d{3}-\d{3}", lbl.text()):
+                return lbl.text()
+        return ""
+
+    wait_for(lambda: bool(_code()) and tr("lan_sync.share_waiting") in [lb.text() for lb in dlg.findChildren(QLabel)],
+             60, "host code")
+    port = None
+    for lbl in dlg.findChildren(QLabel):
+        m = re.match(r"192\.168\.0\.31:(\d+)", lbl.text())
+        if m:
+            port = int(m.group(1))
+    _set_flag("host", {"code": _code(), "port": port})
+    grab(dlg, out / "lan_step2_deck_code.png")
+    accept_text = tr("lan_sync.pair_accept")
+    wait_for(lambda: _button(dlg, accept_text) is not None, 90, "host SAS")
+    grab(dlg, out / "lan_step4_deck_confirm.png")
+    _set_flag("host_sas")
+    _wait_flag("client_sas")
+    review: dict = {"ok": False}  # type: ignore[type-arg]
+    DIALOG_HOOKS[tr("save_sync.title")] = lambda d: (review.update(ok=True), d.reject())
+    _button(dlg, accept_text).click()
+    _wait_flag("client_done", 180)
+    wait_for(lambda: review["ok"], 60, "deck review")
+    pump(1.0)
+    _set_flag("host_done")
+
+
+def _review_and_sync(dlg, out: Path, done: dict) -> None:  # type: ignore[no-untyped-def, type-arg]
+    from PySide6.QtWidgets import QMessageBox, QPushButton
+
+    from deckinstall.i18n import tr
+
+    dlg.resize(1000, 560)
+    pump(4.0)
+    # Keep focus off the folder field: _tidy_paths edits it, and losing focus afterwards would
+    # count as an edit (editingFinished) and make the dialog re-plan in the middle of the sync.
+    _button(dlg, tr("save_sync.btn_sync_now")).setFocus()
+    pump(0.2)
+    grab(dlg, out / "lan_step5_pc_review.png")
+    conflicts = {"n": 0}
+
+    def _pick_deck(box) -> None:  # type: ignore[no-untyped-def]
+        pump(0.5)
+        if conflicts["n"] == 0:
+            grab(box, out / "lan_step6_pc_conflict.png")
+        conflicts["n"] += 1
+        print("conflict buttons:", [b.text() for b in box.findChildren(QPushButton)], flush=True)
+        DIALOG_HOOKS[tr("save_sync.conflict_title")] = _pick_deck
+        for b in box.findChildren(QPushButton):
+            if "Steam Deck" in b.text():
+                b.click()
+                return
+        box.reject()
+
+    DIALOG_HOOKS[tr("save_sync.conflict_title")] = _pick_deck
+    finished = {"msg": ""}
+    def _note(*a, **k):  # type: ignore[no-untyped-def]
+        finished["msg"] = str(a[2])
+        print("message box:", finished["msg"], flush=True)
+        return QMessageBox.StandardButton.Ok
+
+    QMessageBox.information = _note  # type: ignore[method-assign]
+    QMessageBox.warning = _note  # type: ignore[method-assign]
+    QMessageBox.critical = _note  # type: ignore[method-assign]
+    _button(dlg, tr("save_sync.btn_sync_now")).click()
+    from PySide6.QtWidgets import QLabel
+
+    try:
+        wait_for(lambda: bool(finished["msg"]), 90, "sync finished")
+    except TimeoutError:
+        shown = [lb.text()[:80] for lb in dlg.findChildren(QLabel) if lb.text() and lb.isVisible()]
+        print("labels:", shown, flush=True)
+        raise
+    pump(4.0)
+    grab(dlg, out / "lan_step7_pc_done.png")
+    done["ok"] = True
+    dlg.reject()
+
+
+def shoot_lan_client(out: Path) -> None:
+    """The PC: finds the Deck, types its code, confirms, reviews the sync."""
+    import dataclasses
+    import http.client
+    import http.server
+    import types
+
+    from PySide6.QtWidgets import QLineEdit, QListWidget
+
+    from deckinstall import lan_sync, ui
+    from deckinstall.i18n import tr
+    from deckinstall.ui_dialogs.lan_sync_dialog import open_lan_sync_dialog
+
+    # The Deck "lives" at 192.168.0.31 in the screenshots; really it listens on 127.0.0.1.
+    real_conn = http.client.HTTPSConnection
+
+    def _loopback(host, *a, **k):  # type: ignore[no-untyped-def]
+        return real_conn("127.0.0.1" if host.startswith("192.168.0.") else host, *a, **k)
+
+    client_ns = types.SimpleNamespace(**vars(http.client))
+    client_ns.HTTPSConnection = _loopback
+    lan_sync.http = types.SimpleNamespace(client=client_ns, server=http.server)  # type: ignore[attr-defined]
+    _non_blocking_dialogs()
+    app, win = main_window()
+    win._show_page(ui.PAGE_SAVES)
+    ui._wait_for_workers(app, win, 30.0)
+    pump(0.5)
+    btn = win.btn_save_lan_sync
+    btn.setFocus()
+    win.statusBar().clearMessage() if hasattr(win, "statusBar") else None
+    _scroll_into_view(win, btn)
+    grab(win, out / "lan_step1_open.png")
+
+    host = _wait_flag("host", 120)
+    peer = dataclasses.replace(lan_sync.probe_peer("127.0.0.1", host["port"]), host="192.168.0.31")
+    _patch_discovery([peer])
+    open_lan_sync_dialog(win)
+    dlg = _dialog(tr("lan_sync.title"))
+    peers = dlg.findChild(QListWidget)
+    wait_for(lambda: peers.count() > 0 and peers.item(0).data(256) is not None, 60, "peer list")
+    peers.setCurrentRow(0)
+    code_box = [e for e in dlg.findChildren(QLineEdit) if e.placeholderText() == "123-456"][0]
+    code_box.setText(host["code"])
+    pump(0.5)
+    grab(dlg, out / "lan_step3_pc_connect.png")
+    review: dict = {"ok": False}  # type: ignore[type-arg]
+    DIALOG_HOOKS[tr("save_sync.title")] = lambda d: _review_and_sync(d, out, review)
+    _button(dlg, tr("lan_sync.btn_connect")).click()
+    accept_text = tr("lan_sync.pair_accept")
+    wait_for(lambda: _button(dlg, accept_text) is not None, 90, "client SAS")
+    grab(dlg, out / "lan_step4_pc_confirm.png")
+    _set_flag("client_sas")
+    _wait_flag("host_sas")
+    _button(dlg, accept_text).click()
+    wait_for(lambda: review["ok"], 180, "review dialog")
+    _set_flag("client_done")
+    _wait_flag("host_done", 60)
+
+
+def _scroll_into_view(win, widget) -> None:  # type: ignore[no-untyped-def]
+    from PySide6.QtWidgets import QScrollArea
+
+    w = widget.parentWidget()
+    while w is not None:
+        if isinstance(w, QScrollArea):
+            w.ensureWidgetVisible(widget, 50, 120)
+            break
+        w = w.parentWidget()
+    pump(0.3)
+
+
+def run_child(role: str, home: Path, out: Path) -> None:
+    isolate(home)
+    patch_world(home, role.split(":")[1] if ":" in role else "pc")
+    if role.startswith("build:"):
+        build_home(home, role.split(":")[1])
+    elif role == "main":
+        shoot_main(out)
+    elif role == "lan-host:deck":
+        shoot_lan_host(out)
+    elif role == "lan-client:pc":
+        shoot_lan_client(out)
+
+
+def main() -> int:
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else REPO / "docs" / "screenshots"
+    out = out.resolve()
+    if len(sys.argv) > 3 and sys.argv[2] == "--child":
+        try:
+            run_child(sys.argv[3], Path(sys.argv[4]), out)
+        except BaseException:
+            import traceback
+
+            traceback.print_exc()
+            os._exit(1)
+        os._exit(0)
+    me = [sys.executable, str(Path(__file__).resolve()), str(out), "--child"]
+    with tempfile.TemporaryDirectory(prefix="deckinstall-shots-") as tmp:
+        homes = {d: Path(tmp) / d / "home" for d in DEVICES}
+        # Each step is its own process: module-level Path.home() constants must see the fake home.
+        for dev, home in homes.items():
+            subprocess.run([*me, f"build:{dev}", str(home)], check=True)
+        subprocess.run([*me, "main", str(homes["pc"])], check=True)
+        sync_dir = Path(tmp) / "flags"
+        sync_dir.mkdir()
+        env = {**os.environ, "SHOTS_SYNC_DIR": str(sync_dir)}
+        host = subprocess.Popen([*me, "lan-host:deck", str(homes["deck"])], env=env)
+        client = subprocess.Popen([*me, "lan-client:pc", str(homes["pc"])], env=env)
+        rc = client.wait(timeout=600) or host.wait(timeout=60)
+        if rc:
+            host.kill()
+            return rc
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

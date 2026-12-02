@@ -21,7 +21,7 @@ You can switch a game to the other mode at any time in **Configure**.
 
 | Install game | LAN / Tailscale Save Sync |
 |---|---|
-| ![DeckInstall Install game tab](docs/screenshots/install_game.png) | ![DeckInstall LAN Save Sync dialog](docs/screenshots/lan_sync.png) |
+| ![DeckInstall Install game tab](docs/screenshots/install_game.png) | ![DeckInstall LAN Save Sync dialog](docs/screenshots/lan_step3_pc_connect.png) |
 
 | Saves | Settings (Updates and Components) |
 |---|---|
