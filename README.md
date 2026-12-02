@@ -35,17 +35,18 @@ Step-by-step pairing and save sync between a PC and a Steam Deck, with screensho
 
 ## Quick start (AppImage)
 
-1. Download `DeckInstall-0.46.1-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/DeckInstall/releases).
-2. Open a terminal in the download folder and run:
+1. Download `DeckInstall-<version>-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/DeckInstall/releases).
+2. Open a terminal in the download folder and run (set `VERSION` to the one you downloaded):
 
 ```bash
-chmod +x DeckInstall-0.46.1-x86_64.AppImage
-./DeckInstall-0.46.1-x86_64.AppImage --version
-QT_QPA_PLATFORM=offscreen ./DeckInstall-0.46.1-x86_64.AppImage --smoke-test
-./DeckInstall-0.46.1-x86_64.AppImage
+VERSION=0.46.1
+chmod +x "DeckInstall-$VERSION-x86_64.AppImage"
+"./DeckInstall-$VERSION-x86_64.AppImage" --version
+QT_QPA_PLATFORM=offscreen "./DeckInstall-$VERSION-x86_64.AppImage" --smoke-test
+"./DeckInstall-$VERSION-x86_64.AppImage"
 ```
 
-The first command makes the file executable. The next two are optional checks: `--version` prints the version and `--smoke-test` starts the app without a window to confirm it loads. The last command opens DeckInstall.
+After setting the version, the first command makes the file executable. The next two are optional checks: `--version` prints the version and `--smoke-test` starts the app without a window to confirm it loads. The last command opens DeckInstall.
 
 New to DeckInstall? Read [Getting started](docs/GETTING_STARTED.md) next. It walks you through your first game in a few minutes.
 
@@ -57,7 +58,7 @@ Each release comes with a `SHA256SUMS` file, its ed25519 signature `SHA256SUMS.s
 echo "release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICzxaLnAqYnH2TJe2bgkF3G5f4dcXa/Vv1W4XvGGmIrF" > allowed_signers
 ssh-keygen -Y verify -f allowed_signers -I release -n deckinstall-release -s SHA256SUMS.sig < SHA256SUMS
 sha256sum -c SHA256SUMS
-gh attestation verify DeckInstall-0.46.1-x86_64.AppImage --repo murilogiatti/DeckInstall
+gh attestation verify "DeckInstall-$VERSION-x86_64.AppImage" --repo murilogiatti/DeckInstall
 ```
 
 The built-in updater only downloads from this repository's GitHub Releases over HTTPS. It verifies `SHA256SUMS.sig` with the public key above (using the system's `ssh-keygen`) and checks the AppImage against the signed SHA-256. Without a valid signature it does not update and points you to the release page.
@@ -121,9 +122,7 @@ Either way, sync never overwrites saves you made offline. Conflicts are shown cl
 
 ### Streaming to another screen
 
-Steam mode games are regular Steam shortcuts, so Steam Remote Play and Steam Link can stream them like any other game in your Steam library.
-
-For Standalone games, or if you prefer Sunshine and Moonlight, set up your games directly in Sunshine (or Apollo) and connect with Moonlight.
+Steam mode games stream with Steam Remote Play or Steam Link like any other Steam game; Standalone games stream with Sunshine (or Apollo) and Moonlight. See [Game streaming](docs/SETTINGS_AND_CLEANUP.md#game-streaming).
 
 ### Settings and maintenance
 

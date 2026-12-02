@@ -1,6 +1,6 @@
 # Save sync and backups
 
-Use the **Saves** tab to keep a local copy before making changes, recover an earlier save, or carry your progress to another Linux device. For a portable backup, the **All games at once** section can create or restore a single ZIP.
+Use the **Saves** tab to keep a local copy before making changes, recover an earlier save, or carry your progress to another Linux device. To carry saves elsewhere, use sync (below) or export them in Ludusavi format. **Restore an old backup (.zip)...**, under **All games at once**, still reads the single-ZIP backups made by DeckInstall 0.47 and earlier; it will be removed in a later release.
 
 ## Automatic snapshots
 
@@ -10,7 +10,7 @@ DeckInstall can take a save snapshot before operations such as uninstalling, ado
 
 Under **Automatic copies**, **Snapshots kept per game** defaults to 3 and accepts 1 to 50. DeckInstall counts the newest regular snapshots across both `~/Games/saves/snapshots` and the legacy `~/Backups/DeckInstall/snapshots` folder for each game. Lowering the limit can remove older regular copies immediately. Ludusavi imports and safety copies made before a restore, import or sync pull are kept outside this limit.
 
-For games that store saves under your home directory, DeckInstall restricts backup and restore to recognized save paths. Shell startup files, `.ssh`, autostart entries and executables are blocked. During sync restore, `game/` entries are also confined to the game's save folders on this device; if any entry falls outside them, the whole backup is rejected and nothing is restored.
+For games that store saves under your home directory, DeckInstall restricts backup and restore to recognized save paths. Shell startup files, `.ssh`, autostart entries and executables are blocked. Saves stored inside a game's install folder are not backed up or synced. A received backup that contains such files (`game/` entries) is rejected as a whole and nothing is restored; Wine registry exports from older versions are ignored.
 
 ## Sync saves between devices
 

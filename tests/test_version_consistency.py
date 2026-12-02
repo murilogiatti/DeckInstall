@@ -20,6 +20,7 @@ def test_readme_versions_match_version_file() -> None:
     current = re.search(r"\*\*Current version:\*\* `([^`]+)`", readme)
     assert current is not None and current.group(1) == version
     shown = set(re.findall(r"DeckInstall-(\d+\.\d+\.\d+)-x86_64\.AppImage", readme))
+    shown |= set(re.findall(r"^VERSION=(\S+)$", readme, re.MULTILINE))
     tags = set(re.findall(r"\(e\.g\. `v(\d+\.\d+\.\d+)`\)", readme))
     assert shown | tags <= {version}, f"README mentions {sorted(shown | tags)}, VERSION is {version}"
-    assert shown, "the Quick Start should show the AppImage file name"
+    assert shown, "the Quick Start should set the AppImage version"

@@ -19,4 +19,4 @@ These guides cover DeckInstall 0.46.1. If you're new, start with [Getting starte
 - Fix a game that won't start: [Configure Game and prefix tools](CONFIGURE_GAME.md), then [Troubleshooting](TROUBLESHOOTING.md).
 - Move saves between a Steam Deck and a PC: [Save sync and backups](SAVE_SYNC.md).
 - Free up disk space: [Settings, components and cleanup](SETTINGS_AND_CLEANUP.md).
-- Stream a game to another screen: the streaming section of the [main README](../README.md#streaming-to-another-screen).
+- Stream a game to another screen: [Game streaming](SETTINGS_AND_CLEANUP.md#game-streaming).

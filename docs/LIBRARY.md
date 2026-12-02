@@ -73,6 +73,4 @@ The **All games at once** card below the Library has three tools:
 
 ## 5. Streaming a game to another screen
 
-Games in Steam mode are Steam shortcuts, so Steam Remote Play and Steam Link can stream them like any other Steam game. Start the stream from Steam, not from DeckInstall.
-
-For Standalone games, Sunshine and Moonlight are the usual choice. Set up your games directly in Sunshine (or Apollo) and connect with Moonlight. See [Streaming to another screen](../README.md#streaming-to-another-screen) in the main README.
+Start the stream from Steam (Steam mode) or from Moonlight (Standalone), not from DeckInstall. See [Game streaming](SETTINGS_AND_CLEANUP.md#game-streaming).
