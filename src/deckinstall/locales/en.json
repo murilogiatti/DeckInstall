@@ -307,7 +307,7 @@
   "proton_mgr.remove_requires_review": "This Proton is still in use. Change the Steam default or exit Gaming Mode and review the games using it before removing it.",
   "save_sync.title": "Save synchronization and snapshots",
   "saves.page_title": "Saves",
-  "saves.page_subtitle": "Back up one game or all your saves at once. You can also restore a copy or sync with a folder.",
+  "saves.page_subtitle": "Keep copies of each game's saves and restore them, or sync your saves with a folder or another device.",
   "saves.default_folder": "Copies are kept in: {path}",
   "saves.btn_sync": "Sync with a folder...",
   "save_sync.folder_label": "Sync folder:",

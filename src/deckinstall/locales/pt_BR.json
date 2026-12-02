@@ -307,7 +307,7 @@
   "proton_mgr.remove_requires_review": "Este Proton ainda está em uso. Altere o padrão da Steam ou saia do Modo Jogo e confira os jogos que o usam antes de removê-lo.",
   "save_sync.title": "Sincronização e cópias de saves",
   "saves.page_title": "Saves",
-  "saves.page_subtitle": "Faça backup de um jogo ou de todos os saves de uma vez. Você também pode restaurar uma cópia ou sincronizar com uma pasta.",
+  "saves.page_subtitle": "Guarde cópias dos saves de cada jogo e restaure-as, ou sincronize seus saves com uma pasta ou outro aparelho.",
   "saves.default_folder": "As cópias ficam em: {path}",
   "saves.btn_sync": "Sincronizar com uma pasta...",
   "save_sync.folder_label": "Pasta de sincronização:",
