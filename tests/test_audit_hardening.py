@@ -226,10 +226,13 @@ def test_push_game_saves_preserves_zero_byte_and_skips_fifo(tmp_path: Path) -> N
     assert not any(n.endswith("pipe.fifo") for n in names)
 
 
-def test_remove_all_lists_covers_and_locks() -> None:
-    assert "covers" in remove_all._OWN_DATA_ENTRIES
-    assert "libraries.lock" in remove_all._OWN_DATA_ENTRIES
-    assert "vdf_queue.apply.lock" in remove_all._OWN_DATA_ENTRIES
+def test_remove_all_treats_covers_and_locks_as_its_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Covers and lock files the app writes are not reported as someone else's data; a foreign file is."""
+    (tmp_path / "covers").mkdir()
+    for name in ("libraries.lock", "vdf_queue.apply.lock", "notes-from-the-user.txt"):
+        (tmp_path / name).write_text("x", encoding="utf-8")
+    monkeypatch.setattr(remove_all, "data_dirs", lambda: [tmp_path])
+    assert remove_all.unknown_data_entries() == [tmp_path / "notes-from-the-user.txt"]
 
 
 def test_cli_version_does_not_import_pyside6() -> None:

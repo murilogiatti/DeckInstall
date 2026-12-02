@@ -135,7 +135,7 @@ def test_runtimes_tab_greys_out_what_steamos_does_not_use(tmp_path: Path) -> Non
 
 def test_card_remove_lists_only_its_component(tmp_path: Path) -> None:
     from deckinstall import ui_maintenance
-    from deckinstall.runtime_uninstall import MANGOHUD, UMU, RuntimeItem
+    from deckinstall.runtime_uninstall import MANGOHUD, PROTON, UMU, RuntimeItem
 
     app = QApplication.instance() or QApplication([])
     win = _make_window(tmp_path, app)
@@ -148,7 +148,7 @@ def test_card_remove_lists_only_its_component(tmp_path: Path) -> None:
             mock.patch.object(win, "_track_worker"),
             mock.patch.object(ui_maintenance.QMessageBox, "information") as info,
         ):
-            ui_maintenance.open_uninstall_runtimes_dialog(win, kinds={"ge"})
+            ui_maintenance.open_uninstall_runtimes_dialog(win, kinds={PROTON})
         info.assert_not_called()  # nothing of that kind: "nothing to remove" in the bar, no box
         assert win.message_bar.text() == tr("runtime.uninstall_none") and not win.message_bar.isHidden()
     finally:

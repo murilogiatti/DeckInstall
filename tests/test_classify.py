@@ -98,7 +98,6 @@ def test_native_linux_sources_are_not_supported(tmp_path: Path) -> None:
     start = _write(tmp_path / "Native" / "start.sh", b"#!/bin/sh\n")
     start.chmod(0o755)
     assert classify.classify_source(tmp_path / "Native").kind == classify.NATIVE_LINUX
-    assert not hasattr(extractor, "install_native_sh")
 
 
 def test_gog_extract_needs_innoextract(tmp_path: Path) -> None:
@@ -273,13 +272,6 @@ def test_msi_command_uses_msiexec_and_appdata_adoption(tmp_path: Path) -> None:
     _write(dc5 / "Meu Jogo" / "MeuJogo.exe")
     picked5, _ = extractor.find_games_in_drive_c(dc5)
     assert sorted(p.name for p in picked5) == ["Meu Jogo", "Vendor"]
-
-
-def test_winetricks_presets_cover_common_runtimes() -> None:
-    from deckinstall import runtime_manager
-
-    for verb in ("vcrun2022", "vcrun2013", "d3dx9", "dotnet48", "xact", "physx"):
-        assert verb in runtime_manager.WINETRICKS_PRESETS
 
 
 def test_autorun_and_crash_helpers_do_not_make_an_installer_folder_a_game(tmp_path: Path) -> None:

@@ -76,12 +76,17 @@ class AppUpdaterTests(unittest.TestCase):
     def test_can_replace_appimage(self) -> None:
         self.assertEqual(app_updater.can_replace_appimage(None), (False, "not_appimage"))
 
-        target = Path("/tmp/DeckInstall.AppImage")
-        with mock.patch("deckinstall.app_updater.os.access", return_value=False):
-            self.assertEqual(app_updater.can_replace_appimage(target), (False, "not_writable"))
-
-        with mock.patch("deckinstall.app_updater.os.access", return_value=True):
+        if os.geteuid() == 0:
+            self.skipTest("root can write anywhere")
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "DeckInstall.AppImage"
+            target.write_bytes(b"appimage")
             self.assertEqual(app_updater.can_replace_appimage(target), (True, ""))
+            os.chmod(tmp, 0o555)  # the update swaps the file in its folder
+            try:
+                self.assertEqual(app_updater.can_replace_appimage(target), (False, "not_writable"))
+            finally:
+                os.chmod(tmp, 0o755)
 
     def test_get_running_appimage_accepts_extensionless_and_rejects_invalid(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

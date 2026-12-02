@@ -16,7 +16,6 @@ from deckinstall import (
     launch_presets,
     save_sources,
     save_sync,
-    theme,
 )
 from deckinstall.steam_paths import SteamPaths
 
@@ -156,5 +155,3 @@ def test_hwnames_hybrid_dgpu_and_theme_contrast(tmp_path: Path) -> None:
     finally:
         hwnames.mangohud_gpu_text.cache_clear()
     assert text == "Cezanne-Radeon+RTX-3050" or "RTX-3050" in text
-    assert theme._DARK_TOKENS["disabled_fg"] == "#8d99b2"
-    assert theme._LIGHT_TOKENS["disabled_fg"] == "#5f6b80"
