@@ -14,7 +14,7 @@ chmod +x DeckInstall-*-x86_64.AppImage
 
 You only need `chmod` once. After that you can double-click the AppImage in your file manager. DeckInstall updates itself from **Settings > Updates and Components**, so you don't have to download new versions by hand.
 
-> On SteamOS, put the AppImage in `~/Applications/`. To open it from Gaming Mode, add it to Steam as a non-Steam game. DeckInstall scales itself to 125% in Gaming Mode. Steam shortcut changes made in Gaming Mode wait until you close Steam or switch to Desktop Mode.
+> On SteamOS, put the AppImage in `~/Applications/`. To open it from Gaming Mode, add it to Steam as a non-Steam game. DeckInstall scales itself to 125% in Gaming Mode. Steam shortcut changes made while Steam is running wait in a queue until you close Steam.
 >
 > If the AppImage complains about `fuse` or `fusermount`, see the FUSE section in [Troubleshooting](TROUBLESHOOTING.md).
 
@@ -45,7 +45,7 @@ Open the **Install game** tab. It has three steps.
 2. Check the game. Make sure the name and executable are right. If DeckInstall picked the wrong `.exe`, click **Pick an executable…**.
 3. Choose where and how it runs. Pick the mode and the disk: your internal library (`~/DeckInstall`) or a mounted microSD card or USB disk (`<disk>/DeckInstall`). Then click **Install**.
    - On `exFAT` or `NTFS` disks, game files go on the external disk and the Wine prefix stays on internal Linux storage.
-   - From your second install on, DeckInstall reuses your general preferences from last time (FPS cap, GameMode, MangoHud, GPU/PRIME and shader cache). It never copies one game's compatibility fixes or DLL overrides to another.
+   - From your second install on, DeckInstall reuses your general preferences from last time (MangoHud, GPU/PRIME and shader cache). It never copies one game's compatibility fixes or DLL overrides to another.
    - If DeckInstall already has a save snapshot or Ludusavi backup for the game, it asks whether to restore it. *No* is the default.
 
 When the install finishes, the game appears in the **Library**. Select it and click **Play**.
@@ -67,7 +67,7 @@ If you installed games with Heroic, Lutris, Bottles, Hydra, UMU, old Steam short
 - Press `Ctrl+F` to search by name. The filter buttons (`All`, `Steam`, `Standalone`, `External`, `★ Favorites`) narrow the list.
 - The **List** and **Covers** buttons at the top right switch between the sortable list and Steam-style covers.
 - **Play** and **Stop** work like Steam. Closing DeckInstall never stops a running game.
-- **Configure** opens with the game's **Mode** and **Executable** at the top. Below them you can change Proton, GPU/PRIME offload, FPS cap, shader cache, OptiScaler, Winetricks, helper `.exe` tools and before/after commands. **View Last Execution Log…** is there too.
+- **Configure** opens with the game's **Mode** and **Executable** at the top. Below them you can change Proton, GPU/PRIME offload, shader cache, OptiScaler, Winetricks, helper `.exe` tools and before/after commands. **View Last Execution Log…** is there too.
 - **Move to another disk…** sends a game, with its prefix and cache, to a microSD or USB library whenever you like.
 
 More in [Library and bulk actions](LIBRARY.md).
@@ -81,9 +81,9 @@ Installs new games and adopts existing ones, as described above.
 DeckInstall keeps save snapshots on its own, before risky actions and after you play. To sync saves with another PC or Steam Deck, the quickest way is **Sync on LAN…**:
 
 1. Open **Saves > Sync on LAN…** on both devices.
-2. On one device, open **Share this device** and click **Start sharing**. It shows a 6-digit code.
-3. On the other device, open **Connect to a device**, pick the device from the list (or type its `IP:port`, for example a Tailscale address), enter the code and click **Connect and sync**.
-4. The first time, both screens show the same confirmation number. Check that they match and confirm on both devices.
+2. On one device, **This device (ready to connect)** starts sharing automatically and shows a 6-digit code.
+3. On the other device, under **Connect to another device**, pick the device from the list (or type its `IP:port`, for example a Tailscale address), enter the code and click **Connect and sync**.
+4. The first time, both screens show the same 6-digit confirmation number. Check that they match and click **The codes match** on both devices (click **Cancel** if they differ). Devices running 0.45 or older must update to 0.46.0 to pair.
 
 The connection is encrypted with TLS 1.3 and needs no extra software. If you'd rather sync through Syncthing, rclone, rsync or SFTP, use **Sync with a folder…**. More in [Save sync and backups](SAVE_SYNC.md).
 

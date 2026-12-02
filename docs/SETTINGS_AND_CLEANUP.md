@@ -7,7 +7,7 @@
 ## Updates and components
 
 1. Click **Check now** to compare your installed versions with GitHub Releases. DeckInstall checks components in parallel, caches results and waits at least 60 seconds between checks. If GitHub is unavailable or rate-limited, it can show cached versions. Use **Release notes** to see what changed.
-2. Select the updates you want, then click **Update selected**. DeckInstall updates the runtimes first and the AppImage last. It verifies the AppImage's SHA-256 checksum against the release digest or `SHA256SUMS` and shows a summary.
+2. Select the updates you want, then click **Update selected**. DeckInstall updates the runtimes first and the AppImage last. It verifies `SHA256SUMS` against its ed25519 signature (`SHA256SUMS.sig`) using `ssh-keygen -Y verify`, checks the AppImage's SHA-256 against `SHA256SUMS`, and shows a summary.
 3. On the desktop, you can restart from the summary. In Gaming Mode, close and reopen DeckInstall yourself.
 
 Enable **Check once a day when DeckInstall opens** to look for updates in the background. A successful check starts a 24-hour interval. When updates are available, the app shows a badge and a **See updates** banner. Downloads start when you choose to update. Untick the option or set `DECKINSTALL_NO_UPDATE_CHECK=1` to disable automatic checks.
@@ -62,6 +62,6 @@ Set up Standalone games in Sunshine's web interface and connect from Moonlight. 
 
 ## Remove DeckInstall from this PC
 
-At the bottom of **Settings**, open **Remove DeckInstall from this PC** and choose what to remove. The options include managed runtimes, caches, logs, settings and Flatpak Steam overrides. For recorded system changes that need root to undo, such as installed packages or the `/etc/apparmor.d/bwrap` profile, the dialog shows the undo commands from `system-changes.json`.
+At the bottom of **Settings**, open **Remove DeckInstall from this PC** and choose what to remove. The options include managed runtimes, caches, logs, settings and Flatpak Steam overrides. For recorded system changes that need root to undo, such as the `/etc/apparmor.d/bwrap` profile, the dialog shows the undo commands from `system-changes.json`.
 
 This leaves your games, prefixes and saves on disk. When the dialog finishes, you can delete the AppImage yourself.

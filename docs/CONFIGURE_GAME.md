@@ -21,8 +21,6 @@ Choose **Default** or pin an installed Proton build. In Steam mode, Default uses
 
 On a PC with integrated and dedicated graphics, use the GPU setting to run the game on the dedicated card. DeckInstall sets `__NV_PRIME_RENDER_OFFLOAD` or `DRI_PRIME=1` for PRIME offload.
 
-To limit the frame rate, choose a preset (`30`, `40`, `45`, `60`, `90`, `120`, `144`) or **Other…** for a value from `10` to `500`. When DeckInstall can read the screen's refresh rate, it also offers **Half the refresh rate** and **Match the refresh rate**. Choose **Unlimited** to turn off the cap. DeckInstall applies the cap through `DXVK_CONFIG` (`dxgi.maxFrameRate` / `d3d9.maxFrameRate`), `VKD3D_FRAME_RATE` and MangoHud where available.
-
 ## Fixes, OptiScaler and launch options
 
 Expand **More options** to see the game-specific settings.
@@ -33,13 +31,13 @@ DeckInstall reads known fixes from Valve's Proton `default_compat_config` and `u
 
 ### OptiScaler (DLSS, FSR, XeSS)
 
-OptiScaler works with 64-bit Windows games that ship an upscaler (DLSS, FSR 2 or newer, XeSS or Streamline) and use DirectX 11, DirectX 12, Vulkan or a graphics API DeckInstall couldn't detect. `x86` and `ARM64` executables are not supported.
+OptiScaler works with 64-bit Windows games that ship an upscaler (DLSS, FSR 2 or newer, XeSS or Streamline) and use DirectX 11, DirectX 12, Vulkan or a graphics API DeckInstall couldn't detect. `x86` and `ARM64` executables are not supported. For incompatible games, the OptiScaler options and action buttons are hidden and only the status reason is shown.
 
 Choose **Auto** to let DeckInstall pick an upscaler for your GPU, or select FSR 2.1, FSR 2.2, FSR 3.1, XeSS or DLSS. The bulk OptiScaler dialog in the Library uses those same upscaler names when it lists compatibility results.
 
 For frame generation, choose **Auto**, **Upscale only**, **OptiFG** or **Nukems** (DLSSG-to-FSR3). You can also set DXGI GPU spoofing and enable the in-game menu, which opens with `Insert`.
 
-DeckInstall picks a safe proxy DLL (`dxgi.dll` or another) so it doesn't clash with ReShade or OnlineFix. Every install is logged in a journal. DLLs that would be overwritten are backed up as `.deckinstall.bak`, and if something fails the install rolls back. You can remove OptiScaler cleanly at any time.
+DeckInstall picks a safe proxy DLL (`dxgi.dll` or another) so it doesn't clash with ReShade or OnlineFix. Every install is logged in a journal. DLLs that would be overwritten are backed up as `.deckinstall.bak`, and if something fails the install rolls back. When OptiScaler is already installed, DeckInstall also checks those backed-up files so native upscalers remain detected. You can remove OptiScaler cleanly at any time.
 
 ### Launch options
 
@@ -52,12 +50,6 @@ These controls set options for Proton, DXVK, VKD3D-Proton or launch helpers. Har
 | OpenGL instead of Vulkan | `PROTON_USE_WINED3D=1` | For older DirectX games or GPUs without Vulkan. |
 | Turn off fast sync (fsync) | `PROTON_NO_FSYNC=1` | Try this if a game hangs or crashes because of futex sync. |
 | Turn off kernel sync (NTSYNC) | `PROTON_NO_NTSYNC=1` | Try this on kernels with NTSYNC if a game misbehaves. |
-| DirectX 8 via Vulkan | `PROTON_DXVK_D3D8=1` | Runs DirectX 8 through DXVK instead of WineD3D. |
-| Hide DirectX 11 | `PROTON_NO_D3D11=1` | Makes games with a broken DX11 path fall back to DX9 or DX10. |
-| Fix memory crashes | `PROTON_HEAP_DELAY_FREE=1` | Fixes use-after-free crashes in older Windows games. |
-| Old OpenGL games | `PROTON_OLD_GL_STRING=1` | For old OpenGL games that crash on a long extension list. |
-| Sharp pixel scaling | `WINE_FULLSCREEN_INTEGER_SCALING=1` | Keeps pixel art crisp in low-resolution fullscreen games. |
-| Turn off the controller helper (Xalia) | `PROTON_USE_XALIA=0` | Use it if Xalia gets in the way of the game's own gamepad support. |
 | Turn off NVIDIA features (NVAPI) *(NVIDIA)* | `PROTON_DISABLE_NVAPI=1` | Fixes crashes or broken features tied to NVAPI. |
 | Show the NVIDIA card as AMD *(NVIDIA)* | `PROTON_HIDE_NVIDIA_GPU=1` | Reports the GPU as AMD when a game has NVIDIA-specific bugs. |
 | Show the Intel card as AMD *(Intel)* | `DXVK_CONFIG=dxgi.customVendorId=1002` | For games that misdetect Intel Arc or Xe GPUs. |

@@ -10,7 +10,7 @@ DeckInstall can take a save snapshot before operations such as uninstalling, ado
 
 Under **Automatic copies**, **Snapshots kept per game** defaults to 3 and accepts 1 to 50. DeckInstall counts the newest regular snapshots across both `~/Games/saves/snapshots` and the legacy `~/Backups/DeckInstall/snapshots` folder for each game. Lowering the limit can remove older regular copies immediately. Ludusavi imports and safety copies made before a restore, import or sync pull are kept outside this limit.
 
-For games that store saves under your home directory, DeckInstall restricts backup and restore to recognized save paths. Shell startup files, `.ssh`, autostart entries and executables are blocked.
+For games that store saves under your home directory, DeckInstall restricts backup and restore to recognized save paths. Shell startup files, `.ssh`, autostart entries and executables are blocked. During sync restore, `game/` entries are also confined to the game's save folders on this device; if any entry falls outside them, the whole backup is rejected and nothing is restored.
 
 ## Sync saves between devices
 

@@ -60,9 +60,10 @@ Run `--doctor` and look at the `sandbox / userns` check. If DeckInstall detects 
 
 ## LAN or Tailscale Save Sync cannot connect
 
-1. Keep **Share this device** open on the host after clicking **Start sharing**. If the other device cannot find it, click **Scan again**. Discovery uses UDP broadcasts on port `47842`, which a firewall or guest Wi-Fi can block.
+1. Keep the **Sync saves on local network** window open on the host (**This device (ready to connect)** starts sharing automatically). If the other device cannot find it, click **Scan again**. Discovery uses UDP broadcasts on port `47842`, which a firewall or guest Wi-Fi can block.
 2. If the list stays empty, enter the host's `IP:port` from the sharing window. Use the host's Tailscale IPv4 address and the displayed port if both devices are connected through Tailscale. If the manual connection times out, check whether the host firewall allows the connecting device to reach that TCP port.
-3. After five wrong codes, click **Stop sharing** and then **Start sharing** on the host. Use the new code and the newly displayed address and port.
+3. After five wrong codes, click **New code** on the host. Use the new code and the newly displayed address and port.
+4. If the 6-digit confirmation numbers on the two screens do not match during the first pairing, click **Cancel** on both devices (do not confirm) and try again. Devices running 0.45 or older cannot pair with 0.46.0 and must be updated first.
 
 If you connect successfully but see no saves, check that the device with the saves published them to its LAN replica and that the review window points to the replica. See [Direct LAN or Tailscale sync](SAVE_SYNC.md#option-a-direct-lan-or-tailscale-sync).
 

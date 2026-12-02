@@ -48,7 +48,7 @@ All actions for the selected game are in the row of buttons under the list or gr
 | Action | What it does |
 |---|---|
 | Play / Stop | Starts the game like Steam does. It shows *Loading…* while starting and *Stop* while running. You can run several games at once, and closing DeckInstall never closes a game. If free RAM plus swap is under 8 GiB, it warns you first. *Cancel* is the default. |
-| Configure | Opens [Configure Game](CONFIGURE_GAME.md). The header at the top shows the game's **Mode** and **Executable**. Below it you set Proton, GPU, FPS cap, launch options, OptiScaler, files, prefix tools and logs. |
+| Configure | Opens [Configure Game](CONFIGURE_GAME.md). The header at the top shows the game's **Mode** and **Executable**. Below it you set Proton, GPU, launch options, OptiScaler, files, prefix tools and logs. |
 | ★ Favorite | Adds the game to the `★ Favorites` filter, or removes it. |
 | Artwork | Downloads covers, hero images and logos from SteamGridDB. You need a SteamGridDB API key in **Settings > Preferences and System**. |
 | Move to another disk… | Moves the game to another DeckInstall library on a microSD card or USB disk. The prefix and cache move too if the target filesystem supports Linux permissions. DeckInstall takes a save snapshot first, uses `syncfs` so the data is really written, and keeps a recovery journal in case of a crash. |
@@ -68,11 +68,11 @@ To bring an external game fully under DeckInstall, use **Install game > Adopt ga
 The **All games at once** card below the Library has three tools:
 
 - **Proton of several games…** shows the Proton version of every DeckInstall game and Steam shortcut, and lets you change them all in one go or set them back to **Default**.
-- **OptiScaler in several games…** installs, updates or removes OptiScaler in DeckInstall games, Steam shortcuts and Steam library games. It checks compatibility for each game. In Desktop Mode, Steam closes and reopens once. In Gaming Mode, the Steam changes wait until Steam closes.
+- **OptiScaler in several games…** installs, updates or removes OptiScaler in DeckInstall games, Steam shortcuts and Steam library games. It checks compatibility for each game. Whenever Steam is running (in Desktop Mode or Gaming Mode), the Steam changes wait in a queue until Steam closes.
 - **Fetch missing artwork** downloads covers, banners and logos from SteamGridDB for games that don't have them yet.
 
 ## 5. Streaming a game to another screen
 
 Games in Steam mode are Steam shortcuts, so Steam Remote Play and Steam Link can stream them like any other Steam game. Start the stream from Steam, not from DeckInstall.
 
-For Standalone games, Sunshine and Moonlight are the usual choice. DeckInstall includes a helper that detects Sunshine (or Apollo) and Moonlight and can add your games to Sunshine's `apps.json` without touching apps you added yourself. It doesn't have a button in v0.44.0 yet. See [Streaming to another screen](../README.md#streaming-to-another-screen) in the main README.
+For Standalone games, Sunshine and Moonlight are the usual choice. Set up your games directly in Sunshine (or Apollo) and connect with Moonlight. See [Streaming to another screen](../README.md#streaming-to-another-screen) in the main README.

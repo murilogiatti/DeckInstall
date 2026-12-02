@@ -56,8 +56,6 @@ DeckInstall also detects OnlineFix, Goldberg and CODEX and sets the DLL override
 
 To save you clicks, a new install starts with the general preferences you used last time:
 
-- FPS cap
-- GameMode (system performance mode)
 - MangoHud (FPS and hardware overlay)
 - GPU/PRIME offload
 - shader cache

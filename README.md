@@ -98,17 +98,17 @@ UMU-Proton is the default. Builds are verified with SHA-512, and **Use previous 
 
 The **Configure** dialog opens with a header that shows the game's **Mode** and **Executable**, so you always know how it runs. Below it you'll find Proton, GPU/PRIME offload, per-game shader cache (on by default), Valve and UMU fixes, OptiScaler, Winetricks (through `umu-run winetricks`), running helper `.exe` files in the prefix, before/after commands and run logs. Standalone games keep their last 5 run logs.
 
-OptiScaler adds DLSS, FSR or XeSS to supported games. It rolls back on its own if something fails and avoids proxy DLL clashes.
+OptiScaler adds DLSS, FSR or XeSS to supported games. It rolls back on its own if something fails and avoids proxy DLL clashes. Incompatible games hide the install controls, and already-backed-up upscalers (`.deckinstall.bak`) remain detected.
 
-Edits to Steam's `shortcuts.vdf` and `config.vdf` are locked with `flock`, backed up and protected against duplicates. In Gaming Mode they wait in a queue on disk and apply once Steam closes.
+Edits to Steam's `shortcuts.vdf` and `config.vdf` are locked with `flock`, backed up and protected against duplicates. Whenever Steam is running (in Gaming Mode or Desktop Mode), they wait in a queue on disk and apply once Steam closes.
 
 ### Saves and sync
 
-Save snapshots are taken before risky actions and after play sessions. They are deduplicated by content, paths under `$HOME` are strictly checked, and a safety snapshot is taken before every restore.
+Save snapshots are taken before risky actions and after play sessions. They are deduplicated by content, paths under `$HOME` are strictly checked, and a safety snapshot is taken before every restore. During sync restore, `game/` entries are confined to the game's save folders on this device; if any entry falls outside them, the whole backup is rejected and nothing is restored.
 
 There are two ways to keep saves in sync between devices:
 
-- Direct sync with **Saves > Sync on LAN…**. Open the window on both devices, click **Start sharing** on one and **Connect and sync** on the other, then type the 6-digit code and confirm that both screens show the same confirmation number. The connection uses TLS 1.3 and works on your Wi-Fi or over Tailscale. Nothing extra needs to be installed, and the temporary server only runs while the window is open.
+- Direct sync with **Saves > Sync on LAN…**. Open the window on both devices: **This device (ready to connect)** starts sharing automatically with a 6-digit code. Under **Connect to another device**, pick the other device, enter its 6-digit code, click **Connect and sync**, and on the first pairing confirm that both screens show the same 6-digit confirmation number (cancel if they differ; devices on 0.45 or older must update to 0.46.0 to pair). The connection uses TLS 1.3 and works on your Wi-Fi or over Tailscale. Nothing extra needs to be installed, and the temporary server only runs while the window is open.
 - Folder sync with **Saves > Sync with a folder…**. Each revision is stored as its own ZIP under `<game>/revs/`, which works well with Syncthing, rclone, rsync and SFTP.
 
 Either way, sync never overwrites saves you made offline. Conflicts are shown clearly, with *Skip* as the default. Shared microSD cards get a sync base per device, and you can import and export Ludusavi backups. See [Save sync and backups](docs/SAVE_SYNC.md) for step-by-step instructions.
