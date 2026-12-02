@@ -531,8 +531,12 @@ def _check_zip_limits(
     """Enforce entry-count and uncompressed size budgets before testzip()/decompression."""
     payload_entries = 0
     payload_bytes = 0
+    manifests = 0
     for info in zf.infolist():
         if info.filename == REV_MANIFEST:
+            manifests += 1
+            if manifests > 1:  # duplicates would escape the entry budget
+                raise RevisionInvalid("archive has more than one revision manifest")
             if info.file_size > _MANIFEST_MAX:
                 raise RevisionInvalid("revision manifest exceeds size limit")
             continue
@@ -682,6 +686,7 @@ def publish_revision(
         max_total_bytes=max_total_bytes,
     )
     revs = game_dir / REVS_DIR
+    new_dir = not revs.is_dir()
     revs.mkdir(parents=True, exist_ok=True)
     final = revs / f"{rev_id}.zip"
     try:
@@ -698,6 +703,8 @@ def publish_revision(
             raise FileExistsError(final) from exc
         os.replace(tmp, final)
     _fsync_path(revs, directory=True)
+    if new_dir:  # the new revs/ entry itself
+        _fsync_path(game_dir, directory=True)
     del rev
     return final
 

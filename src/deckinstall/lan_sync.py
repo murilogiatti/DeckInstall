@@ -349,6 +349,7 @@ def _atomic_write_rev(repo_root: Path, game_slug: str, rev_id: str, data: bytes)
     Returns (target_path, created). If target already exists, returns (target_path, False).
     """
     revs_dir = repo_root / game_slug / "revs"
+    new_dir = not revs_dir.is_dir()
     revs_dir.mkdir(parents=True, exist_ok=True)
     target = revs_dir / f"{rev_id}.zip"
     if target.is_symlink():
@@ -371,6 +372,8 @@ def _atomic_write_rev(repo_root: Path, game_slug: str, rev_id: str, data: bytes)
                 return target, False
             os.replace(tmp_path, target)
         _fsync_path(revs_dir, directory=True)
+        if new_dir:  # the first revision of a game: its new revs/ entry too
+            _fsync_path(revs_dir.parent, directory=True)
         return target, True
     finally:
         if tmp_path.exists():

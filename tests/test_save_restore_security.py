@@ -164,38 +164,33 @@ def test_registry_section_in_zip_is_ignored(tmp_path: Path) -> None:
     assert not (pfx / "user.reg").exists()
 
 
-def test_local_snapshot_restores_and_verifies_even_if_manifest_changed(tmp_path: Path) -> None:
+def test_local_snapshot_never_writes_game_or_registry_entries(tmp_path: Path) -> None:
+    """game/ entries (from the dropped Ludusavi index) and registry/ exports are never restored:
+    the install folder is outside the safety snapshot. Real saves in the same archive still are."""
     home = tmp_path / "home"
     snaps = home / "snapshots"
     snaps.mkdir(parents=True)
     pfx = tmp_path / "pfx"
     (pfx / "drive_c" / "users" / "steamuser").mkdir(parents=True)
     game_dir = tmp_path / "game"
-    game_dir.mkdir()
+    (game_dir / "old_root").mkdir(parents=True)
+    (game_dir / "old_root" / "slot1.sav").write_bytes(b"CURRENT")
 
     snap = snaps / "local.zip"
     with zipfile.ZipFile(snap, "w") as f:
-        f.writestr("snap/game/old_root/slot1.sav", b"LOCAL_UNDO")
-        f.writestr("snap/game/old_root/evil.exe", b"BLOCKED")
-
-    clean_snap = snaps / "local_clean.zip"
-    with zipfile.ZipFile(clean_snap, "w") as f:
-        f.writestr("snap/game/old_root/slot1.sav", b"LOCAL_UNDO")
+        f.writestr("snap/game/old_root/slot1.sav", b"OLD")
+        f.writestr("registry/users/steamuser/Documents/reg.sav", b"FROM_REGISTRY")
+        f.writestr("snap/users/steamuser/Documents/My Games/x.sav", b"SAVE")
 
     with mock.patch.object(save_sync, "_home_root", return_value=home):
         restored, _ = save_sync.restore_snapshot_safely(
             snap, pfx, "MyGame", game_dir=game_dir, steam_appid=101, dest_root=snaps,
         )
-        assert restored == 1
-        assert (game_dir / "old_root" / "slot1.sav").read_bytes() == b"LOCAL_UNDO"
-        assert not (game_dir / "old_root" / "evil.exe").exists()
-        assert save_sync.restored_snapshot_matches(
-            clean_snap, pfx, game_dir, steam_appid=101, game_name="MyGame",
-        )
-        assert save_sync.remove_restored_snapshot(
-            clean_snap, pfx, game_dir, steam_appid=101, game_name="MyGame",
-        )
-        assert not clean_snap.exists()
+    assert restored == 1
+    assert (game_dir / "old_root" / "slot1.sav").read_bytes() == b"CURRENT"
+    docs = pfx / "drive_c" / "users" / "steamuser" / "Documents"
+    assert (docs / "My Games" / "x.sav").read_bytes() == b"SAVE"
+    assert not (docs / "reg.sav").exists()
 
 
 @pytest.mark.parametrize(

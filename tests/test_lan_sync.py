@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import warnings
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -805,7 +806,24 @@ def test_received_revision_is_flushed_before_and_after_it_appears(
     target, created = lan_sync._atomic_write_rev(tmp_path, "kiborg", "rev-1", b"zip-bytes")
     assert created and target.read_bytes() == b"zip-bytes"
     assert calls[0][0].endswith(".tmp") and not calls[0][1]  # the data, before the link
-    assert calls[-1] == ("revs", True)  # then the folder entry
+    assert calls[-2:] == [("revs", True), ("kiborg", True)]  # then the folder entries (revs/ is new)
     calls.clear()
     assert lan_sync._atomic_write_rev(tmp_path, "kiborg", "rev-1", b"other") == (target, False)
     assert target.read_bytes() == b"zip-bytes"  # never overwritten
+
+
+def test_duplicate_revision_manifests_cannot_dodge_the_entry_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    from deckinstall import save_sync_repo
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf, warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # duplicate names
+        for _ in range(5):
+            zf.writestr(save_sync_repo.REV_MANIFEST, b"{}")
+    monkeypatch.setattr(lan_sync, "MAX_ZIP_ENTRIES", 10)
+    assert lan_sync.validate_zip_bytes(buf.getvalue()) is False
+    one = io.BytesIO()
+    with zipfile.ZipFile(one, "w") as zf:
+        zf.writestr(save_sync_repo.REV_MANIFEST, b"{}")
+        zf.writestr("users/steamuser/Documents/a.sav", b"x")
+    assert lan_sync.validate_zip_bytes(one.getvalue()) is True

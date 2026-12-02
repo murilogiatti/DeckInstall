@@ -1807,6 +1807,8 @@ def _parse_sync_zip_entry(
     parts = Path(filename).parts
     if any(p in ("..", "", ".") for p in parts):
         return None
+    if parts and parts[0] == "registry":  # Wine registry exports from older versions: ignored
+        return None
     valid_sections = ("users", "ProgramData", "game", "home", *EXTRA_SECTIONS)
     if len(parts) >= 2 and parts[0] in valid_sections:
         found = parts[0], parts[1:]
@@ -2160,11 +2162,6 @@ def _restore_saves_archive(
                 drive_c_resolved = drive_c.resolve() if drive_c.exists() else drive_c
                 target_user = "steamuser"
 
-            if game_dir is not None and not game_dir.is_symlink() and game_dir.is_dir():
-                game_dir_resolved = game_dir.resolve()
-            else:
-                game_dir_resolved = None
-
             for info in infolist:
                 if info.is_dir():
                     continue
@@ -2182,13 +2179,11 @@ def _restore_saves_archive(
                     raise RuntimeError(f"Sync file too large: {info.filename}")
 
                 if section == "game":
-                    if game_dir is None or game_dir_resolved is None:
-                        continue
-                    base_dir = game_dir
-                    base_resolved = game_dir_resolved
-                    check_parts = rel_parts[:-1]
-                    target = game_dir.joinpath(*rel_parts)
-                elif section == "home":
+                    # Nothing writes game/ entries any more (they came from the dropped Ludusavi
+                    # index); an old snapshot's copy is never written over the install folder,
+                    # which the safety snapshot would not cover.
+                    continue
+                if section == "home":
                     if not allow_home:
                         continue
                     # Native games' files under $HOME: allowed save folders only, and an
