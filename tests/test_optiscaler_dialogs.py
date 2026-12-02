@@ -97,7 +97,7 @@ def test_presets_and_optiscaler_are_children_of_active_configuration(tmp_path: P
 
     exe = tmp_path / "game.exe"
     exe.write_bytes(b"MZ")
-    game = SimpleNamespace(name="KIBORG", exe_path=exe, native_linux=False)
+    game = SimpleNamespace(name="KIBORG", exe_path=exe)
     try:
         QTimer.singleShot(0, inspect_and_close)
         dialog_hosts.open_launch_presets_dialog(win, "KIBORG", "standalone", "", "")

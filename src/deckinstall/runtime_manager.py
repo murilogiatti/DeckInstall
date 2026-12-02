@@ -65,7 +65,7 @@ MANGOHUD_RELEASES_API = (
 
 UPDATE_CACHE_TTL_SECONDS = 24 * 60 * 60
 USER_AGENT = f"DeckInstall/{__version__}"
-# GE-Proton is no longer downloaded; copies already installed are still found so games keep running.
+# Legacy GE-Proton installations are still listed for cleanup and diagnostics.
 _GE_PROTON_TAG_RE = re.compile(r"^GE-Proton(\d+)([A-Za-z0-9._-]*)$")
 # Release tags ("UMU-Proton-11.0-2e") and folders (umu-run adds the arch: "UMU-Proton-11.0-2e-x86_64").
 _UMU_PROTON_TAG_RE = re.compile(r"^UMU-Proton-(\d+)\.(\d+)-(\d+)([A-Za-z]*)(?:-(?:x86_64|aarch64))?$")
@@ -705,26 +705,20 @@ def _get_arch() -> str:
     return machine
 
 
-def _parse_ge_proton_version(
-    name: str, min_major: int = 11, max_major: int | None = None
-) -> tuple[int, ...] | None:
-    """Parse legacy GE-Proton folder names within [min_major, max_major]."""
+def _parse_ge_proton_version(name: str) -> tuple[int, ...] | None:
+    """Parse legacy GE-Proton folder names for cleanup and diagnostics."""
     match = _GE_PROTON_TAG_RE.match(name)
     if not match:
         return None
     major = int(match.group(1))
-    if major < min_major:
-        return None
-    if max_major is not None and major > max_major:
+    if major < 1:
         return None
     rest = [int(part) for part in re.findall(r"\d+", match.group(2))]
     return (major, *rest)
 
 
-def list_ge_proton_dirs(
-    min_major: int = 11, max_major: int | None = None
-) -> list[Path]:
-    """List GE-Proton directories already installed (legacy) within [min_major, max_major], newest first."""
+def list_ge_proton_dirs() -> list[Path]:
+    """List installed legacy GE-Proton directories, newest first."""
     candidate_dirs = _all_compat_tool_dirs()
 
     seen_dirs: set[Path] = set()
@@ -755,9 +749,7 @@ def list_ge_proton_dirs(
                 continue
             if resolved_entry in seen_entries:
                 continue
-            version = _parse_ge_proton_version(
-                entry.name, min_major=min_major, max_major=max_major
-            )
+            version = _parse_ge_proton_version(entry.name)
             if version is not None:
                 seen_entries.add(resolved_entry)
                 found.append((version, entry))
@@ -783,28 +775,18 @@ def is_managed_compat_tool(path: Path) -> bool:
 
 def is_managed_ge_proton(path: Path) -> bool:
     """True for a GE-Proton directory recorded as installed by this app."""
-    return is_managed_compat_tool(path) and _parse_ge_proton_version(path.name, min_major=1) is not None
+    return is_managed_compat_tool(path) and _parse_ge_proton_version(path.name) is not None
 
 
 def superseded_managed_compat_tools() -> list[Path]:
     """Return older owned releases, preserving the newest installed build of each variant."""
     umu = list_umu_proton_dirs()
-    ge = list_ge_proton_dirs(min_major=1)
+    ge = list_ge_proton_dirs()
     # GE-Proton is legacy once a UMU-Proton is there: every copy DeckInstall installed can go
     # (Cleanup still keeps the ones a game uses).
     superseded = [path for path in (ge if umu else ge[1:]) if is_managed_ge_proton(path)]
     superseded += [path for path in umu[1:] if is_managed_compat_tool(path)]
     return superseded
-
-
-def list_ge_proton11_dirs() -> list[Path]:
-    """List installed GE-Proton11+ directories sorted newest first."""
-    return list_ge_proton_dirs(min_major=11)
-
-
-def list_ge_proton10_dirs() -> list[Path]:
-    """List installed GE-Proton10 directories sorted newest first."""
-    return list_ge_proton_dirs(min_major=10, max_major=10)
 
 
 def _parse_umu_proton_version(name: str) -> tuple[int, int, int, str] | None:
@@ -847,9 +829,8 @@ def list_umu_proton_dirs() -> list[Path]:
 
 
 def list_default_proton_dirs() -> list[Path]:
-    """The Proton a "Default" game runs on, newest first: UMU-Proton; while none is installed, a
-    GE-Proton already on disk (11, then 10), so older games keep running until it is downloaded."""
-    return list_umu_proton_dirs() or list_ge_proton11_dirs() or list_ge_proton10_dirs()
+    """List the installed UMU-Proton builds used for the default runtime."""
+    return list_umu_proton_dirs()
 
 
 @contextlib.contextmanager
@@ -2483,7 +2464,7 @@ def run_exe_in_prefix(
             from .steam_paths import find_proton_binary, find_steam_root
 
             steam_root = find_steam_root()
-            steam_proton = find_proton_binary(steam_root) if steam_root is not None else None
+            steam_proton = find_proton_binary(steam_root, include_custom=False) if steam_root is not None else None
             if steam_proton is not None:
                 resolved_proton = steam_proton.parent
             else:

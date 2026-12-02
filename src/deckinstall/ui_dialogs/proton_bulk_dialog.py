@@ -103,12 +103,10 @@ def collect_rows(paths: SteamPaths | None) -> tuple[list[ProtonRow], list[int], 
             game_dir=g.game_dir,
             has_previous=bool(str(g.meta.get("proton_previous") or "").strip()),
         )
-        for g in games if not g.native_linux and g.game_dir not in primary
+        for g in games if g.game_dir not in primary
     ]
     for sc in shortcuts:
         game = owned.get(sc.appid_u32)
-        if game is not None and game.native_linux:
-            continue
         if game is None and not _strip_vdf_quotes(sc.exe).lower().endswith((".exe", ".bat")):
             continue
         if game is not None and sc.appid_u32 not in chosen_appids:

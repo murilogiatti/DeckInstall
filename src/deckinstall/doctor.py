@@ -215,7 +215,7 @@ def _runtimes() -> list[dict[str, str]]:
     umu = get_umu_run_path()
     umu_detail = str(umu) if umu.is_file() else (str(find_system_umu_run() or "") or "not installed")
     umu_proton = [p.name for p in list_umu_proton_dirs()]
-    legacy = [p.name for p in list_ge_proton_dirs(min_major=1)]
+    legacy = [p.name for p in list_ge_proton_dirs()]
     mango = "official" if official_mangohud_installed() else ("system" if system_mangohud_installed() else "none")
     return [
         _check("umu-run", INFO, umu_detail),

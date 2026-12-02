@@ -11,7 +11,7 @@ from .. import __app_name__
 from .. import relocate as rl
 from ..i18n import tr
 from ..library import Library
-from ..play_monitor import LOADING, RUNNING, find_game_pids, watch_paths
+from ..play_monitor import LOADING, RUNNING
 from ..standalone import StandaloneGame
 from ..ui_cards import _dialog_parent, _is_wine_game_running, format_size_bytes
 from ..ui_workers import SteamOpWorker
@@ -66,14 +66,8 @@ def move_game_to_disk(win: MainWindow, sa: StandaloneGame) -> None:
     if win._steam_busy:
         return
 
-    def _files_in_use() -> bool:
-        return (
-            _is_wine_game_running()
-            or (sa.native_linux and bool(find_game_pids(watch_paths(sa.game_dir))))
-        )
-
     def _game_running() -> bool:
-        return win._play.state(win._play_key("standalone", sa)) in (LOADING, RUNNING) or _files_in_use()
+        return win._play.state(win._play_key("standalone", sa)) in (LOADING, RUNNING) or _is_wine_game_running()
 
     if _game_running():
         QMessageBox.warning(_dialog_parent(win), __app_name__, tr("cleanup.wine_running"))
@@ -142,7 +136,7 @@ def move_game_to_disk(win: MainWindow, sa: StandaloneGame) -> None:
         snap = win._make_pre_snapshot_fn(force=True, game=sa)
 
         def _job() -> object:
-            if _files_in_use():
+            if _is_wine_game_running():
                 raise RuntimeError(tr("cleanup.wine_running"))
             try:
                 return rl.relocate_game(plan, snapshot_fn=snap)

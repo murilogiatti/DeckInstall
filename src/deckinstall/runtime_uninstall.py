@@ -91,7 +91,7 @@ def list_runtimes(paths: SteamPaths | None = None) -> list[RuntimeItem]:
 
     items: list[RuntimeItem] = []
     games = list_standalone_games()
-    standalone_users = tuple(game.name for game in games if not game.native_linux)
+    standalone_users = tuple(game.name for game in games)
     mh_dir = rm.get_mangohud_dir()
     fixed = (
         (UMU, "umu-run", rm.get_umu_dir()),
@@ -122,7 +122,7 @@ def list_runtimes(paths: SteamPaths | None = None) -> list[RuntimeItem]:
                     managed_tools.append(entry)
         except OSError:
             managed_tools = []
-    order = {p: idx for idx, p in enumerate([*rm.list_umu_proton_dirs(), *rm.list_ge_proton_dirs(min_major=1)])}
+    order = {p: idx for idx, p in enumerate([*rm.list_umu_proton_dirs(), *rm.list_ge_proton_dirs()])}
     managed_tools.sort(key=lambda p: (0 if p in order else 1, order.get(p, 0), p.name.lower()))
     for path in managed_tools:
         tool_users = list(users.get(path.name, ()))
@@ -140,7 +140,7 @@ def list_runtimes(paths: SteamPaths | None = None) -> list[RuntimeItem]:
                 pass
         previous_of = tuple(
             game.name for game in games
-            if not game.native_linux and str(game.meta.get("proton_previous") or "") == path.name
+            if str(game.meta.get("proton_previous") or "") == path.name
         )
         items.append(RuntimeItem(PROTON, path.name, path, dir_size_bytes(path), tuple(tool_users), previous_of))
     return items
@@ -170,7 +170,7 @@ def uninstall(items: list[RuntimeItem]) -> tuple[list[str], list[str]]:
 
                 names = {item.name, _read_compat_tool_id(item.path / "compatibilitytool.vdf", item.name)}
                 if any(
-                    not game.native_linux and not is_default(game) and game.proton_name in names
+                    not is_default(game) and game.proton_name in names
                     for game in list_standalone_games()
                 ):
                     raise ValueError(tr("runtime.uninstall_pinned"))

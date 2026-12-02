@@ -48,7 +48,6 @@ def _make_v1_game(name: str, game_dir: Path | None = None, prefix_name: str | No
         "launch_script": str(launch),
         "desktop_file": str(desktop),
         "desktop_shortcut": "",
-        "native_linux": False,
         "cache_dir": str(cache),
     }
     (game_dir / MANIFEST_V1).write_text(json.dumps(manifest), encoding="utf-8")

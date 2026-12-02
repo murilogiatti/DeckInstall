@@ -108,21 +108,17 @@ OK, HIDE, OFF = "ok", "hide", "off"
 
 
 def proton_kind(name: str) -> str:
-    """"umu", "ge", "cachyos", "valve" or "" (unknown) from a compatibility tool name or id."""
+    """Identify UMU-Proton and GE-Proton for UMU fix recommendations."""
     low = name.lower()
     if "umu-proton" in low:
         return "umu"
-    if "cachyos" in low:
-        return "cachyos"
     if "ge-proton" in low or low.startswith("ge_") or "proton-ge" in low:
         return "ge"
-    if "proton" in low:
-        return "valve"
     return ""
 
 
-def availability(key: str, gpu: Any, profile: Any, proton: str = "") -> tuple[str, str]:
-    """(OK, "") or (HIDE | OFF, reason) for a preset on the game's GPU (a hardware.Gpu) and Proton.
+def availability(key: str, gpu: Any, profile: Any) -> tuple[str, str]:
+    """(OK, "") or (HIDE | OFF, reason) for a preset on the game's GPU (a hardware.Gpu).
 
     Reasons: "need_nvidia_driver" and "need_nvidia_595". Unknown hardware never blocks.
     """
@@ -141,7 +137,7 @@ def availability(key: str, gpu: Any, profile: Any, proton: str = "") -> tuple[st
     return OK, ""
 
 
-def recommend(profile: Any, proton: str = "") -> dict[str, Any]:
+def recommend(profile: Any) -> dict[str, Any]:
     """The presets this computer benefits from, as changes to apply (never turns anything off).
 
     Hybrid laptop: the game goes to the dedicated GPU. Upscalers are OptiScaler's (per game), not a
@@ -234,16 +230,14 @@ def apply_presets(
     state: Mapping[str, Any] | None = None,
     *,
     winedlloverrides: str | None = None,
-    native_linux: bool = False,
     **changes: Any,
 ) -> str:
     """Rewrite `opts` with the presets in `state` (default: the ones already in `opts`) plus `changes`.
 
-    Custom options are preserved. Proton-only presets are dropped for native Linux games.
+    Custom options are preserved.
     """
     merged: dict[str, Any] = dict(parse_presets(opts) if state is None else state)
     merged.update(changes)
-    windows = not native_linux
 
     def flag(key: str) -> bool:
         return bool(merged.get(key))
@@ -256,19 +250,18 @@ def apply_presets(
         # On by default (also when missing from `state`), written out so Steam's Proton gets it too.
         return toggle.tokens if merged.get(toggle.key, True) else toggle.off_tokens
 
-    extra = [tok for toggle in TOGGLES if windows for tok in toggle_tokens(toggle)]
+    extra = [tok for toggle in TOGGLES for tok in toggle_tokens(toggle)]
     # One DXVK_CONFIG: the user's own entries (always from `opts`), then managed DXVK toggles.
     dxvk = list(parse_presets(opts)["dxvk_custom"])
-    if windows:
-        dxvk += [toggle.dxvk for toggle in TOGGLES if toggle.dxvk and flag(toggle.key)]
+    dxvk += [toggle.dxvk for toggle in TOGGLES if toggle.dxvk and flag(toggle.key)]
     if dxvk:
         extra.append("DXVK_CONFIG=" + ";".join(dxvk))
     return apply_launch_presets(
         opts,
         gamemode=None,
         mangohud=flag("mangohud"),
-        wined3d=windows and flag("wined3d"),
-        no_fsync=windows and flag("no_fsync"),
+        wined3d=flag("wined3d"),
+        no_fsync=flag("no_fsync"),
         winedlloverrides=winedlloverrides,
         mangohud_level=level if isinstance(level, int) and level in MANGOHUD_LEVELS else None,
         prime_offload=flag("prime"),

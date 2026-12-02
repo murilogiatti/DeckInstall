@@ -7,27 +7,29 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
+from launcher_fixtures import PE, fake_umu_run
+
 from deckinstall import standalone
 from deckinstall.manifest import MANIFEST_V2, decode_path
 
-PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 
-
-def _install(tmp_path: Path, name: str, exe_name: str, body: bytes, native: bool = False) -> standalone.StandaloneGame:
+def _install(
+    tmp_path: Path, name: str, runner_body: str = "exit 0\n", hooks: tuple[str, str] = ("", ""),
+) -> standalone.StandaloneGame:
     src = tmp_path / "Downloads" / name
     src.mkdir(parents=True)
-    exe = src / exe_name
-    exe.write_bytes(body)
-    exe.chmod(0o755)
-    with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
-        return standalone.install_standalone_game(name, exe, src, native_linux=native)
+    exe = src / "Game.exe"
+    exe.write_bytes(PE)
+    with (
+        fake_umu_run(tmp_path, runner_body),
+        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
+    ):
+        game = standalone.install_standalone_game(name, exe, src)
+        return standalone.set_launch_hooks(game, *hooks) if any(hooks) else game
 
 
-def test_native_runs_are_logged_rotated_and_recorded(tmp_path: Path) -> None:
-    game = _install(
-        tmp_path, "Shell Game", "start.sh", b'#!/bin/sh\necho "hello from $1"\necho oops >&2\nexit 3\n', native=True
-    )
-    assert game.native_linux
+def test_windows_runs_are_logged_rotated_and_recorded(tmp_path: Path) -> None:
+    game = _install(tmp_path, "Windows Game", 'echo "hello from $1"\necho oops >&2\nexit 3\n')
     script = game.launch_script.read_text(encoding="utf-8")
     assert "LOG_DIR=" in script and "exec " not in script.split("exec >", 1)[0]
 
@@ -37,7 +39,7 @@ def test_native_runs_are_logged_rotated_and_recorded(tmp_path: Path) -> None:
     logs = standalone.game_run_logs(game)
     assert [p.name for p in logs] == ["run.log", "run.1.log", "run.2.log", "run.3.log", "run.4.log"]
     text = logs[0].read_text(encoding="utf-8")
-    assert "== DeckInstall: starting Shell Game" in text
+    assert "== DeckInstall: starting Windows Game" in text
     assert "oops" in text and "exit code 3" in text
 
     data = json.loads((game.game_dir / MANIFEST_V2).read_text(encoding="utf-8"))
@@ -47,8 +49,9 @@ def test_native_runs_are_logged_rotated_and_recorded(tmp_path: Path) -> None:
 
 
 def test_windows_launcher_logs_and_keeps_args(tmp_path: Path) -> None:
-    game = _install(tmp_path, "Win Game", "Game.exe", PE)
-    standalone.update_standalone_launch_options(game.game_dir, launch_options="%command% -dx11")
+    game = _install(tmp_path, "Win Game")
+    with fake_umu_run(tmp_path, "exit 0\n"):
+        standalone.update_standalone_launch_options(game.game_dir, launch_options="%command% -dx11")
     script = game.launch_script.read_text(encoding="utf-8")
     assert subprocess.run(["bash", "-n", str(game.launch_script)]).returncode == 0
     run_lines = [line for line in script.splitlines() if "umu-run" in line and "|| rc=" in line]
@@ -59,7 +62,7 @@ def test_windows_launcher_logs_and_keeps_args(tmp_path: Path) -> None:
     assert "export STEAM_COMPAT_LIBRARY_PATHS=" in script
     assert f"export PROTON_LOG_DIR={standalone.game_log_dir(game)}" in script
     assert "export PROTON_LOCAL_SHADER_CACHE=1" in script  # on by default
-    off = _install(tmp_path, "Off Game", "Game.exe", PE)
+    off = _install(tmp_path, "Off Game")
     standalone.update_standalone_launch_options(off.game_dir, launch_options="PROTON_LOCAL_SHADER_CACHE=0 %command%")
     off_script = off.launch_script.read_text(encoding="utf-8")
     assert "export PROTON_LOCAL_SHADER_CACHE=0" in off_script and "PROTON_LOCAL_SHADER_CACHE=1" not in off_script
@@ -69,7 +72,7 @@ def test_windows_launcher_logs_and_keeps_args(tmp_path: Path) -> None:
 
 
 def test_old_launcher_is_rewritten_once_and_foreign_one_kept(tmp_path: Path) -> None:
-    game = _install(tmp_path, "Old Game", "Game.exe", PE)
+    game = _install(tmp_path, "Old Game")
     script = game.launch_script
     old = script.read_text(encoding="utf-8").replace(standalone._LAUNCHER_FORMAT_LINE + "\n", "")
     script.write_text(old, encoding="utf-8")
@@ -83,12 +86,14 @@ def test_old_launcher_is_rewritten_once_and_foreign_one_kept(tmp_path: Path) -> 
 
 
 def test_before_and_after_commands_run_around_the_game(tmp_path: Path) -> None:
-    game = _install(tmp_path, "Hook Game", "start.sh", b"#!/bin/sh\necho game-ran\nexit 4\n", native=True)
     marker = tmp_path / "order.txt"
-    standalone.set_launch_hooks(game, f"echo before >> {marker}; false", f"echo after >> {marker}")
+    game = _install(
+        tmp_path, "Hook Game", f"echo game >> {marker}\necho game-ran\nexit 4\n",
+        hooks=(f"echo before >> {marker}; false", f"echo after >> {marker}"),
+    )
     done = subprocess.run(["bash", str(game.launch_script)], capture_output=True, timeout=30)
     assert done.returncode == 4  # the game's exit code, not the hook's
-    assert marker.read_text(encoding="utf-8").split() == ["before", "after"]
+    assert marker.read_text(encoding="utf-8").split() == ["before", "game", "after"]
     log = standalone.game_run_logs(game)[0].read_text(encoding="utf-8")
     assert "the command before the game failed" in log and "game-ran" in log
     data = json.loads((game.game_dir / MANIFEST_V2).read_text(encoding="utf-8"))

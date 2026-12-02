@@ -56,11 +56,6 @@ def test_changes_override_state() -> None:
     assert st["wined3d"] and "gamemoderun" in out
 
 
-def test_native_linux_drops_proton_only_presets() -> None:
-    out = lp.apply_presets(FULL, native_linux=True)
-    assert lp.active_flags(out) == ["mangohud"]
-
-
 def test_winedlloverrides_handling() -> None:
     opts = "WINEDLLOVERRIDES=dxgi=n,b %command%"
     assert "WINEDLLOVERRIDES" in lp.apply_presets(opts)  # None keeps it
@@ -122,33 +117,31 @@ def test_toggle_presets_round_trip_and_keep_custom_values() -> None:
     assert off == "CUSTOM=1 PROTON_LOCAL_SHADER_CACHE=0 %command% -dx11"
     hand = "VKD3D_CONFIG=dxr %command%"  # a value typed by hand is not ours to drop
     assert apply_presets(hand) == "VKD3D_CONFIG=dxr PROTON_LOCAL_SHADER_CACHE=1 %command%" and not parse_presets(hand)["descriptor_heap"]
-    native = apply_presets("", every, winedlloverrides="", native_linux=True)
-    assert native == ""  # Proton-only presets never reach a native Linux game
 
 
-def test_presets_are_judged_for_the_game_gpu_and_its_proton() -> None:
+def test_presets_are_judged_for_the_game_gpu() -> None:
     from deckinstall.hardware import Gpu, HardwareProfile
     from deckinstall.launch_presets import HIDE, OFF, OK, availability, proton_kind
 
     vega = Gpu("amd", "amdgpu", "0000:06:00.0", "Vega", True, True, "gcn", 512)
     rtx = Gpu("nvidia", "nvidia", "0000:01:00.0", "RTX 3050", False, False, "rtx")
     laptop = HardwareProfile("amd", "Ryzen 5 5600H with Radeon Graphics", "", (rtx, vega), "wayland", "595.99")
-    assert availability("descriptor_heap", rtx, laptop, "") == (OK, "")
-    assert availability("disable_nvapi", vega, laptop, "")[0] == HIDE  # an NVIDIA option on the AMD GPU
-    assert availability("prime", vega, laptop, "") == (OK, "")
+    assert availability("descriptor_heap", rtx, laptop) == (OK, "")
+    assert availability("disable_nvapi", vega, laptop)[0] == HIDE  # an NVIDIA option on the AMD GPU
+    assert availability("prime", vega, laptop) == (OK, "")
     old_driver = HardwareProfile("amd", "", "", (rtx, vega), "x11", "580.1")
-    assert availability("descriptor_heap", rtx, old_driver, "") == (OFF, "need_nvidia_595")
-    assert availability("hide_nvidia_gpu", rtx, laptop, "umu") == (OK, "")
-    assert availability("hide_nvidia_gpu", vega, laptop, "umu")[0] == HIDE
+    assert availability("descriptor_heap", rtx, old_driver) == (OFF, "need_nvidia_595")
+    assert availability("hide_nvidia_gpu", rtx, laptop) == (OK, "")
+    assert availability("hide_nvidia_gpu", vega, laptop)[0] == HIDE
     from deckinstall.launch_presets import FLAGS
     for gone in ("nvapi", "no_esync", "hdr", "dlss_upgrade", "fsr4_upgrade", "wayland", "prefer_sdl"):
         assert gone not in FLAGS  # GE-Proton's and obsolete switches are gone for good
     deck = HardwareProfile("amd", "AMD Custom APU 0932", "Steam Deck", (vega,), "gamescope")
-    assert availability("prime", vega, deck, "")[0] == HIDE  # one GPU: nothing to send elsewhere
-    assert availability("vendor_amd", vega, deck, "")[0] == HIDE
-    assert availability("descriptor_heap", None, None, "") == (OK, "")  # unknown hardware never blocks
+    assert availability("prime", vega, deck)[0] == HIDE  # one GPU: nothing to send elsewhere
+    assert availability("vendor_amd", vega, deck)[0] == HIDE
+    assert availability("descriptor_heap", None, None) == (OK, "")  # unknown hardware never blocks
     names = ("UMU-Proton-11.0-2e-x86_64", "GE-Proton11-14", "proton-cachyos-11", "proton_experimental", "")
-    assert [proton_kind(n) for n in names] == ["umu", "ge", "cachyos", "valve", ""]
+    assert [proton_kind(n) for n in names] == ["umu", "ge", "", "", ""]
 
 
 def test_recommended_for_this_pc() -> None:
@@ -158,10 +151,10 @@ def test_recommended_for_this_pc() -> None:
     vega = Gpu("amd", "amdgpu", "a", "Vega", True, True, "gcn", 512)
     rtx = Gpu("nvidia", "nvidia", "b", "RTX 3050", False, False, "rtx")
     laptop = HardwareProfile("amd", "", "", (rtx, vega), "wayland", "595.99")
-    assert recommend(laptop, "umu") == {"prime": True}  # the dedicated GPU; upscalers are OptiScaler's
+    assert recommend(laptop) == {"prime": True}  # the dedicated GPU; upscalers are OptiScaler's
     deck_gpu = Gpu("amd", "amdgpu", "c", "Custom GPU 0405", True, True, "rdna2", 1024)
     deck = HardwareProfile("amd", "AMD Custom APU 0932", "Steam Deck", (deck_gpu,), "gamescope")
-    assert recommend(deck, "umu") == {}  # the frame cap is the user's choice, never recommended
+    assert recommend(deck) == {}  # the frame cap is the user's choice, never recommended
     arc = Gpu("intel", "xe", "0000:03:00.0", "Arc B580", False, True, "arc")
     assert [recommended_upscaler(g) for g in (rtx, arc, deck_gpu, None)] == ["dlss", "xess", "fsr3", "auto"]
 
@@ -200,7 +193,7 @@ def test_presets_window_follows_the_gpu_the_game_runs_on() -> None:
         with mock.patch.object(lpd, "hardware", return_value=laptop):
             QTimer.singleShot(0, inspect)
             res = dialog_hosts.open_launch_presets_dialog(
-                mock.Mock(), "Game", "standalone", "", "", parent=parent, proton="umu"
+                mock.Mock(), "Game", "standalone", "", "", parent=parent
             )
         assert res is None
         assert seen["on_vega"] == (False, False)  # NVIDIA options on the AMD GPU: hidden

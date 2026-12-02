@@ -50,6 +50,8 @@ def build_steam_shortcut_payload(
     use_launcher_cmd: bool = False,
 ) -> dict[str, Any]:
     """Build keyword payload for add_or_update_shortcut from an ExternalLauncherGame."""
+    if ext.runner == "linux":
+        raise ValueError("Native Linux games are not supported.")
     if use_launcher_cmd and ext.launch_cmd:
         launcher = shutil.which(ext.launch_cmd[0])
         if launcher is None:
@@ -63,7 +65,7 @@ def build_steam_shortcut_payload(
         target_exe = ext.exe_path
         resolved_launch = launch_options.strip()
         start_dir = ext.exe_path.parent if ext.exe_path.parent.is_dir() else ext.game_dir
-        enable_proton = ext.runner != "linux"
+        enable_proton = True
 
     icon_path = resolve_game_icon(ext.exe_path, ext.game_dir)
     return {

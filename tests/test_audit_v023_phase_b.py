@@ -424,7 +424,6 @@ def test_m31_b07_sync_reconciliation_symlink_saves_size_and_slug_collision(tmp_p
         _standalone_games=[
             SimpleNamespace(
                 name="DOOM",
-                native_linux=False,
                 prefix_dir=pfx1,
                 game_dir=tmp_path / "g1",
                 steam_appid=None,

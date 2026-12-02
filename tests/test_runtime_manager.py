@@ -257,9 +257,9 @@ def test_resolve_game_prefix_steam_falls_back_to_find_proton_binary(
 def test_resolve_game_prefix_standalone_searches_all_compat_dirs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """For 'standalone', resolve_game_prefix resolves proton_name across compat tool dirs, not only GE-Proton11."""
+    """Standalone prefix tools resolve an explicit Proton name across compatibility tool directories."""
     extra_compat = tmp_path / "extra_compat"
-    custom_proton = extra_compat / "Proton-CachyOS-9"
+    custom_proton = extra_compat / "Custom-Proton-9"
     custom_proton.mkdir(parents=True)
     (custom_proton / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
 
@@ -271,9 +271,8 @@ def test_resolve_game_prefix_standalone_searches_all_compat_dirs(
     monkeypatch.setenv("STEAM_EXTRA_COMPAT_TOOLS_PATHS", str(extra_compat))
     monkeypatch.setattr(rm, "get_compat_tools_dir", lambda: tmp_path / "empty_compat")
     monkeypatch.setattr(sp, "find_steam_root", lambda: None)
-    monkeypatch.setattr(rm, "list_ge_proton11_dirs", lambda: [])
 
-    game = SimpleNamespace(prefix_dir=game_prefix, proton_name="Proton-CachyOS-9")
+    game = SimpleNamespace(prefix_dir=game_prefix, proton_name="Custom-Proton-9")
     resolved_prefix, resolved_proton = rm.resolve_game_prefix("standalone", game, None)
 
     assert resolved_prefix == game_prefix / "pfx"

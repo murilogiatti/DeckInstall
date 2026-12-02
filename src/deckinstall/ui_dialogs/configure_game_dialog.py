@@ -77,7 +77,6 @@ from ..ui_cards import (
     _dialog_guard,
     _dialog_parent,
     _format_worker_error,
-    _is_native_linux_game,
     _is_wine_game_running,
     _pick_dir_async,
     action_grid,
@@ -359,7 +358,6 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     from .launch_presets_dialog import (
         LaunchOptions,
         build_launch_options,
-        game_proton,
         launch_options_of,
         save_launch_options,
     )
@@ -367,6 +365,9 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     if not sel:
         return
     kind, obj = sel
+    if isinstance(obj, ExternalLauncherGame) and obj.runner == "linux":
+        QMessageBox.warning(_dialog_parent(win), __app_name__, tr("library.native_not_supported", name=obj.name))
+        return
     is_steam = kind == "steam" and isinstance(obj, ShortcutEntry)
     is_standalone = kind == "standalone" and isinstance(obj, StandaloneGame)
     is_external = kind == "external" and isinstance(obj, ExternalLauncherGame)
@@ -374,7 +375,6 @@ def open_configure_game_dialog(win: MainWindow) -> None:
         win._managed_library_game(obj) if is_steam and isinstance(obj, ShortcutEntry) else None
     )
     sa_obj: StandaloneGame | None = obj if isinstance(obj, StandaloneGame) else managed_game
-    is_native = _is_native_linux_game(kind, obj)
     if isinstance(obj, ShortcutEntry):
         title_name = sa_obj.name if sa_obj is not None else obj.app_name
         exe_str = str(sa_obj.exe_path) if sa_obj is not None else str(obj.exe)
@@ -528,22 +528,19 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     btn_previous_proton: QPushButton | None = None
     active_proton_ref: list[str] = [""]
 
-    if is_native:
-        run_tab_lay.addWidget(note_label(tr("configure.native_no_proton")))
-    else:
-        if is_steam or is_standalone:
-            proton_combo = QComboBox(run_group)
-            proton_combo.setObjectName("gameProton")
-            proton_combo.addItem(tr("configure.loading"), "")
-            proton_combo.setEnabled(False)
-            if sa_obj is not None:
-                btn_previous_proton = QPushButton(tr("configure.btn_previous_proton"))
-                btn_previous_proton.setEnabled(False)
-        else:
-            lbl_cur_proton = QLabel(tr("configure.loading"), run_group)
+    if is_steam or is_standalone:
+        proton_combo = QComboBox(run_group)
+        proton_combo.setObjectName("gameProton")
+        proton_combo.addItem(tr("configure.loading"), "")
+        proton_combo.setEnabled(False)
         if sa_obj is not None:
-            lbl_umu_badge = QLabel(tr("configure.loading"))
-            lbl_umu_badge.setWordWrap(True)
+            btn_previous_proton = QPushButton(tr("configure.btn_previous_proton"))
+            btn_previous_proton.setEnabled(False)
+    else:
+        lbl_cur_proton = QLabel(tr("configure.loading"), run_group)
+    if sa_obj is not None:
+        lbl_umu_badge = QLabel(tr("configure.loading"))
+        lbl_umu_badge.setWordWrap(True)
     launch_grid = action_grid()
     if sa_obj is not None and not is_steam:
         btn_hooks = QPushButton(tr("hooks.btn"))
@@ -623,7 +620,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
             steam_appid=sa_obj.steam_appid if sa_obj is not None else None,
             game_dir=sa_obj.game_dir if sa_obj is not None else Path(dir_str.strip('"')),
             mode=kind,
-            proton=proton_kind(selected) or ("valve" if is_steam else game_proton(win, kind, obj)),
+            proton=proton_kind(obj.runtime if isinstance(obj, ExternalLauncherGame) else selected),
             proton_dir=proton_dir,
             opts=opts,
             winedll=dll,
@@ -651,9 +648,9 @@ def open_configure_game_dialog(win: MainWindow) -> None:
         opts = str(queued_opts.payload.get("launch_options") or "")
         original_opts = opts, str(parse_presets(opts).get("winedll") or "")
     editor = build_launch_options(
-        win, dlg, kind, *original_opts, game_obj=obj, is_native_linux=is_native,
-        proton=game_proton(win, kind, obj), proton_control=proton_combo or lbl_cur_proton,
-        extra_options=game_group, more=None if is_native else _more,
+        win, dlg, kind, *original_opts, game_obj=obj,
+        proton_control=proton_combo or lbl_cur_proton,
+        extra_options=game_group, more=_more,
     )
     run_tab_lay.addWidget(editor.widget)
     editor.widget.setEnabled(not is_steam or win.paths is not None)
@@ -716,577 +713,570 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     compat_state_ref: dict[str, object] = {"state": "missing", "targets": []}
     resolved_pfx_ref: list[Path | None] = [None]
     pfx_card, pfx_card_lay, _top = section_card(tr("configure.card_prefix"), tr("configure.card_prefix_hint"))
-    if is_native:
-        pfx_card_lay.addWidget(note_label(tr("configure.native_no_prefix")))
-        pfx_card_lay.addLayout(launch_grid)
-        prefix_lay.addWidget(pfx_card)
-    else:
-        pfx_label = QLabel(tr("configure.loading"))
-        pfx_label.setWordWrap(True)
-        btn_open_pfx = QPushButton(tr("configure.btn_open_folder"))
-        btn_open_pfx.setEnabled(False)
-        btn_open_pfx.clicked.connect(
-            lambda: resolved_pfx_ref[0] is not None
-            and QDesktopServices.openUrl(QUrl.fromLocalFile(str(resolved_pfx_ref[0])))
-        )
-        pfx_form = QFormLayout()
-        pfx_form.addRow(tr("configure.lbl_prefix_path"), _with_button(pfx_label, btn_open_pfx))
-        if is_steam and win.paths and isinstance(obj, ShortcutEntry) and managed_game is None:
-            lbl_compat_storage = QLabel(tr("configure.loading"))
-            lbl_compat_storage.setWordWrap(True)
-            btn_compat_migrate = QPushButton(tr("configure.btn_compat_migrate"))
-            btn_compat_migrate.setEnabled(False)
-            pfx_form.addRow(tr("configure.lbl_compat_storage"), _with_button(lbl_compat_storage, btn_compat_migrate))
-        pfx_card_lay.addLayout(pfx_form)
-        win32_warn = note_label(kind="WarningText")
-        win32_warn.setVisible(False)
-        pfx_card_lay.addWidget(win32_warn)
-        if lbl_umu_badge is not None:
-            pfx_card_lay.addWidget(lbl_umu_badge)  # the umu id protonfixes uses for this game
-        if btn_previous_proton is not None:
-            pfx_card_lay.addWidget(btn_previous_proton, 0, Qt.AlignmentFlag.AlignLeft)
-        prefix_lay.addWidget(pfx_card)
+    pfx_label = QLabel(tr("configure.loading"))
+    pfx_label.setWordWrap(True)
+    btn_open_pfx = QPushButton(tr("configure.btn_open_folder"))
+    btn_open_pfx.setEnabled(False)
+    btn_open_pfx.clicked.connect(
+        lambda: resolved_pfx_ref[0] is not None
+        and QDesktopServices.openUrl(QUrl.fromLocalFile(str(resolved_pfx_ref[0])))
+    )
+    pfx_form = QFormLayout()
+    pfx_form.addRow(tr("configure.lbl_prefix_path"), _with_button(pfx_label, btn_open_pfx))
+    if is_steam and win.paths and isinstance(obj, ShortcutEntry) and managed_game is None:
+        lbl_compat_storage = QLabel(tr("configure.loading"))
+        lbl_compat_storage.setWordWrap(True)
+        btn_compat_migrate = QPushButton(tr("configure.btn_compat_migrate"))
+        btn_compat_migrate.setEnabled(False)
+        pfx_form.addRow(tr("configure.lbl_compat_storage"), _with_button(lbl_compat_storage, btn_compat_migrate))
+    pfx_card_lay.addLayout(pfx_form)
+    win32_warn = note_label(kind="WarningText")
+    win32_warn.setVisible(False)
+    pfx_card_lay.addWidget(win32_warn)
+    if lbl_umu_badge is not None:
+        pfx_card_lay.addWidget(lbl_umu_badge)  # the umu id protonfixes uses for this game
+    if btn_previous_proton is not None:
+        pfx_card_lay.addWidget(btn_previous_proton, 0, Qt.AlignmentFlag.AlignLeft)
+    prefix_lay.addWidget(pfx_card)
 
-        tools_card, tools_lay, _top = section_card(tr("configure.card_tools"))
-        btn_wt = QPushButton(tr("library.btn_winetricks"))
-        btn_wt.setEnabled((is_steam and bool(win.paths)) or is_standalone)
-        btn_wt.clicked.connect(lambda: win._open_winetricks_dialog(kind, obj))
+    tools_card, tools_lay, _top = section_card(tr("configure.card_tools"))
+    btn_wt = QPushButton(tr("library.btn_winetricks"))
+    btn_wt.setEnabled((is_steam and bool(win.paths)) or is_standalone)
+    btn_wt.clicked.connect(lambda: win._open_winetricks_dialog(kind, obj))
 
-        btn_run_exe = QPushButton(tr("library.btn_run_exe_in_prefix"))
-        btn_run_exe.setEnabled((is_steam and bool(win.paths)) or is_standalone)
-        btn_run_exe.clicked.connect(lambda: win._run_exe_in_prefix_dialog(kind, obj))
-        tools_grid = action_grid()
-        action_row(tools_grid, 0, btn_wt, tr("configure.winetricks_hint"))
-        action_row(tools_grid, 1, btn_run_exe, tr("configure.run_exe_hint"))
-        tools_lay.addLayout(tools_grid)
-        tools_lay.addLayout(launch_grid)  # commands around the game and its last log
-        prefix_lay.addWidget(tools_card)
+    btn_run_exe = QPushButton(tr("library.btn_run_exe_in_prefix"))
+    btn_run_exe.setEnabled((is_steam and bool(win.paths)) or is_standalone)
+    btn_run_exe.clicked.connect(lambda: win._run_exe_in_prefix_dialog(kind, obj))
+    tools_grid = action_grid()
+    action_row(tools_grid, 0, btn_wt, tr("configure.winetricks_hint"))
+    action_row(tools_grid, 1, btn_run_exe, tr("configure.run_exe_hint"))
+    tools_lay.addLayout(tools_grid)
+    tools_lay.addLayout(launch_grid)  # commands around the game and its last log
+    prefix_lay.addWidget(tools_card)
 
     prefix_lay.addStretch()
 
-    if not is_native:
-        paths_snap = win.paths
+    paths_snap = win.paths
 
-        class _ConfigureLoadWorker(QThread):
-            ready = Signal(str, object, bool, bool, str, str, object, list, str)
+    class _ConfigureLoadWorker(QThread):
+        ready = Signal(str, object, bool, bool, str, str, object, list, str)
 
-            def __init__(self, pending_proton: str | None) -> None:
-                super().__init__()
-                self.pending_proton = pending_proton  # read on the GUI thread, which owns the queue
+        def __init__(self, pending_proton: str | None) -> None:
+            super().__init__()
+            self.pending_proton = pending_proton  # read on the GUI thread, which owns the queue
 
-            def run(self) -> None:
-                raw_proton = ""
-                tools: list[tuple[str, str]] = []
-                seen_ids: set[str] = set()
-                proton_text = tr("proton.default_label")
-                resolved_pfx: Path | None = None
-                win32_flag = False
-                pfx_exists = False
-                umu_text = ""
-                compat_state = "missing"
-                compat_targets: list[Path] = []
-                try:
-                    if isinstance(obj, ShortcutEntry) and is_steam and paths_snap:
-                        raw_proton = get_shortcut_proton(paths_snap.config_vdf, obj.appid_u32)
-                        if self.pending_proton is not None:
-                            raw_proton = self.pending_proton
-                        proton_text = raw_proton or tr("proton.default_label")
-                        tools.append((STEAM_DEFAULT_PROTON_ID, tr("proton.default_label")))
-                        seen_ids.add(STEAM_DEFAULT_PROTON_ID)
+        def run(self) -> None:
+            raw_proton = ""
+            tools: list[tuple[str, str]] = []
+            seen_ids: set[str] = set()
+            proton_text = tr("proton.default_label")
+            resolved_pfx: Path | None = None
+            win32_flag = False
+            pfx_exists = False
+            umu_text = ""
+            compat_state = "missing"
+            compat_targets: list[Path] = []
+            try:
+                if isinstance(obj, ShortcutEntry) and is_steam and paths_snap:
+                    raw_proton = get_shortcut_proton(paths_snap.config_vdf, obj.appid_u32)
+                    if self.pending_proton is not None:
+                        raw_proton = self.pending_proton
+                    proton_text = raw_proton or tr("proton.default_label")
+                    tools.append((STEAM_DEFAULT_PROTON_ID, tr("proton.default_label")))
+                    seen_ids.add(STEAM_DEFAULT_PROTON_ID)
+                    for tid, disp in list_installed_protons(paths_snap.steam_root):
+                        if tid not in seen_ids:
+                            seen_ids.add(tid)
+                            tools.append((tid, disp))
+                    if raw_proton and raw_proton not in seen_ids:
+                        tools.insert(1, (raw_proton, raw_proton))
+                    raw_proton = raw_proton or STEAM_DEFAULT_PROTON_ID
+                elif isinstance(obj, StandaloneGame) and is_standalone:
+                    newest = newest_default_proton()
+                    raw_proton = obj.proton_name or DEFAULT_PROTON_ID
+                    proton_text = obj.proton_name or tr("proton.default_label")
+                    tools.append((
+                        DEFAULT_PROTON_ID,
+                        tr("proton.default_newest", name=newest.name if newest else "UMU-Proton"),
+                    ))
+                    seen_ids.add(DEFAULT_PROTON_ID)
+                    for ct in list_installed_compat_tools():
+                        if ct.tool_id not in seen_ids:
+                            seen_ids.add(ct.tool_id)
+                            tools.append((ct.tool_id, ct.folder_name or ct.tool_id))
+                    if paths_snap:
                         for tid, disp in list_installed_protons(paths_snap.steam_root):
                             if tid not in seen_ids:
                                 seen_ids.add(tid)
                                 tools.append((tid, disp))
-                        if raw_proton and raw_proton not in seen_ids:
-                            tools.insert(1, (raw_proton, raw_proton))
-                        raw_proton = raw_proton or STEAM_DEFAULT_PROTON_ID
-                    elif isinstance(obj, StandaloneGame) and is_standalone:
-                        newest = newest_default_proton()
-                        raw_proton = obj.proton_name or DEFAULT_PROTON_ID
-                        proton_text = obj.proton_name or tr("proton.default_label")
-                        tools.append((
-                            DEFAULT_PROTON_ID,
-                            tr("proton.default_newest", name=newest.name if newest else "UMU-Proton"),
-                        ))
-                        seen_ids.add(DEFAULT_PROTON_ID)
-                        for ct in list_installed_compat_tools():
-                            if ct.tool_id not in seen_ids:
-                                seen_ids.add(ct.tool_id)
-                                tools.append((ct.tool_id, ct.folder_name or ct.tool_id))
-                        if paths_snap:
-                            for tid, disp in list_installed_protons(paths_snap.steam_root):
-                                if tid not in seen_ids:
-                                    seen_ids.add(tid)
-                                    tools.append((tid, disp))
-                        if raw_proton and raw_proton not in seen_ids:
-                            tools.insert(0, (raw_proton, raw_proton))
-                    else:
-                        proton_text = (obj.runtime or obj.runner) if isinstance(obj, ExternalLauncherGame) else ""
-                        proton_text = proton_text or tr("proton.default_label")
+                    if raw_proton and raw_proton not in seen_ids:
+                        tools.insert(0, (raw_proton, raw_proton))
+                else:
+                    proton_text = (obj.runtime or obj.runner) if isinstance(obj, ExternalLauncherGame) else ""
+                    proton_text = proton_text or tr("proton.default_label")
 
-                    try:
-                        resolved_pfx, _ = resolve_game_prefix(kind, obj, paths_snap)
-                    except Exception:
-                        resolved_pfx = getattr(obj, "prefix_dir", None)
-                    win32_flag = resolved_pfx is not None and is_win32_prefix(resolved_pfx)
-                    pfx_exists = resolved_pfx is not None and resolved_pfx.is_dir()
-
-                    if sa_obj is not None:
-                        game_id = f"umu-{sa_obj.steam_appid}" if sa_obj.steam_appid else "umu-default"
-                        st_umu = get_umu_protonfix_status(game_id)
-                        if st_umu.get("has_protonfix"):
-                            umu_text = tr(
-                                "configure.umu_protonfix_active",
-                                game_id=str(st_umu.get("umu_id") or game_id),
-                            )
-                        elif st_umu.get("found"):
-                            umu_text = tr(
-                                "configure.umu_db_found",
-                                game_id=str(st_umu.get("umu_id") or game_id),
-                            )
-                        else:
-                            umu_text = tr("configure.umu_default", game_id=game_id)
-
-                    if isinstance(obj, ShortcutEntry) and is_steam and paths_snap and managed_game is None:
-                        compat_state, _ = get_compatdata_migration_state(paths_snap, obj.appid_u32)
-                        compat_targets = list_microsd_compatdata_targets(steam_root=paths_snap.steam_root)
+                try:
+                    resolved_pfx, _ = resolve_game_prefix(kind, obj, paths_snap)
                 except Exception:
-                    pass
+                    resolved_pfx = getattr(obj, "prefix_dir", None)
+                win32_flag = resolved_pfx is not None and is_win32_prefix(resolved_pfx)
+                pfx_exists = resolved_pfx is not None and resolved_pfx.is_dir()
 
-                self.ready.emit(
-                    proton_text,
-                    resolved_pfx,
-                    win32_flag,
-                    pfx_exists,
-                    umu_text,
-                    compat_state,
-                    compat_targets,
-                    tools,
-                    raw_proton,
-                )
+                if sa_obj is not None:
+                    game_id = f"umu-{sa_obj.steam_appid}" if sa_obj.steam_appid else "umu-default"
+                    st_umu = get_umu_protonfix_status(game_id)
+                    if st_umu.get("has_protonfix"):
+                        umu_text = tr(
+                            "configure.umu_protonfix_active",
+                            game_id=str(st_umu.get("umu_id") or game_id),
+                        )
+                    elif st_umu.get("found"):
+                        umu_text = tr(
+                            "configure.umu_db_found",
+                            game_id=str(st_umu.get("umu_id") or game_id),
+                        )
+                    else:
+                        umu_text = tr("configure.umu_default", game_id=game_id)
 
-        def _apply_loaded(
-            proton_text: str,
-            resolved_pfx: Path | None,
-            win32_flag: bool,
-            pfx_exists: bool,
-            umu_text: str,
-            compat_state: str,
-            compat_targets: list[Path],
-            tools: list[tuple[str, str]],
-            raw_proton: str,
-        ) -> None:
-            if not dlg_alive() or win._closing_pending:
-                return
-            active_proton_ref[0] = raw_proton
-            if editor is not None:
-                editor.set_proton(proton_kind(raw_proton) or ("umu" if is_standalone else "valve" if is_steam else ""))
-            if lbl_cur_proton is not None:
-                lbl_cur_proton.setText(proton_text)
-            if proton_combo is not None:
-                proton_combo.blockSignals(True)
-                proton_combo.clear()
-                for tid, disp in tools:
-                    proton_combo.addItem(disp, tid)
-                cur_idx = proton_combo.findData(raw_proton)
-                if cur_idx >= 0:
-                    proton_combo.setCurrentIndex(cur_idx)
-                proton_combo.blockSignals(False)
-                has_real_tools = len(tools) > 1 or any(
-                    tid not in ("", STEAM_DEFAULT_PROTON_ID, DEFAULT_PROTON_ID) for tid, _ in tools
-                )
-                proton_combo.setEnabled(
-                    has_real_tools
-                    and not win32_flag
-                    and ((is_steam and bool(win.paths)) or is_standalone)
-                )
-            _update_apply()
-            if btn_previous_proton is not None and sa_obj is not None:
-                previous = previous_proton_name(sa_obj)
-                btn_previous_proton.setEnabled(bool(previous) and not win32_flag)
-                btn_previous_proton.setToolTip(
-                    tr("configure.previous_proton_tip", name=previous) if previous else ""
-                )
-            if lbl_umu_badge is not None:
-                lbl_umu_badge.setText(umu_text or "-")
-            if pfx_label is not None:
-                pfx_label.setText(str(resolved_pfx) if resolved_pfx else "-")
-            if win32_warn is not None:
-                if win32_flag and resolved_pfx is not None:
-                    win32_warn.setText(tr("prefix.win32_unsupported", path=str(resolved_pfx)))
-                    win32_warn.setVisible(True)
-                else:
-                    win32_warn.setVisible(False)
-            if btn_wt is not None:
-                btn_wt.setEnabled((is_steam and bool(win.paths)) or is_standalone or pfx_exists)
-            resolved_pfx_ref[0] = resolved_pfx
-            if btn_open_pfx is not None:
-                btn_open_pfx.setEnabled(pfx_exists)
+                if isinstance(obj, ShortcutEntry) and is_steam and paths_snap and managed_game is None:
+                    compat_state, _ = get_compatdata_migration_state(paths_snap, obj.appid_u32)
+                    compat_targets = list_microsd_compatdata_targets(steam_root=paths_snap.steam_root)
+            except Exception:
+                pass
 
-            compat_state_ref["state"] = compat_state
-            compat_state_ref["targets"] = compat_targets
-            if lbl_compat_storage is not None:
-                state_labels = {
-                    "local": tr("configure.compat_state_local"),
-                    "microsd": tr("configure.compat_state_microsd"),
-                    "broken_symlink": tr("configure.compat_state_broken_symlink"),
-                    "symlink": tr("configure.compat_state_symlink"),
-                    "missing": tr("configure.compat_state_missing"),
-                }
-                lbl_compat_storage.setText(
-                    state_labels.get(compat_state, tr("configure.compat_state_missing"))
-                )
-            if btn_compat_migrate is not None:
-                if compat_state in ("microsd", "symlink"):
-                    btn_compat_migrate.setText(tr("configure.btn_compat_restore"))
-                    btn_compat_migrate.setEnabled(True)
-                elif compat_state == "local":
-                    btn_compat_migrate.setText(tr("configure.btn_compat_migrate"))
-                    btn_compat_migrate.setEnabled(bool(compat_targets))
-                else:
-                    btn_compat_migrate.setText(tr("configure.btn_compat_migrate"))
-                    btn_compat_migrate.setEnabled(False)
-
-        def _start_config_loader() -> None:
-            pending = pending_steam_edit("set_proton")
-            loader = _ConfigureLoadWorker(
-                str(pending.payload.get("tool_name") or "") if pending is not None else None
+            self.ready.emit(
+                proton_text,
+                resolved_pfx,
+                win32_flag,
+                pfx_exists,
+                umu_text,
+                compat_state,
+                compat_targets,
+                tools,
+                raw_proton,
             )
-            win._track_worker(loader)
-            loader.ready.connect(_apply_loaded)
-            loader.start()
 
+    def _apply_loaded(
+        proton_text: str,
+        resolved_pfx: Path | None,
+        win32_flag: bool,
+        pfx_exists: bool,
+        umu_text: str,
+        compat_state: str,
+        compat_targets: list[Path],
+        tools: list[tuple[str, str]],
+        raw_proton: str,
+    ) -> None:
+        if not dlg_alive() or win._closing_pending:
+            return
+        active_proton_ref[0] = raw_proton
+        if lbl_cur_proton is not None:
+            lbl_cur_proton.setText(proton_text)
         if proton_combo is not None:
+            proton_combo.blockSignals(True)
+            proton_combo.clear()
+            for tid, disp in tools:
+                proton_combo.addItem(disp, tid)
+            cur_idx = proton_combo.findData(raw_proton)
+            if cur_idx >= 0:
+                proton_combo.setCurrentIndex(cur_idx)
+            proton_combo.blockSignals(False)
+            has_real_tools = len(tools) > 1 or any(
+                tid not in ("", STEAM_DEFAULT_PROTON_ID, DEFAULT_PROTON_ID) for tid, _ in tools
+            )
+            proton_combo.setEnabled(
+                has_real_tools
+                and not win32_flag
+                and ((is_steam and bool(win.paths)) or is_standalone)
+            )
+        if editor is not None:
+            editor.refresh_recommendations()
+        _update_apply()
+        if btn_previous_proton is not None and sa_obj is not None:
+            previous = previous_proton_name(sa_obj)
+            btn_previous_proton.setEnabled(bool(previous) and not win32_flag)
+            btn_previous_proton.setToolTip(
+                tr("configure.previous_proton_tip", name=previous) if previous else ""
+            )
+        if lbl_umu_badge is not None:
+            lbl_umu_badge.setText(umu_text or "-")
+        if pfx_label is not None:
+            pfx_label.setText(str(resolved_pfx) if resolved_pfx else "-")
+        if win32_warn is not None:
+            if win32_flag and resolved_pfx is not None:
+                win32_warn.setText(tr("prefix.win32_unsupported", path=str(resolved_pfx)))
+                win32_warn.setVisible(True)
+            else:
+                win32_warn.setVisible(False)
+        if btn_wt is not None:
+            btn_wt.setEnabled((is_steam and bool(win.paths)) or is_standalone or pfx_exists)
+        resolved_pfx_ref[0] = resolved_pfx
+        if btn_open_pfx is not None:
+            btn_open_pfx.setEnabled(pfx_exists)
 
-            def _set_proton_controls_enabled(enabled: bool) -> None:
-                if not dlg_alive():
-                    return
-                proton_combo.setEnabled(enabled)
-                if btn_previous_proton is not None:
-                    btn_previous_proton.setEnabled(enabled)
+        compat_state_ref["state"] = compat_state
+        compat_state_ref["targets"] = compat_targets
+        if lbl_compat_storage is not None:
+            state_labels = {
+                "local": tr("configure.compat_state_local"),
+                "microsd": tr("configure.compat_state_microsd"),
+                "broken_symlink": tr("configure.compat_state_broken_symlink"),
+                "symlink": tr("configure.compat_state_symlink"),
+                "missing": tr("configure.compat_state_missing"),
+            }
+            lbl_compat_storage.setText(
+                state_labels.get(compat_state, tr("configure.compat_state_missing"))
+            )
+        if btn_compat_migrate is not None:
+            if compat_state in ("microsd", "symlink"):
+                btn_compat_migrate.setText(tr("configure.btn_compat_restore"))
+                btn_compat_migrate.setEnabled(True)
+            elif compat_state == "local":
+                btn_compat_migrate.setText(tr("configure.btn_compat_migrate"))
+                btn_compat_migrate.setEnabled(bool(compat_targets))
+            else:
+                btn_compat_migrate.setText(tr("configure.btn_compat_migrate"))
+                btn_compat_migrate.setEnabled(False)
 
-            def _on_proton_combo_activated(
-                idx: int, use_previous: bool = False, after_saved: Callable[[], None] | None = None,
-            ) -> None:
-                tool_id = "" if use_previous else str(proton_combo.itemData(idx) or "")
-                if use_previous and sa_obj is not None:
-                    tool_id = previous_proton_name(sa_obj)
-                if not tool_id or tool_id == active_proton_ref[0]:
-                    if after_saved is not None:
-                        after_saved()
-                    return
-                auto_snap_enabled = win._is_auto_snapshot_enabled()
-                draft = draft_options() if after_saved is not None else None
+    def _start_config_loader() -> None:
+        pending = pending_steam_edit("set_proton")
+        loader = _ConfigureLoadWorker(
+            str(pending.payload.get("tool_name") or "") if pending is not None else None
+        )
+        win._track_worker(loader)
+        loader.ready.connect(_apply_loaded)
+        loader.start()
 
-                if is_standalone and isinstance(obj, StandaloneGame):
-                    sa = obj
-                    _set_proton_controls_enabled(False)
+    if proton_combo is not None:
 
-                    def _do_sa() -> StandaloneGame:
+        def _set_proton_controls_enabled(enabled: bool) -> None:
+            if not dlg_alive():
+                return
+            proton_combo.setEnabled(enabled)
+            if btn_previous_proton is not None:
+                btn_previous_proton.setEnabled(enabled)
+
+        def _on_proton_combo_activated(
+            idx: int, use_previous: bool = False, after_saved: Callable[[], None] | None = None,
+        ) -> None:
+            tool_id = "" if use_previous else str(proton_combo.itemData(idx) or "")
+            if use_previous and sa_obj is not None:
+                tool_id = previous_proton_name(sa_obj)
+            if not tool_id or tool_id == active_proton_ref[0]:
+                if after_saved is not None:
+                    after_saved()
+                return
+            auto_snap_enabled = win._is_auto_snapshot_enabled()
+            draft = draft_options() if after_saved is not None else None
+
+            if is_standalone and isinstance(obj, StandaloneGame):
+                sa = obj
+                _set_proton_controls_enabled(False)
+
+                def _do_sa() -> StandaloneGame:
+                    win._auto_snapshot_if_enabled(
+                        sa.prefix_dir,
+                        sa.name,
+                        "proton-change",
+                        "proton",
+                        enabled=auto_snap_enabled,
+                    )
+                    return (
+                        use_previous_proton(sa.game_dir)
+                        if use_previous
+                        else set_game_proton(sa.game_dir, "" if tool_id == DEFAULT_PROTON_ID else tool_id,
+                                             launch_settings=draft)
+                    )
+
+                worker = SteamOpWorker(_do_sa, need_steam_closed=False)
+                win._track_worker(worker)
+                worker.status.connect(win.status_label.setText)
+
+                def _sa_ok(res: object) -> None:
+                    if isinstance(res, StandaloneGame):
+                        sa.proton_name = res.proton_name
+                        sa.meta = res.meta
+                        sa.launch_options = res.launch_options
+                        sa.winedlloverrides = res.winedlloverrides
+                    active_proton_ref[0] = sa.proton_name or DEFAULT_PROTON_ID
+                    win._refresh_shortcuts()
+                    msg = tr(
+                        "proton.updated_standalone",
+                        name=sa.name,
+                        tool=sa.proton_name or tr("proton.default_label"),
+                    )
+                    win.status_label.setText(msg)
+                    if dlg_alive():
+                        _set_proton_controls_enabled(True)
+                        _start_config_loader()
+                        _show_saved(msg)
+                        if draft is not None:
+                            record_saved(draft)
+                        if after_saved is not None:
+                            after_saved()
+
+                def _sa_err(err: str) -> None:
+                    if dlg_alive():
+                        _set_proton_controls_enabled(True)
+                        _start_config_loader()
+                        _set_saving(False)
+                        QMessageBox.critical(dlg, __app_name__, tr("proton.error", err=err))
+
+                worker.finished_ok.connect(_sa_ok)
+                worker.failed.connect(_sa_err)
+                worker.start()
+                return
+
+            if is_steam and isinstance(obj, ShortcutEntry) and paths_snap is not None:
+                entry = obj
+                paths_local_p = paths_snap
+                pfx_dir = paths_local_p.compatdata_dir / str(entry.appid_u32) / "pfx"
+                target_steam_tool = "" if tool_id == STEAM_DEFAULT_PROTON_ID else tool_id
+                display_tool = target_steam_tool or tr("proton.default_label")
+                _set_proton_controls_enabled(False)
+
+                def _proceed_steam_proton() -> None:
+                    if not dlg_alive() or win._closing_pending:
+                        return
+
+                    queued = win.should_queue_vdf_edits()  # Gaming Mode: save it for when Steam closes
+                    queued_edit_id = f"set_proton:{entry.appid_u32}"
+                    combined = None if queued else draft
+                    # Queue first: when the edit cannot be saved nothing else changes (the manifest
+                    # keeps its Proton too); enqueue_vdf_edit already told the user why.
+                    if queued and not win.enqueue_vdf_edit(
+                        QueuedVdfEdit(
+                            queued_edit_id, "set_proton", entry.appid_u32, entry.app_name,
+                            {"tool_name": target_steam_tool},
+                        ),
+                        trigger_watch=False,
+                    ):
+                        _set_proton_controls_enabled(True)
+                        _set_saving(False)
+                        return
+                    win._begin_busy()
+
+                    def _do_steam() -> StandaloneGame | None:
                         win._auto_snapshot_if_enabled(
-                            sa.prefix_dir,
-                            sa.name,
+                            pfx_dir,
+                            entry.app_name,
                             "proton-change",
                             "proton",
                             enabled=auto_snap_enabled,
                         )
-                        return (
-                            use_previous_proton(sa.game_dir)
-                            if use_previous
-                            else set_game_proton(sa.game_dir, "" if tool_id == DEFAULT_PROTON_ID else tool_id,
-                                                 launch_settings=draft)
-                        )
+                        before = get_shortcut_proton(paths_local_p.config_vdf, entry.appid_u32)
+                        original_vdf_opts: str | None = None
+                        if combined is not None:
+                            shortcuts = load_shortcuts(paths_local_p.shortcuts_vdf, strict=True)
+                            current = next((item for item in shortcuts if item.appid_u32 == entry.appid_u32), None)
+                            if current is None:
+                                raise RuntimeError(tr("add.steam_missing"))
+                            original_vdf_opts = current.launch_options
+                        if not queued:
+                            if target_steam_tool:
+                                set_shortcut_proton(paths_local_p.config_vdf, entry.appid_u32, target_steam_tool)
+                            else:
+                                remove_compat_tool(paths_local_p.config_vdf, entry.appid_u32)
+                        options_written = False
+                        try:
+                            if combined is not None:
+                                if not update_shortcut_launch_options(paths_local_p, entry.appid_u32, combined[0]):
+                                    raise RuntimeError(tr("add.steam_missing"))
+                                options_written = True
+                            if managed_game is None:
+                                return None
+                            if use_previous:
+                                return use_previous_proton(managed_game.game_dir, previous_tool=before)
+                            return set_game_proton(
+                                managed_game.game_dir, target_steam_tool, previous_tool=before,
+                                launch_settings=combined,
+                            )
+                        except Exception:
+                            if not queued:
+                                if before:
+                                    set_shortcut_proton(paths_local_p.config_vdf, entry.appid_u32, before)
+                                else:
+                                    remove_compat_tool(paths_local_p.config_vdf, entry.appid_u32)
+                            if options_written and original_vdf_opts is not None:
+                                update_shortcut_launch_options(paths_local_p, entry.appid_u32, original_vdf_opts)
+                            raise
 
-                    worker = SteamOpWorker(_do_sa, need_steam_closed=False)
+                    worker = SteamOpWorker(_do_steam, need_steam_closed=not queued)
                     win._track_worker(worker)
                     worker.status.connect(win.status_label.setText)
 
-                    def _sa_ok(res: object) -> None:
-                        if isinstance(res, StandaloneGame):
-                            sa.proton_name = res.proton_name
-                            sa.meta = res.meta
-                            sa.launch_options = res.launch_options
-                            sa.winedlloverrides = res.winedlloverrides
-                        active_proton_ref[0] = sa.proton_name or DEFAULT_PROTON_ID
+                    def _st_ok(res: object) -> None:
+                        win._end_busy()
+                        if managed_game is not None and isinstance(res, StandaloneGame):
+                            managed_game.proton_name = res.proton_name
+                            managed_game.meta = res.meta
+                            managed_game.launch_options = res.launch_options
+                            managed_game.winedlloverrides = res.winedlloverrides
+                        active_proton_ref[0] = tool_id
+                        msg = tr("proton.updated", name=entry.app_name, tool=display_tool)
+                        if queued:
+                            msg = tr("vdf_queue.enqueued", name=entry.app_name)
+                            win._vdf_watch_tick()
                         win._refresh_shortcuts()
-                        msg = tr(
-                            "proton.updated_standalone",
-                            name=sa.name,
-                            tool=sa.proton_name or tr("proton.default_label"),
-                        )
                         win.status_label.setText(msg)
                         if dlg_alive():
                             _set_proton_controls_enabled(True)
                             _start_config_loader()
                             _show_saved(msg)
-                            if draft is not None:
-                                record_saved(draft)
+                            if combined is not None:
+                                record_saved(combined)
                             if after_saved is not None:
                                 after_saved()
 
-                    def _sa_err(err: str) -> None:
-                        if dlg_alive():
-                            _set_proton_controls_enabled(True)
-                            _start_config_loader()
-                            _set_saving(False)
-                            QMessageBox.critical(dlg, __app_name__, tr("proton.error", err=err))
-
-                    worker.finished_ok.connect(_sa_ok)
-                    worker.failed.connect(_sa_err)
-                    worker.start()
-                    return
-
-                if is_steam and isinstance(obj, ShortcutEntry) and paths_snap is not None:
-                    entry = obj
-                    paths_local_p = paths_snap
-                    pfx_dir = paths_local_p.compatdata_dir / str(entry.appid_u32) / "pfx"
-                    target_steam_tool = "" if tool_id == STEAM_DEFAULT_PROTON_ID else tool_id
-                    display_tool = target_steam_tool or tr("proton.default_label")
-                    _set_proton_controls_enabled(False)
-
-                    def _proceed_steam_proton() -> None:
-                        if not dlg_alive() or win._closing_pending:
-                            return
-
-                        queued = win.should_queue_vdf_edits()  # Gaming Mode: save it for when Steam closes
-                        queued_edit_id = f"set_proton:{entry.appid_u32}"
-                        combined = None if queued else draft
-                        # Queue first: when the edit cannot be saved nothing else changes (the manifest
-                        # keeps its Proton too); enqueue_vdf_edit already told the user why.
-                        if queued and not win.enqueue_vdf_edit(
-                            QueuedVdfEdit(
-                                queued_edit_id, "set_proton", entry.appid_u32, entry.app_name,
-                                {"tool_name": target_steam_tool},
-                            ),
-                            trigger_watch=False,
-                        ):
-                            _set_proton_controls_enabled(True)
-                            _set_saving(False)
-                            return
-                        win._begin_busy()
-
-                        def _do_steam() -> StandaloneGame | None:
-                            win._auto_snapshot_if_enabled(
-                                pfx_dir,
-                                entry.app_name,
-                                "proton-change",
-                                "proton",
-                                enabled=auto_snap_enabled,
-                            )
-                            before = get_shortcut_proton(paths_local_p.config_vdf, entry.appid_u32)
-                            original_vdf_opts: str | None = None
-                            if combined is not None:
-                                shortcuts = load_shortcuts(paths_local_p.shortcuts_vdf, strict=True)
-                                current = next((item for item in shortcuts if item.appid_u32 == entry.appid_u32), None)
-                                if current is None:
-                                    raise RuntimeError(tr("add.steam_missing"))
-                                original_vdf_opts = current.launch_options
-                            if not queued:
-                                if target_steam_tool:
-                                    set_shortcut_proton(paths_local_p.config_vdf, entry.appid_u32, target_steam_tool)
-                                else:
-                                    remove_compat_tool(paths_local_p.config_vdf, entry.appid_u32)
-                            options_written = False
+                    def _st_err(err: str) -> None:
+                        win._end_busy()
+                        if queued:  # the game's own setting failed: do not change Steam's alone
                             try:
-                                if combined is not None:
-                                    if not update_shortcut_launch_options(paths_local_p, entry.appid_u32, combined[0]):
-                                        raise RuntimeError(tr("add.steam_missing"))
-                                    options_written = True
-                                if managed_game is None:
-                                    return None
-                                if use_previous:
-                                    return use_previous_proton(managed_game.game_dir, previous_tool=before)
-                                return set_game_proton(
-                                    managed_game.game_dir, target_steam_tool, previous_tool=before,
-                                    launch_settings=combined,
-                                )
-                            except Exception:
-                                if not queued:
-                                    if before:
-                                        set_shortcut_proton(paths_local_p.config_vdf, entry.appid_u32, before)
-                                    else:
-                                        remove_compat_tool(paths_local_p.config_vdf, entry.appid_u32)
-                                if options_written and original_vdf_opts is not None:
-                                    update_shortcut_launch_options(paths_local_p, entry.appid_u32, original_vdf_opts)
-                                raise
-
-                        worker = SteamOpWorker(_do_steam, need_steam_closed=not queued)
-                        win._track_worker(worker)
-                        worker.status.connect(win.status_label.setText)
-
-                        def _st_ok(res: object) -> None:
-                            win._end_busy()
-                            if managed_game is not None and isinstance(res, StandaloneGame):
-                                managed_game.proton_name = res.proton_name
-                                managed_game.meta = res.meta
-                                managed_game.launch_options = res.launch_options
-                                managed_game.winedlloverrides = res.winedlloverrides
-                            active_proton_ref[0] = tool_id
-                            msg = tr("proton.updated", name=entry.app_name, tool=display_tool)
-                            if queued:
-                                msg = tr("vdf_queue.enqueued", name=entry.app_name)
-                                win._vdf_watch_tick()
-                            win._refresh_shortcuts()
-                            win.status_label.setText(msg)
-                            if dlg_alive():
-                                _set_proton_controls_enabled(True)
-                                _start_config_loader()
-                                _show_saved(msg)
-                                if combined is not None:
-                                    record_saved(combined)
-                                if after_saved is not None:
-                                    after_saved()
-
-                        def _st_err(err: str) -> None:
-                            win._end_busy()
-                            if queued:  # the game's own setting failed: do not change Steam's alone
-                                try:
-                                    win._vdf_queue.remove(queued_edit_id)
-                                except OSError as exc:
-                                    logging.warning("Could not take back the queued Proton change: %s", exc)
-                                win._update_vdf_queue_banner()
-                            if dlg_alive():
-                                _set_proton_controls_enabled(True)
-                                _start_config_loader()
-                                _set_saving(False)
-                            if not win._closing_pending:
-                                QMessageBox.critical(
-                                    dlg if dlg_alive() else win, __app_name__, tr("proton.error", err=err),
-                                )
-
-                        worker.finished_ok.connect(_st_ok)
-                        worker.failed.connect(_st_err)
-                        worker.start()
-
-                    def _cancel_steam_proton() -> None:
+                                win._vdf_queue.remove(queued_edit_id)
+                            except OSError as exc:
+                                logging.warning("Could not take back the queued Proton change: %s", exc)
+                            win._update_vdf_queue_banner()
                         if dlg_alive():
                             _set_proton_controls_enabled(True)
                             _start_config_loader()
                             _set_saving(False)
+                        if not win._closing_pending:
+                            QMessageBox.critical(
+                                dlg if dlg_alive() else win, __app_name__, tr("proton.error", err=err),
+                            )
 
-                    win._confirm_close_steam_async(
-                        _proceed_steam_proton,
-                        on_cancelled=_cancel_steam_proton,
-                        parent=dlg,
-                        alive_fn=dlg_alive,
-                    )
+                    worker.finished_ok.connect(_st_ok)
+                    worker.failed.connect(_st_err)
+                    worker.start()
 
-            def _proton_draft_changed() -> None:
-                if editor is not None:
-                    editor.set_proton(proton_kind(str(proton_combo.currentData() or ""))
-                                      or ("umu" if is_standalone else "valve"))
-                _update_apply()
+                def _cancel_steam_proton() -> None:
+                    if dlg_alive():
+                        _set_proton_controls_enabled(True)
+                        _start_config_loader()
+                        _set_saving(False)
 
-            proton_combo.currentIndexChanged.connect(_proton_draft_changed)
-            if btn_previous_proton is not None:
-                btn_previous_proton.clicked.connect(
-                    lambda: _on_proton_combo_activated(proton_combo.currentIndex(), use_previous=True)
+                win._confirm_close_steam_async(
+                    _proceed_steam_proton,
+                    on_cancelled=_cancel_steam_proton,
+                    parent=dlg,
+                    alive_fn=dlg_alive,
                 )
 
-        if btn_compat_migrate is not None and isinstance(obj, ShortcutEntry) and paths_snap is not None:
-            paths_local = paths_snap
-            appid = obj.appid_u32
+        def _proton_draft_changed() -> None:
+            if editor is not None:
+                editor.refresh_recommendations()
+            _update_apply()
 
-            def _on_compat_migrate_clicked() -> None:
-                st_now = str(compat_state_ref.get("state") or "missing")
-                raw_targets = compat_state_ref.get("targets")
-                targets_now: list[Path] = (
-                    [p for p in raw_targets if isinstance(p, Path)]
-                    if isinstance(raw_targets, list)
-                    else []
+        proton_combo.currentIndexChanged.connect(_proton_draft_changed)
+        if btn_previous_proton is not None:
+            btn_previous_proton.clicked.connect(
+                lambda: _on_proton_combo_activated(proton_combo.currentIndex(), use_previous=True)
+            )
+
+    if btn_compat_migrate is not None and isinstance(obj, ShortcutEntry) and paths_snap is not None:
+        paths_local = paths_snap
+        appid = obj.appid_u32
+
+        def _on_compat_migrate_clicked() -> None:
+            st_now = str(compat_state_ref.get("state") or "missing")
+            raw_targets = compat_state_ref.get("targets")
+            targets_now: list[Path] = (
+                [p for p in raw_targets if isinstance(p, Path)]
+                if isinstance(raw_targets, list)
+                else []
+            )
+            if st_now in ("microsd", "symlink"):
+                ans = QMessageBox.question(
+                    dlg,
+                    __app_name__,
+                    tr("configure.compat_restore_confirm", name=title_name),
                 )
-                if st_now in ("microsd", "symlink"):
-                    ans = QMessageBox.question(
-                        dlg,
-                        __app_name__,
-                        tr("configure.compat_restore_confirm", name=title_name),
-                    )
-                    if ans != QMessageBox.StandardButton.Yes:
-                        return
-                    op_mode = "restore"
-                    chosen_target: Path | None = None
-                elif st_now == "local" and targets_now:
-                    if len(targets_now) == 1:
-                        chosen_target = targets_now[0]
-                    else:
-                        items = [str(p) for p in targets_now]
-                        picked, ok = QInputDialog.getItem(
-                            dlg,
-                            __app_name__,
-                            tr("configure.compat_pick_target"),
-                            items,
-                            0,
-                            False,
-                        )
-                        if not ok or not picked:
-                            return
-                        chosen_target = Path(picked)
-                    ans = QMessageBox.question(
-                        dlg,
-                        __app_name__,
-                        tr("configure.compat_migrate_confirm", name=title_name, target=str(chosen_target)),
-                    )
-                    if ans != QMessageBox.StandardButton.Yes:
-                        return
-                    op_mode = "migrate"
+                if ans != QMessageBox.StandardButton.Yes:
+                    return
+                op_mode = "restore"
+                chosen_target: Path | None = None
+            elif st_now == "local" and targets_now:
+                if len(targets_now) == 1:
+                    chosen_target = targets_now[0]
                 else:
+                    items = [str(p) for p in targets_now]
+                    picked, ok = QInputDialog.getItem(
+                        dlg,
+                        __app_name__,
+                        tr("configure.compat_pick_target"),
+                        items,
+                        0,
+                        False,
+                    )
+                    if not ok or not picked:
+                        return
+                    chosen_target = Path(picked)
+                ans = QMessageBox.question(
+                    dlg,
+                    __app_name__,
+                    tr("configure.compat_migrate_confirm", name=title_name, target=str(chosen_target)),
+                )
+                if ans != QMessageBox.StandardButton.Yes:
                     return
+                op_mode = "migrate"
+            else:
+                return
 
-                if _is_wine_game_running():
-                    QMessageBox.warning(dlg, __app_name__, tr("cleanup.wine_running"))
-                    return
-                operation["migrating"] = True
-                btn_compat_migrate.setEnabled(False)
-                btn_close.setEnabled(False)
-                win._begin_busy()
+            if _is_wine_game_running():
+                QMessageBox.warning(dlg, __app_name__, tr("cleanup.wine_running"))
+                return
+            operation["migrating"] = True
+            btn_compat_migrate.setEnabled(False)
+            btn_close.setEnabled(False)
+            win._begin_busy()
 
-                class _CompatMigrateWorker(QThread):
-                    finished_ok = Signal(str)
-                    failed = Signal(str)
+            class _CompatMigrateWorker(QThread):
+                finished_ok = Signal(str)
+                failed = Signal(str)
 
-                    def run(self) -> None:
-                        try:
-                            if _is_wine_game_running():
-                                raise RuntimeError(tr("cleanup.wine_running"))
-                            if op_mode == "restore":
-                                restore_compatdata_from_microsd(paths_local, appid)
-                                self.finished_ok.emit(tr("configure.compat_restored", name=title_name))
-                            elif chosen_target is not None:
-                                migrate_compatdata_to_microsd(paths_local, appid, chosen_target)
-                                self.finished_ok.emit(tr("configure.compat_migrated", name=title_name))
-                        except Exception as exc:
-                            self.failed.emit(_format_worker_error(exc))
+                def run(self) -> None:
+                    try:
+                        if _is_wine_game_running():
+                            raise RuntimeError(tr("cleanup.wine_running"))
+                        if op_mode == "restore":
+                            restore_compatdata_from_microsd(paths_local, appid)
+                            self.finished_ok.emit(tr("configure.compat_restored", name=title_name))
+                        elif chosen_target is not None:
+                            migrate_compatdata_to_microsd(paths_local, appid, chosen_target)
+                            self.finished_ok.emit(tr("configure.compat_migrated", name=title_name))
+                    except Exception as exc:
+                        self.failed.emit(_format_worker_error(exc))
 
-                cm_worker = _CompatMigrateWorker()
-                win._track_worker(cm_worker)
+            cm_worker = _CompatMigrateWorker()
+            win._track_worker(cm_worker)
 
-                def _cm_ok(msg: str) -> None:
-                    operation["migrating"] = False
-                    win._end_busy()
-                    if dlg_alive():
-                        btn_close.setEnabled(True)
-                    win.status_label.setText(msg)
-                    if dlg_alive():
-                        _start_config_loader()
-                        QMessageBox.information(dlg, __app_name__, msg)
+            def _cm_ok(msg: str) -> None:
+                operation["migrating"] = False
+                win._end_busy()
+                if dlg_alive():
+                    btn_close.setEnabled(True)
+                win.status_label.setText(msg)
+                if dlg_alive():
+                    _start_config_loader()
+                    QMessageBox.information(dlg, __app_name__, msg)
 
-                def _cm_err(err: str) -> None:
-                    operation["migrating"] = False
-                    win._end_busy()
-                    if dlg_alive():
-                        btn_close.setEnabled(True)
-                    if dlg_alive():
-                        _start_config_loader()
-                    if not win._closing_pending:
-                        QMessageBox.critical(dlg if dlg_alive() else win, __app_name__, err)
+            def _cm_err(err: str) -> None:
+                operation["migrating"] = False
+                win._end_busy()
+                if dlg_alive():
+                    btn_close.setEnabled(True)
+                if dlg_alive():
+                    _start_config_loader()
+                if not win._closing_pending:
+                    QMessageBox.critical(dlg if dlg_alive() else win, __app_name__, err)
 
-                cm_worker.finished_ok.connect(_cm_ok)
-                cm_worker.failed.connect(_cm_err)
-                cm_worker.start()
+            cm_worker.finished_ok.connect(_cm_ok)
+            cm_worker.failed.connect(_cm_err)
+            cm_worker.start()
 
-            btn_compat_migrate.clicked.connect(_on_compat_migrate_clicked)
+        btn_compat_migrate.clicked.connect(_on_compat_migrate_clicked)
 
-        _start_config_loader()
+    _start_config_loader()
 
     btn_close = QPushButton(tr("configure.btn_close"))
     btn_close.clicked.connect(dlg.accept)

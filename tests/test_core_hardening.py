@@ -104,7 +104,7 @@ def test_proton_launcher_is_written_before_manifest(
     old.mkdir()
     launch_script = tmp_path / "launch.sh"
     launch_script.write_text(f"export PROTONPATH='{old}'\n", encoding="utf-8")
-    game = Mock(native_linux=False, proton_name="", meta={}, launch_script=launch_script)
+    game = Mock(proton_name="", meta={}, launch_script=launch_script)
     writes = Mock()
     monkeypatch.setattr(proton_policy, "newest_default_proton", lambda: new)
     monkeypatch.setattr(proton_policy, "refresh_integration_files", writes.launcher)

@@ -283,7 +283,7 @@ def _migrate_one(item: MigrationItem, journal: _Journal, lib: _lib.Library) -> S
     journal.data["games"].append(entry)
 
     # 1. Save snapshot before touching anything.
-    if game.prefix_dir.is_dir() and not game.native_linux:
+    if game.prefix_dir.is_dir():
         snap = save_sync.auto_snapshot(
             game.prefix_dir,
             game.name,
@@ -353,7 +353,7 @@ def _migrate_one(item: MigrationItem, journal: _Journal, lib: _lib.Library) -> S
         name=game.name,
         game_dir=new_game_dir,
         exe_path=rebase(game.exe_path),
-        prefix_dir=new_prefix if (moved_prefix or game.native_linux) else game.prefix_dir,
+        prefix_dir=new_prefix if moved_prefix else game.prefix_dir,
         proton_name=game.proton_name,
         steam_appid=game.steam_appid,
         winedlloverrides=game.winedlloverrides,
@@ -361,7 +361,6 @@ def _migrate_one(item: MigrationItem, journal: _Journal, lib: _lib.Library) -> S
         launch_script=rebase(game.launch_script),
         desktop_file=game.desktop_file,
         desktop_shortcut=game.desktop_shortcut,
-        native_linux=game.native_linux,
         cache_dir=new_cache if keep_new_cache else game.cache_dir,
         uid=uid,
         schema=2,

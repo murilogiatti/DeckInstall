@@ -93,7 +93,6 @@ def _install_v2_game(
         launch_script=gdir / "launch.sh",
         desktop_file=Path.home() / ".local" / "share" / "applications" / f"deckinstall-{slug}.desktop",
         desktop_shortcut=None,
-        native_linux=False,
         cache_dir=cache,
         uid=uid_val,
         schema=2,
@@ -605,7 +604,7 @@ def test_var_home_and_var_mnt_symlink_compatibility(tmp_path: Path) -> None:
     v1_game = SimpleNamespace(
         name="V1", game_dir=tmp_path / "g1", exe_path=tmp_path / "g1" / "g1.exe",
         prefix_dir=shared_pfx, launch_script=tmp_path / "g1" / "launch.sh",
-        desktop_file=tmp_path / "d1.desktop", desktop_shortcut=None, native_linux=False,
+        desktop_file=tmp_path / "d1.desktop", desktop_shortcut=None,
         cache_dir=None, schema=1,
     )
     v2_game = SimpleNamespace(prefix_dir=shared_pfx, schema=2)

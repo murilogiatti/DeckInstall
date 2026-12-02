@@ -39,13 +39,13 @@ def _protonpath(game: standalone.StandaloneGame) -> str:
 
 
 def test_default_game_uses_newest_and_moves_on_update(tmp_path: Path) -> None:
-    old = _proton("GE-Proton10-25")
+    old = _proton("UMU-Proton-10.0-25")
     game = _install(tmp_path, "Alpha")
     assert proton_policy.is_default(game)
     assert _protonpath(game) == str(old)
 
-    new = _proton("GE-Proton11-2")
-    pinned = _install(tmp_path, "Beta", proton="GE-Proton10-25")
+    new = _proton("UMU-Proton-11.0-2")
+    pinned = _install(tmp_path, "Beta", proton="UMU-Proton-10.0-25")
     assert proton_policy.retarget_default_games(previous_name=old.name) == 1
 
     reloaded = standalone.list_standalone_games()
@@ -55,12 +55,12 @@ def test_default_game_uses_newest_and_moves_on_update(tmp_path: Path) -> None:
     assert _protonpath(by_name["Beta"]) == str(old)  # pinned games stay put
     data = json.loads((game.game_dir / MANIFEST_V2).read_text(encoding="utf-8"))
     assert data["runtime"]["proton"] == {"mode": "default", "name": "", "previous": old.name}
-    assert pinned.proton_name == "GE-Proton10-25"
+    assert pinned.proton_name == "UMU-Proton-10.0-25"
 
 
 def test_use_previous_pins_and_back_to_default(tmp_path: Path) -> None:
-    old = _proton("GE-Proton10-25")
-    new = _proton("GE-Proton11-2")
+    old = _proton("GE-Proton11-14")
+    new = _proton("UMU-Proton-11.0-2")
     game = _install(tmp_path, "Alpha")
     assert proton_policy.effective_proton_name(game) == new.name
 
@@ -96,15 +96,15 @@ def test_runtime_update_moves_default_games_and_prunes(tmp_path: Path) -> None:
     for name in ("GE-Proton10-4", "GE-Proton10-25"):
         _proton(name)
     game = _install(tmp_path, "Alpha")
-    _proton("GE-Proton11-2")  # what ensure_umu_proton just installed
+    _proton("UMU-Proton-11.0-2")  # what ensure_umu_proton just installed
     worker = ui_workers.RuntimeUpdateWorker(paths=None)
     msg = worker._after_proton_update("GE-Proton10-25")
-    assert "GE-Proton11-2" in msg
-    assert _protonpath(standalone.list_standalone_games()[0]).endswith("GE-Proton11-2")
+    assert "UMU-Proton-11.0-2" in msg
+    assert _protonpath(standalone.list_standalone_games()[0]).endswith("UMU-Proton-11.0-2")
     # Without Steam paths the Steam mappings are unknown, so nothing is deleted.
     assert (runtime_manager.get_compat_tools_dir() / "GE-Proton10-4").is_dir()
     assert game.name == "Alpha"
-    assert worker._after_proton_update("GE-Proton11-2") == ""
+    assert worker._after_proton_update("UMU-Proton-11.0-2") == ""
 
 
 def test_runtime_update_retains_old_tools_for_review(tmp_path: Path) -> None:
@@ -112,24 +112,26 @@ def test_runtime_update_retains_old_tools_for_review(tmp_path: Path) -> None:
 
     from deckinstall import steam_vdf, ui_workers
 
-    for name in ("GE-Proton9-27", "GE-Proton10-4", "GE-Proton10-25", "GE-Proton11-2"):
+    for name in ("GE-Proton9-27", "GE-Proton10-4", "GE-Proton10-25", "UMU-Proton-11.0-2"):
         _proton(name)
     _install(tmp_path, "Alpha")
     usage = [SimpleNamespace(tool_name="GE-Proton9-27")]
     with mock.patch.object(steam_vdf, "list_compat_tool_usage", return_value=usage):
         msg = ui_workers.RuntimeUpdateWorker(paths=mock.Mock())._after_proton_update("GE-Proton10-25")
-    assert "GE-Proton11-2" in msg
+    assert "UMU-Proton-11.0-2" in msg
     left = sorted(p.name for p in runtime_manager.get_compat_tools_dir().iterdir())
-    assert left == ["GE-Proton10-25", "GE-Proton10-4", "GE-Proton11-2", "GE-Proton9-27"]
+    assert left == ["GE-Proton10-25", "GE-Proton10-4", "GE-Proton9-27", "UMU-Proton-11.0-2"]
 
 
-def test_umu_proton_is_the_default_and_ge_games_move_to_it(tmp_path: Path) -> None:
+def test_legacy_default_launcher_moves_from_ge_to_umu_proton(tmp_path: Path) -> None:
     """UMU-Proton wins over a GE-Proton already on disk; "Default" games baked with GE move to it at
     the next library load, GE kept as their previous version (one click back). Pinned games stay."""
     ge = _proton("GE-Proton11-14")
     game = _install(tmp_path, "Alpha")
     pinned = _install(tmp_path, "Beta", proton="GE-Proton11-14")
-    assert _protonpath(game) == str(ge)  # no UMU-Proton yet: the GE one already installed keeps games running
+    assert _protonpath(game) == "UMU-Proton"
+    script = game.launch_script.read_text(encoding="utf-8")
+    game.launch_script.write_text(script.replace("PROTONPATH=UMU-Proton", f"PROTONPATH={ge}"), encoding="utf-8")
 
     umu = _proton("UMU-Proton-11.0-2e-x86_64")
     older = _proton("UMU-Proton-10.0-4")
@@ -194,9 +196,9 @@ def test_remove_lists_every_user_proton_with_its_users_and_rollbacks(tmp_path: P
     from deckinstall import runtime_uninstall as ru
 
     ge = _proton("GE-Proton11-14")
-    game = _install(tmp_path, "Alpha")  # Default: on the GE one
+    game = _install(tmp_path, "Alpha", proton=ge.name)
     umu = _proton("UMU-Proton-11.0-2e-x86_64")
-    assert proton_policy.retarget_stale_default_games() == 1  # now on UMU, GE kept as previous
+    proton_policy.set_game_proton(game.game_dir, "")  # switch to UMU, keeping GE in the history
     other = runtime_manager.get_compat_tools_dir() / "GE-Proton11-12"  # e.g. from ProtonUp
     other.mkdir()
     (other / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
@@ -244,8 +246,8 @@ def test_retarget_skips_read_only_future_manifest(tmp_path: Path) -> None:
 
 
 def test_v1_manifest_round_trip_preserves_proton_history_and_loads_legacy(tmp_path: Path) -> None:
-    old = _proton("GE-Proton10-25")
-    new = _proton("GE-Proton11-2")
+    old = _proton("GE-Proton11-14")
+    new = _proton("UMU-Proton-11.0-2")
     game_dir = standalone.get_games_dir() / "LegacyV1"
     game_dir.mkdir(parents=True)
     exe = game_dir / "Game.exe"
@@ -269,7 +271,6 @@ def test_v1_manifest_round_trip_preserves_proton_history_and_loads_legacy(tmp_pa
         "launch_script": str(launch_script),
         "desktop_file": "",
         "desktop_shortcut": "",
-        "native_linux": False,
         "cache_dir": "",
     }, indent=2) + "\n", encoding="utf-8")
 

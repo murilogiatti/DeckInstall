@@ -28,7 +28,7 @@ class Target:
     steam_appid: int | None
     game_dir: Path | None
     mode: str  # "steam", "standalone" or "external"
-    proton: str  # "umu", "ge", "cachyos", "valve" or ""
+    proton: str  # "umu", "ge" or ""
     proton_dir: Path | None
     opts: str
     winedll: str
@@ -54,7 +54,7 @@ def gather(target: Target) -> Found:
 
     profile = hardware()
     current = parse_presets(target.opts)
-    presets = recommend(profile, target.proton)
+    presets = recommend(profile)
     upscalers = _game_upscalers(target)  # upscalers are OptiScaler's: suggested below, never a preset
     found = Found(presets={k: v for k, v in presets.items() if not current.get(k)})
     found.suggest_optiscaler = _optiscaler_helps(target, upscalers, profile.game_gpu(bool(current.get("prime"))))
@@ -155,7 +155,7 @@ def add_game_recommendations(
             add_fix(fix)
         if target.mode == "standalone" and found.umu_file:
             actions.addWidget(note_label(tr("rec.umu_automatic")))
-        elif found.umu_file and target.proton in ("umu", "ge", "cachyos") and target.steam_appid:
+        elif found.umu_file and target.proton in ("umu", "ge") and target.steam_appid:
             add_fix(Fix("env", f"UMU_ID=umu-{target.steam_appid}", "umu"))
         else:
             for fix in found.umu:
@@ -174,7 +174,7 @@ def add_game_recommendations(
             gpu = profile.game_gpu(bool(current.get("prime")))
             for name, button in preset_buttons.items():
                 button.setVisible(
-                    availability(name, gpu, profile, target.proton)[0] == OK and not current.get(name)
+                    availability(name, gpu, profile)[0] == OK and not current.get(name)
                 )
             card.setVisible(others > 0 or any(not b.isHidden() for b in preset_buttons.values()))
 

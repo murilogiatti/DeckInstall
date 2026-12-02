@@ -63,7 +63,6 @@ from ..ui_cards import (
     _dialog_guard,
     _dialog_parent,
     _format_worker_error,
-    _is_native_linux_game,
     _parse_launch_preset_state,
     _pick_file_async,
     _resolve_game_exe_path,
@@ -87,7 +86,7 @@ def run_exe_in_prefix_dialog(
         if not sel:
             return
         kind, obj = sel
-    if kind not in ("steam", "standalone") or _is_native_linux_game(kind, obj):
+    if kind not in ("steam", "standalone"):
         return
     if kind == "steam" and not win.paths:
         return
@@ -157,8 +156,6 @@ def open_winetricks_dialog(
         if not sel:
             return
         kind, obj = sel
-    if kind == "standalone" and bool(getattr(obj, "native_linux", False)):
-        return
     if kind == "steam" and not win.paths:
         return
 
@@ -346,7 +343,7 @@ def open_winetricks_dialog(
 
 def optiscaler_exe(win: MainWindow, kind: str, obj: object) -> Path | None:
     """The game executable OptiScaler goes next to, or None when the game has no usable folder."""
-    if _is_native_linux_game(kind, obj) or (kind == "steam" and not win.paths):
+    if kind == "steam" and not win.paths:
         return None
     managed = win._managed_library_game(obj) if isinstance(obj, ShortcutEntry) else None
     exe_path = managed.exe_path if managed is not None else _resolve_game_exe_path(kind, obj)

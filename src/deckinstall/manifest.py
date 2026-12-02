@@ -178,7 +178,6 @@ def _v1_fields(raw: dict[str, Any], game_dir: Path) -> dict[str, Any]:
         "launch_script": Path(_str(raw.get("launch_script")) or str(game_dir / "launch.sh")),
         "desktop_file": Path(df) if df else None,
         "desktop_shortcut": Path(ds) if ds else None,
-        "native_linux": bool(raw.get("native_linux", False)),
         "cache_dir": Path(cd) if cd else None,
         "meta": meta,
     }
@@ -238,7 +237,6 @@ def _v2_fields(raw: dict[str, Any], game_dir: Path, *, schema_version: int = SCH
         "launch_script": decode_path(script_raw, root) if script_raw else game_dir / "launch.sh",
         "desktop_file": desktop_files[0] if desktop_files else None,
         "desktop_shortcut": shortcuts[0] if shortcuts else None,
-        "native_linux": bool(game.get("native_linux", False)),
         "cache_dir": decode_path(cache_raw, root) if cache_raw else None,
         "meta": {
             "created_at": _str(raw.get("created_at")),
@@ -273,7 +271,7 @@ def read_manifest_fields(manifest_path: Path) -> dict[str, Any] | None:
 
     Keys: schema, uid, name, game_dir, exe_path, prefix_dir, proton_name, steam_appid,
     winedlloverrides, launch_options, launch_script, desktop_file, desktop_shortcut,
-    native_linux, cache_dir, meta. Bounds validation is left to the caller.
+    cache_dir, meta. Bounds validation is left to the caller.
     """
     try:
         raw = _read_json(manifest_path)
@@ -281,6 +279,10 @@ def read_manifest_fields(manifest_path: Path) -> dict[str, Any] | None:
             return None
         game_dir = manifest_path.parent.resolve()
         schema = raw.get("schema")
+        game = raw if schema is None else _section(raw, "game")
+        if game.get("native_linux") is True:
+            logging.warning("Ignoring unsupported native Linux game in manifest %s", manifest_path)
+            return None
         if schema == SCHEMA_VERSION:
             return _v2_fields(raw, game_dir, schema_version=SCHEMA_VERSION)
         if isinstance(schema, int) and not isinstance(schema, bool) and schema > SCHEMA_VERSION:
@@ -335,7 +337,6 @@ def build_manifest_v2(fields: dict[str, Any], library_root: Path | None) -> dict
         "game": {
             "dir": enc(game_dir),
             "exe": exe_rel,
-            "native_linux": bool(fields.get("native_linux", False)),
         },
         "source": source,
         "runtime": {

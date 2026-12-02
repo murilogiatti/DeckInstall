@@ -7,6 +7,8 @@ import hashlib
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 import deckinstall.external_actions as external_actions
 from deckinstall.external_actions import (
     build_steam_shortcut_payload,
@@ -98,9 +100,8 @@ def test_build_steam_shortcut_payload_direct_and_launcher_cmd(tmp_path: Path) ->
     assert via_launcher["enable_proton"] is False
 
     linux_ext, _ = _make_external_game(tmp_path / "linux_case", runner="linux")
-    linux_direct = build_steam_shortcut_payload(linux_ext)
-    assert linux_direct["enable_proton"] is False
-    assert linux_direct["launch_options"] is None
+    with pytest.raises(ValueError, match="Native Linux"):
+        build_steam_shortcut_payload(linux_ext)
 
 
 def test_import_external_saves_to_target_preserves_external_files(tmp_path: Path) -> None:

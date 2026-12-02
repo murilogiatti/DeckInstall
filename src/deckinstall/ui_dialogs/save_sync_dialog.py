@@ -154,7 +154,7 @@ def scan_external_save_targets(paths: SteamPaths | None, home: Path | None = Non
             logging.getLogger(__name__).warning("Steam save scan failed: %s", exc)
     try:
         for c in find_adoption_candidates(home=home, kinds=(HYDRA, UMU)):
-            if c.prefix_dir is not None and not c.native_linux and c.prefix_dir.is_dir():
+            if c.prefix_dir is not None and c.runner != "linux" and c.prefix_dir.is_dir():
                 out.append(SaveTarget(c.name, c.prefix_dir, c.game_dir, c.steam_appid, None, c.kind))
     except Exception as exc:
         logging.getLogger(__name__).warning("Hydra/UMU save scan failed: %s", exc)
@@ -205,10 +205,9 @@ def collect_save_targets(win: MainWindow) -> list[SaveTarget]:
     """Library, Steam shortcut and other-launcher games with a Wine prefix (first matching target wins)."""
     targets: list[SaveTarget] = []
     for sg in win._standalone_games:
-        if not sg.native_linux:
-            targets.append(
-                SaveTarget(sg.name, sg.prefix_dir, sg.game_dir, sg.steam_appid, game_log_dir(sg) / "run.log")
-            )
+        targets.append(
+            SaveTarget(sg.name, sg.prefix_dir, sg.game_dir, sg.steam_appid, game_log_dir(sg) / "run.log")
+        )
     if win.paths is not None:
         for entry in win._steam_shortcuts:
             compat = win.paths.compatdata_dir / str(entry.appid_u32)
@@ -1045,7 +1044,7 @@ def snapshot_origin_label(file_name: str) -> str:
 
 def offer_existing_saves(win: MainWindow, game: StandaloneGame) -> None:
     """Right after an install: offer the saves DeckInstall already has (snapshot or Ludusavi backup)."""
-    if game.native_linux or win._steam_busy or win._closing_pending:
+    if win._steam_busy or win._closing_pending:
         return
     parent = _dialog_parent(win)
     target = SaveTarget(game.name, game.prefix_dir, game.game_dir, game.steam_appid, game_log_dir(game) / "run.log")

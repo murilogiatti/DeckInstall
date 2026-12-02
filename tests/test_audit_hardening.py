@@ -52,7 +52,7 @@ def test_manifest_sanitizes_traversal_uid_and_desktop_paths(tmp_path: Path, monk
         "schema": 2,
         "id": "../../../escape",
         "name": "EvilGame",
-        "game": {"dir": "Games/EvilGame", "exe": "game.exe", "native_linux": False},
+        "game": {"dir": "Games/EvilGame", "exe": "game.exe"},
         "prefix": {"path": str(prefix_dir)},
         "cache": {"path": ""},
         "proton": {"name": "GE-Proton"},

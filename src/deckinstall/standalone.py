@@ -266,7 +266,6 @@ class StandaloneGame:
     launch_script: Path
     desktop_file: Path
     desktop_shortcut: Path | None = None
-    native_linux: bool = False
     cache_dir: Path | None = None
     uid: str = ""
     schema: int = 1
@@ -368,7 +367,7 @@ def _resolve_proton_path(proton_name: str) -> str:
         if newest:
             return str(newest[0])
         steam_root = find_steam_root()
-        proton = find_proton_binary(steam_root) if steam_root is not None else None
+        proton = find_proton_binary(steam_root, include_custom=False) if steam_root is not None else None
         return str(proton.parent) if proton is not None else "UMU-Proton"
     from .runtime_manager import get_compat_tools_dir
 
@@ -597,7 +596,6 @@ def _write_launch_script(
     proton_name: str,
     winedlloverrides: str,
     launch_options: str,
-    native_linux: bool = False,
     steam_appid: int | None = None,
     game_name: str = "",
     cache_dir: Path | None = None,
@@ -606,7 +604,7 @@ def _write_launch_script(
     log_dir: Path | None = None,
     hooks: tuple[str, str] = ("", ""),
 ) -> None:
-    """Generate an executable launch.sh script invoking umu-run or a native Linux binary.
+    """Generate an executable launch.sh script invoking umu-run.
 
     hooks: (before, after) shell commands the user set for this game; "" for none. A failing
     "before" command is logged and the game still starts; "after" runs even when the game failed.
@@ -614,9 +612,7 @@ def _write_launch_script(
     With log_dir, every run (from the app, Steam, the menu or the desktop) writes its output to
     log_dir/run.log, keeping the previous runs as run.1.log ... and the exit code.
     """
-    env_pairs, wrappers, game_args, effective_dll = _parse_launch_tokens(
-        launch_options, "" if native_linux else winedlloverrides
-    )
+    env_pairs, wrappers, game_args, effective_dll = _parse_launch_tokens(launch_options, winedlloverrides)
     user_env_keys = {k for k, _ in env_pairs}
 
     lines = [
@@ -629,33 +625,31 @@ def _write_launch_script(
         lines.extend(_log_lines(log_dir, game_name or exe_path.stem))
     lines.append(f"cd {shlex.quote(str(exe_path.parent))}")
 
-    if not native_linux:
-        proton_path = _resolve_proton_path(proton_name)
-        game_id, store = resolve_umu_game_id(
-            steam_appid,
-            store=store,
-            exe_path=exe_path,
-            game_title=game_name,
-            codename=codename,
-        )
-        lines.extend([
-            f"export WINEPREFIX={shlex.quote(str(prefix_dir))}",
-            f"export PROTONPATH={shlex.quote(proton_path)}",
-            f"export GAMEID={shlex.quote(game_id)}",
-            f"export STORE={shlex.quote(store)}",
-        ])
-        if effective_dll:
-            lines.append(f"export WINEDLLOVERRIDES={shlex.quote(effective_dll)}")
+    proton_path = _resolve_proton_path(proton_name)
+    game_id, store = resolve_umu_game_id(
+        steam_appid,
+        store=store,
+        exe_path=exe_path,
+        game_title=game_name,
+        codename=codename,
+    )
+    lines.extend([
+        f"export WINEPREFIX={shlex.quote(str(prefix_dir))}",
+        f"export PROTONPATH={shlex.quote(proton_path)}",
+        f"export GAMEID={shlex.quote(game_id)}",
+        f"export STORE={shlex.quote(store)}",
+    ])
+    if effective_dll:
+        lines.append(f"export WINEDLLOVERRIDES={shlex.quote(effective_dll)}")
 
     seen_keys = {"WINEPREFIX", "PROTONPATH", "GAMEID", "STORE", "WINEDLLOVERRIDES"}
-    if not native_linux:
-        lines.extend(_umu_env_lines(exe_path, log_dir, user_env_keys))
+    lines.extend(_umu_env_lines(exe_path, log_dir, user_env_keys))
     if cache_dir is not None and not cache_dir.is_symlink():
         dxvk_cache = cache_dir / "dxvk"
         mesa_cache = cache_dir / "mesa"
         dxvk_cache.mkdir(parents=True, exist_ok=True)
         mesa_cache.mkdir(parents=True, exist_ok=True)
-        if not native_linux and "DXVK_STATE_CACHE_PATH" not in user_env_keys:
+        if "DXVK_STATE_CACHE_PATH" not in user_env_keys:
             lines.append(f"export DXVK_STATE_CACHE_PATH={shlex.quote(str(dxvk_cache))}")
             seen_keys.add("DXVK_STATE_CACHE_PATH")
         if "MESA_SHADER_CACHE_DIR" not in user_env_keys:
@@ -669,11 +663,10 @@ def _write_launch_script(
         lines.append(f"export {key}={shlex.quote(val)}")
 
     cmd_parts = [shlex.quote(w) for w in wrappers]
-    if not native_linux:
-        from .runtime_manager import find_system_umu_run
+    from .runtime_manager import find_system_umu_run
 
-        umu_bin = find_system_umu_run() or UMU_RUN_PATH
-        cmd_parts.append(shlex.quote(str(umu_bin)))
+    umu_bin = find_system_umu_run() or UMU_RUN_PATH
+    cmd_parts.append(shlex.quote(str(umu_bin)))
     cmd_parts.append(shlex.quote(str(exe_path)))
     cmd_parts.extend(game_args)
     command = " ".join(cmd_parts)
@@ -687,12 +680,9 @@ def _write_launch_script(
         shown = command
         lines.append("printf '== DeckInstall: command: %s\\n' " + shlex.quote(shown))
         header_keys = set(seen_keys)
-        if native_linux:
-            header_keys -= {"WINEPREFIX", "PROTONPATH", "GAMEID", "STORE", "WINEDLLOVERRIDES"}
-        else:
-            header_keys |= {
-                "STEAM_COMPAT_LIBRARY_PATHS", "PROTON_LOG_DIR", "UMU_RUNTIME_UPDATE", "PROTON_LOCAL_SHADER_CACHE",
-            }
+        header_keys |= {
+            "STEAM_COMPAT_LIBRARY_PATHS", "PROTON_LOG_DIR", "UMU_RUNTIME_UPDATE", "PROTON_LOCAL_SHADER_CACHE",
+        }
         lines.append(_env_header_line(header_keys))
         pre, post = hooks
         if pre:
@@ -885,7 +875,6 @@ def _write_game_launcher(game: StandaloneGame) -> None:
         game.proton_name,
         game.winedlloverrides,
         game.launch_options,
-        native_linux=game.native_linux,
         steam_appid=game.steam_appid,
         game_name=game.name,
         cache_dir=game.cache_dir,
@@ -1383,15 +1372,12 @@ def _game_fields(game: StandaloneGame) -> dict[str, Any]:
         "launch_script": game.launch_script,
         "desktop_file": game.desktop_file if game.desktop_file.is_file() else None,
         "desktop_shortcut": game.desktop_shortcut,
-        "native_linux": game.native_linux,
         "cache_dir": game.cache_dir,
         "meta": game.meta,
     }
 
 
 def _startup_wm_class(game: StandaloneGame) -> str:
-    if game.native_linux:
-        return game.exe_path.name
     if game.steam_appid and game.steam_appid > 0:
         return f"steam_app_{game.steam_appid}"
     return "steam_app_0"
@@ -1516,9 +1502,8 @@ def change_standalone_exe(game_dir: Path, new_exe: Path) -> StandaloneGame:
         )
     if not new_exe.is_file() or not is_within(new_exe, game.game_dir, strict=True):
         raise ValueError(f"The executable must be a file inside the game folder: {new_exe}")
-    native = is_native_linux_exe(new_exe)
-    if native != game.native_linux:
-        raise ValueError("Switching between a Windows and a Linux executable needs a new install.")
+    if is_native_linux_exe(new_exe):
+        raise ValueError("Native Linux executables are not supported.")
     game.exe_path = new_exe
     refresh_integration_files(game)
     _write_manifest(game)
@@ -1545,7 +1530,6 @@ def _write_manifest(game: StandaloneGame) -> Path:
         "launch_script": str(game.launch_script),
         "desktop_file": str(game.desktop_file),
         "desktop_shortcut": str(game.desktop_shortcut) if game.desktop_shortcut else "",
-        "native_linux": bool(game.native_linux),
         "cache_dir": str(game.cache_dir) if game.cache_dir else "",
     }
     proton_mode = str(game.meta.get("proton_mode") or "").strip()
@@ -1626,7 +1610,6 @@ def install_standalone_game(
     create_menu_shortcut: bool = True,
     create_desktop_shortcut: bool = False,
     keep_in_place: bool = False,
-    native_linux: bool = False,
     single_exe_only: bool = False,
     source: dict[str, Any] | None = None,
     library: Library | None = None,
@@ -1722,11 +1705,10 @@ def install_standalone_game(
     prefix_dir = _choose_prefix_dir(
         target_game_dir, prefixes_dir, keep_in_place, uid=uid if library is not None else ""
     )
-    if not native_linux:
-        prefixes_dir.mkdir(parents=True, exist_ok=True)
-        if prefix_dir.is_symlink():
-            prefix_dir.unlink()
-        prefix_dir.mkdir(parents=True, exist_ok=True)
+    prefixes_dir.mkdir(parents=True, exist_ok=True)
+    if prefix_dir.is_symlink():
+        prefix_dir.unlink()
+    prefix_dir.mkdir(parents=True, exist_ok=True)
 
     if steam_appid is None:
         steam_appid = detect_steam_appid(target_game_dir)
@@ -1750,15 +1732,13 @@ def install_standalone_game(
 
     cache_dir = caches_dir / uid if caches_dir is not None else get_game_cache_dir(target_game_dir)
     source_meta = dict(source or {})
-    emulator = ""
-    if not native_linux:
-        emulator, emu_overrides = detect_steam_emulator(target_exe_path, target_game_dir)
-        if emu_overrides:
-            winedlloverrides = merge_dll_overrides(winedlloverrides, emu_overrides)
-        gog_id = gog_product_id(target_game_dir)
-        if gog_id and not source_meta.get("store"):
-            source_meta["store"] = "gog"
-            source_meta["codename"] = gog_id
+    emulator, emu_overrides = detect_steam_emulator(target_exe_path, target_game_dir)
+    if emu_overrides:
+        winedlloverrides = merge_dll_overrides(winedlloverrides, emu_overrides)
+    gog_id = gog_product_id(target_game_dir)
+    if gog_id and not source_meta.get("store"):
+        source_meta["store"] = "gog"
+        source_meta["codename"] = gog_id
     icons: list[Path] = []
     if (
         resolved_icon is not None
@@ -1771,21 +1751,20 @@ def install_standalone_game(
         game_dir=target_game_dir,
         exe_path=target_exe_path,
         prefix_dir=prefix_dir,
-        proton_name="" if native_linux else proton_name.strip(),
+        proton_name=proton_name.strip(),
         steam_appid=steam_appid,
-        winedlloverrides="" if native_linux else winedlloverrides.strip(),
+        winedlloverrides=winedlloverrides.strip(),
         launch_options=launch_options.strip(),
         launch_script=launch_script,
         desktop_file=desktop_file,
         desktop_shortcut=desktop_shortcut,
-        native_linux=native_linux,
         cache_dir=cache_dir,
         uid=uid,
         schema=2,
         meta={
             "created_at": created_at or now_iso(),
             "source": source_meta,
-            "proton_mode": "pinned" if (proton_name.strip() and not native_linux) else "default",
+            "proton_mode": "pinned" if proton_name.strip() else "default",
             "prefix_location": prefix_location,
             "icons": icons,
             **({"emulator": emulator} if emulator else {}),
@@ -1883,7 +1862,6 @@ def _load_manifest(manifest_path: Path) -> StandaloneGame | None:
             launch_script=launch_script,
             desktop_file=desktop_file,
             desktop_shortcut=desktop_shortcut,
-            native_linux=bool(fields["native_linux"]),
             cache_dir=cache_dir,
             uid=safe_uid,
             schema=int(fields["schema"]),
@@ -2221,9 +2199,9 @@ def update_standalone_launch_options(
             f"Game {game.name} uses a newer manifest schema; update DeckInstall before modifying it"
         )
 
-    game.winedlloverrides = "" if game.native_linux else winedlloverrides.strip()
+    game.winedlloverrides = winedlloverrides.strip()
     game.launch_options = launch_options.strip()
-    if not game.native_linux and proton_name.strip():
+    if proton_name.strip():
         game.proton_name = proton_name.strip()
     if game.cache_dir is None:
         game.cache_dir = get_game_cache_dir(game.game_dir)
@@ -2671,7 +2649,7 @@ def import_standalone_to_steam(
 
     manifest = game.game_dir / MANIFEST_V2
     tracked = [paths.shortcuts_vdf, paths.config_vdf]
-    link_prefix = game.schema >= 2 and not game.native_linux
+    link_prefix = game.schema >= 2
     if link_prefix:
         tracked.append(manifest)
     with ExitStack() as locks, ExitStack() as rollback:
@@ -2692,16 +2670,16 @@ def import_standalone_to_steam(
             start_dir=game.exe_path.parent,
             icon_path=resolved_icon,
             launch_options=steam_launch or None,
-            enable_proton=not game.native_linux,
+            enable_proton=True,
             match_existing_name=match_existing_name,
             keep_matching_appid=True,
         )
         target_tool = compat_tool.strip() or game.proton_name.strip()
-        if target_tool and not game.native_linux:
+        if target_tool:
             set_shortcut_proton(paths.config_vdf, appid_u32, target_tool)
 
         target_compat = paths.compatdata_dir / str(appid_u32)
-        if not game.native_linux and game.prefix_dir.is_symlink():
+        if game.prefix_dir.is_symlink():
             raise ValueError(f"Refusing to import a symlinked source prefix: {game.prefix_dir}")
         if link_prefix:
             backup = None
@@ -2736,7 +2714,7 @@ def import_standalone_to_steam(
             game.meta["steam"] = steam_meta
             game.meta["mode"] = "steam"
             _write_manifest(game)
-        elif not game.native_linux and game.prefix_dir.is_dir():
+        elif game.prefix_dir.is_dir():
             _copy_import_prefix(game.prefix_dir, target_compat)
 
         rollback.pop_all()
@@ -2796,11 +2774,7 @@ def add_installed_game_to_steam(paths: SteamPaths, game_dir: Path, uid: str) -> 
                 ):
                     raise RuntimeError(f"Could not update existing Steam shortcut {entry.appid_u32}")
             appid = next(iter(existing))
-            if (
-                not game.native_linux
-                and not game.prefix_dir.is_symlink()
-                and not is_win32_prefix(game.prefix_dir)
-            ):
+            if not game.prefix_dir.is_symlink() and not is_win32_prefix(game.prefix_dir):
                 compat = paths.compatdata_dir / str(appid)
                 compat_missing = not compat.exists() and not compat.is_symlink()
                 compat_empty = compat.is_dir() and not compat.is_symlink() and not any(compat.iterdir())
@@ -2831,13 +2805,12 @@ def add_installed_game_to_steam(paths: SteamPaths, game_dir: Path, uid: str) -> 
         had_link = compat.is_symlink()
         pfx_link = game.prefix_dir / "pfx"
         had_pfx = pfx_link.exists() or pfx_link.is_symlink()
-        if not game.native_linux:
-            if game.prefix_dir.is_symlink() or is_win32_prefix(game.prefix_dir):
-                raise ValueError(f"Unsupported game prefix: {game.prefix_dir}")
-            if (compat.exists() or had_link) and not (
-                had_link and symlink_points_to(compat, game.prefix_dir)
-            ):
-                raise ValueError(f"Steam compatdata {appid} already contains a different prefix")
+        if game.prefix_dir.is_symlink() or is_win32_prefix(game.prefix_dir):
+            raise ValueError(f"Unsupported game prefix: {game.prefix_dir}")
+        if (compat.exists() or had_link) and not (
+            had_link and symlink_points_to(compat, game.prefix_dir)
+        ):
+            raise ValueError(f"Steam compatdata {appid} already contains a different prefix")
 
         before = {path: path.read_bytes() if path.is_file() else None for path in tracked}
         try:

@@ -1,4 +1,4 @@
-"""Proton in batch: one list (DeckInstall games + Steam shortcuts), always the newest GE-Proton."""
+"""Batch Proton selection for DeckInstall games and Steam shortcuts."""
 
 from __future__ import annotations
 
@@ -31,21 +31,21 @@ def _shortcut(appid: int, name: str, exe: str) -> ShortcutEntry:
 
 
 def test_rows_mark_default_games_newest_and_pinned_ones_outdated(tmp_path: Path) -> None:
-    _tool("GE-Proton11-1")
-    _tool("GE-Proton11-2")
+    _tool("UMU-Proton-11.0-1")
+    _tool("UMU-Proton-11.0-2")
     alpha = _install(tmp_path, "Alpha")
     beta = _install(tmp_path, "Beta")
-    proton_policy.set_game_proton(beta.game_dir, "GE-Proton11-1")
+    proton_policy.set_game_proton(beta.game_dir, "UMU-Proton-11.0-1")
     rows, orphans, newest = pbd.collect_rows(None)
-    assert newest == "GE-Proton11-2" and orphans == []
+    assert newest == "UMU-Proton-11.0-2" and orphans == []
     by_name = {r.name: r for r in rows}
-    assert by_name["Alpha"].newest and by_name["Alpha"].current == "GE-Proton11-2"
-    assert not by_name["Beta"].newest and by_name["Beta"].current == "GE-Proton11-1"
+    assert by_name["Alpha"].newest and by_name["Alpha"].current == "UMU-Proton-11.0-2"
+    assert not by_name["Beta"].newest and by_name["Beta"].current == "UMU-Proton-11.0-1"
     assert by_name["Alpha"].game_dir == alpha.game_dir
 
 
 def test_steam_shortcuts_owned_by_a_game_are_not_listed_twice(tmp_path: Path) -> None:
-    _tool("GE-Proton11-2")
+    _tool("UMU-Proton-11.0-2")
     game = _install(tmp_path, "Alpha")
     paths = mock.Mock()
     shortcuts = [
@@ -70,30 +70,30 @@ def test_steam_shortcuts_owned_by_a_game_are_not_listed_twice(tmp_path: Path) ->
 
 
 def test_update_downloads_a_newer_ge_proton_and_moves_default_games(tmp_path: Path) -> None:
-    _tool("GE-Proton11-1")
+    _tool("UMU-Proton-11.0-1")
     _install(tmp_path, "Alpha")
 
     def _download(force_update: bool = False, progress_cb=None) -> Path:  # noqa: ANN001
-        _tool("GE-Proton11-2")
-        return runtime_manager.get_compat_tools_dir() / "GE-Proton11-2"
+        _tool("UMU-Proton-11.0-2")
+        return runtime_manager.get_compat_tools_dir() / "UMU-Proton-11.0-2"
 
-    info = {"umu_proton": {"installed": "GE-Proton11-1", "latest": "GE-Proton11-2", "update_available": True}}
+    info = {"umu_proton": {"installed": "UMU-Proton-11.0-1", "latest": "UMU-Proton-11.0-2", "update_available": True}}
     with (
         mock.patch.object(pbd, "check_runtime_updates", return_value=info),
         mock.patch.object(pbd, "ensure_umu_proton", side_effect=_download) as dl,
         mock.patch.object(pbd, "retarget_default_games", return_value=1) as retarget,
     ):
-        assert pbd.ensure_newest_default_proton() == "GE-Proton11-2"
+        assert pbd.ensure_newest_default_proton() == "UMU-Proton-11.0-2"
     assert dl.call_args.kwargs["force_update"] is True
-    retarget.assert_called_once_with("GE-Proton11-1")
+    retarget.assert_called_once_with("UMU-Proton-11.0-1")
 
 
 def test_up_to_date_ge_proton_is_not_downloaded(tmp_path: Path) -> None:
-    _tool("GE-Proton11-2")
-    info = {"umu_proton": {"installed": "GE-Proton11-2", "latest": "GE-Proton11-2", "update_available": False}}
+    _tool("UMU-Proton-11.0-2")
+    info = {"umu_proton": {"installed": "UMU-Proton-11.0-2", "latest": "UMU-Proton-11.0-2", "update_available": False}}
     with (
         mock.patch.object(pbd, "check_runtime_updates", return_value=info),
         mock.patch.object(pbd, "ensure_umu_proton") as dl,
     ):
-        assert pbd.ensure_newest_default_proton() == "GE-Proton11-2"
+        assert pbd.ensure_newest_default_proton() == "UMU-Proton-11.0-2"
     dl.assert_not_called()

@@ -227,12 +227,12 @@ def test_bulk_proton_steamos_defaults_no_download_confirm_and_single_row_update(
     assert reloaded[game_b.name].proton_name == ""
 
     # ensure_newest_default_proton(retarget_defaults=False) does not invoke global retargeting.
-    _make_tool("GE-Proton11-1")
+    _make_tool("UMU-Proton-11.0-1")
     with (
         mock.patch.object(pbd, "check_runtime_updates", return_value={"umu_proton": {"update_available": False, "installed": True}}),
         mock.patch.object(pbd, "retarget_default_games") as m_retarget,
     ):
-        assert pbd.ensure_newest_default_proton(retarget_defaults=False) == "GE-Proton11-1"
+        assert pbd.ensure_newest_default_proton(retarget_defaults=False) == "UMU-Proton-11.0-1"
         m_retarget.assert_not_called()
 
 
@@ -273,16 +273,16 @@ def test_resolve_standalone_proton_fallback_does_not_pin_default_games(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _home(tmp_path, monkeypatch)
-    ge = _make_tool("GE-Proton11-5")
+    umu = _make_tool("UMU-Proton-11.0-5")
     default_game = _install_game(tmp_path, "DefGame", proton_name="")
     resolved_dir, fallback_pin = standalone.resolve_standalone_proton_fallback(default_game)
-    assert resolved_dir == ge
+    assert resolved_dir == umu
     assert fallback_pin is None
 
     pinned_missing = _install_game(tmp_path, "PinGame", proton_name="GE-Proton9-99")
     resolved_dir2, fallback_pin2 = standalone.resolve_standalone_proton_fallback(pinned_missing)
-    assert resolved_dir2 == ge
-    assert fallback_pin2 == "GE-Proton11-5"
+    assert resolved_dir2 == umu
+    assert fallback_pin2 == umu.name
 
 
 def test_system_mangohud_and_symlinked_uninstall_mangohud(
@@ -393,7 +393,7 @@ def test_runtime_update_isolates_optiscaler_and_maint_health_counts_external_lib
     umu_dir = rm.get_umu_dir()
     umu_dir.mkdir(parents=True)
     (umu_dir / "umu-run").write_bytes(b"U" * 100)
-    ge = _make_tool("GE-Proton11-2")
+    umu = _make_tool("UMU-Proton-11.0-2")
     opti = rm.get_optiscaler_dir()
     opti.mkdir(parents=True)
     (opti / "OptiScaler.dll").write_bytes(b"D" * 50)
@@ -416,7 +416,7 @@ def test_runtime_update_isolates_optiscaler_and_maint_health_counts_external_lib
             "check_runtime_updates",
             return_value={
                 "umu": {"installed": "0.1", "latest": "0.1", "update_available": False, "installed_path": str(umu_dir / "umu-run")},
-                "umu_proton": {"installed": "GE-Proton11-2", "latest": "GE-Proton11-2", "update_available": False, "installed_path": str(ge)},
+                "umu_proton": {"installed": umu.name, "latest": umu.name, "update_available": False, "installed_path": str(umu)},
             },
         ),
         mock.patch.object(ui_workers, "ensure_optiscaler", side_effect=RuntimeError("opti github 503")),
@@ -457,7 +457,7 @@ def test_run_exe_in_prefix_worker_fails_on_nonzero_and_steam_fallback(
     ):
         rm.run_exe_in_prefix(exe, pfx, allow_download=False)
 
-    # With umu-run present and no GE-Proton, falls back to official Steam Proton dir.
+    # With umu-run present and no UMU-Proton, falls back to official Steam Proton dir.
     umu_dir = rm.get_umu_dir()
     umu_dir.mkdir(parents=True)
     (umu_dir / "umu-run").write_text("#!/bin/sh\n", encoding="utf-8")

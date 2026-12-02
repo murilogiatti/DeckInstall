@@ -150,7 +150,7 @@ def plan_relocation(game: StandaloneGame, target: Library) -> RelocatePlan:
     internal_caches = internal_root / _lib.CACHES
 
     prefix = game.prefix_dir
-    if not game.native_linux and prefix.is_dir() and not is_within(prefix, gd):
+    if prefix.is_dir() and not is_within(prefix, gd):
         if _managed(prefix, _lib.PREFIXES, gd) and not is_within(prefix, target.prefixes_dir):
             if not target.unix_fs:
                 warnings.append(W_PREFIX_STAYS)

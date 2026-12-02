@@ -191,7 +191,7 @@ def plan_uninstall(game: StandaloneGame) -> UninstallPlan:
         items.append(game_item)
 
     pfx = game.prefix_dir
-    if not game.native_linux and (pfx.is_dir() or pfx.is_symlink()):
+    if pfx.is_dir() or pfx.is_symlink():
         prefix_item = UninstallItem(PREFIX, [pfx])
         if pfx.is_symlink():
             prefix_item.checked, prefix_item.locked, prefix_item.reason = False, True, REASON_SYMLINK
