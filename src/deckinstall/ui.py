@@ -1300,8 +1300,9 @@ class MainWindow(QMainWindow):
     def _offer_runtime_game_update(
         self, proton: str = "", *, optiscaler: str = "", on_done: Callable[[], None] | None = None,
     ) -> None:
-        """Offer to move games to the new Proton/OptiScaler, then to review old versions; on_done
-        runs after the last of these (whatever the answers)."""
+        """Open the bulk Proton/OptiScaler dialogs only when a game is left behind (pinned to an older
+        Proton, or holding an older OptiScaler copy), then review old versions; on_done runs after
+        the last of these (whatever the answers)."""
         def _review_old_versions() -> None:
             if proton and not self._closing_pending:
                 from .ui_maintenance import offer_maintenance_review
@@ -1313,21 +1314,19 @@ class MainWindow(QMainWindow):
         def _offer_optiscaler() -> None:
             if self._closing_pending:
                 return
-            if optiscaler and QMessageBox.question(
-                _dialog_parent(self), __app_name__, tr("runtime.offer_optiscaler"),
-            ) == QMessageBox.StandardButton.Yes:
+            if optiscaler:
                 from .ui_dialogs.optiscaler_bulk_dialog import bulk_optiscaler_dialog
 
-                bulk_optiscaler_dialog(self, target_version=optiscaler, on_close=_review_old_versions)
+                bulk_optiscaler_dialog(
+                    self, target_version=optiscaler, on_close=_review_old_versions, quiet_if_current=True,
+                )
             else:
                 _review_old_versions()
 
         if self._closing_pending:
             return
-        if proton and QMessageBox.question(
-            _dialog_parent(self), __app_name__, tr("runtime.offer_proton", name=proton),
-        ) == QMessageBox.StandardButton.Yes:
-            bulk_proton_dialog(self, preferred_tool=proton, on_close=_offer_optiscaler)
+        if proton:
+            bulk_proton_dialog(self, preferred_tool=proton, on_close=_offer_optiscaler, only_if_pinned=True)
         else:
             _offer_optiscaler()
 

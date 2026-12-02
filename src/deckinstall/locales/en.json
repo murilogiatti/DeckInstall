@@ -836,8 +836,6 @@
   "uninstall.leftovers_intro": "These files and folders are still on disk after removing {name}. Select what to delete. Before deleting game files or a prefix, DeckInstall tries to back up the saves.",
   "library.size_unavailable": "Unavailable",
   "library.size_hint": "Size of files in the game folder, excluding symbolic links.",
-  "runtime.offer_proton": "Apply {name} to selected games? Games set to Default already follow the newest Proton.",
-  "runtime.offer_optiscaler": "Review games with OptiScaler installed and update their copies?",
   "runtime.uninstall_pinned": "A library game uses this compatibility tool. Select another version for the game before removing it.",
   "launch.dll_hint": "Use a mod's or tool's own DLL. Follow its instructions so the game can still start. DeckInstall sets WINEDLLOVERRIDES (e.g. dxgi=n,b).",
   "launch.raw_hint": "Shows the command that will run. In Steam, %command% is the game's original launch command.",

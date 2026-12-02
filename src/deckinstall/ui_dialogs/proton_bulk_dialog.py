@@ -239,8 +239,13 @@ class _ApplyWorker(QThread):
 
 def bulk_proton_dialog(
     win: MainWindow, *, preferred_tool: str = "", on_close: Callable[[], None] | None = None,
+    only_if_pinned: bool = False,
 ) -> None:
-    """Open the batch Proton dialog (load off the UI thread)."""
+    """Open the batch Proton dialog (load off the UI thread).
+
+    only_if_pinned (after a Proton update): open only when a game is pinned to an older Proton,
+    and say nothing otherwise; games on Default already follow the newest one.
+    """
     if getattr(win, "_bulk_proton_loading", False):
         return
     win._bulk_proton_loading = True  # type: ignore[attr-defined]
@@ -254,7 +259,10 @@ def bulk_proton_dialog(
         if win._closing_pending or not isinstance(res, tuple) or len(res) != 4:
             return
         rows, orphans, newest, target_info = res
-        if not rows and not orphans:
+        if only_if_pinned:
+            if any(not row.newest for row in rows):
+                _show(win, rows, orphans, newest, target_info, preferred_tool=preferred_tool)
+        elif not rows and not orphans:
             QMessageBox.information(_dialog_parent(win), __app_name__, tr("proton_bulk.empty"))
         else:
             _show(win, rows, orphans, newest, target_info, preferred_tool=preferred_tool)

@@ -266,9 +266,13 @@ def _outcome_line(o: BulkOutcome) -> str:
 
 def bulk_optiscaler_dialog(
     win: MainWindow, *, target_version: str = "", cleanup_only: bool = False,
-    on_close: Callable[[], None] | None = None,
+    on_close: Callable[[], None] | None = None, quiet_if_current: bool = False,
 ) -> None:
-    """Scan DeckInstall games in the background, then open the bulk OptiScaler dialog."""
+    """Scan DeckInstall games in the background, then open the bulk OptiScaler dialog.
+
+    quiet_if_current (after an OptiScaler update): open only when a game holds a copy other than
+    target_version, and say nothing otherwise.
+    """
     if hasattr(win, "act_bulk_optiscaler"):
         win.act_bulk_optiscaler.setEnabled(False)
     win.status_label.setText(tr("optiscaler_bulk.scanning"))
@@ -285,7 +289,13 @@ def bulk_optiscaler_dialog(
         filtered = rows if isinstance(rows, list) else []
         if target_version or cleanup_only:
             filtered = [row for row in filtered if row[1].installed_state is not None]
-        if not filtered:
+        if quiet_if_current:
+            if any(
+                (state := row[1].installed_state) is not None and state.version != target_version
+                for row in filtered
+            ):
+                _show(win, filtered, target_version=target_version, cleanup_only=cleanup_only)
+        elif not filtered:
             QMessageBox.information(_dialog_parent(win), __app_name__, tr("proton_games.empty"))
         else:
             _show(win, filtered, target_version=target_version, cleanup_only=cleanup_only)

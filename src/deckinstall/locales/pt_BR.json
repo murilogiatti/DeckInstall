@@ -836,8 +836,6 @@
   "uninstall.leftovers_intro": "Estes arquivos e pastas ficaram no disco após a remoção de {name}. Marque o que deseja apagar. Antes de apagar arquivos do jogo ou um prefixo, o DeckInstall tenta copiar os saves.",
   "library.size_unavailable": "Indisponível",
   "library.size_hint": "Tamanho dos arquivos da pasta do jogo, sem contar os links simbólicos.",
-  "runtime.offer_proton": "Aplicar {name} aos jogos selecionados? Jogos em Padrão já acompanham o Proton mais recente.",
-  "runtime.offer_optiscaler": "Revisar jogos com OptiScaler instalado e atualizar suas cópias?",
   "runtime.uninstall_pinned": "Um jogo da biblioteca usa essa ferramenta. Selecione outra versão para o jogo antes de removê-la.",
   "launch.dll_hint": "Use a DLL do próprio mod ou ferramenta. Siga as instruções para evitar problemas ao abrir o jogo. O DeckInstall define WINEDLLOVERRIDES (ex.: dxgi=n,b).",
   "launch.raw_hint": "Mostra o comando que será executado. Na Steam, %command% é o comando original para abrir o jogo.",
