@@ -282,6 +282,33 @@ def _find_child_ci(parent: Path, name_lower: str) -> Path | None:
     return None
 
 
+def _ci_path(base: Path, parts: tuple[str, ...], *, match_file: bool = False) -> tuple[str, ...]:
+    """Reuse existing directory (and optionally file) names that differ only in case."""
+    cur, out = base, []
+    for part in parts[:-1]:
+        exact = cur / part
+        found = (
+            _find_child_ci(cur, part.lower())
+            if not (exact.is_dir() and not exact.is_symlink())
+            else None
+        )
+        name = found.name if found is not None else part
+        out.append(name)
+        cur = cur / name
+    leaf = parts[-1]
+    exact_leaf = cur / leaf
+    if match_file and not (exact_leaf.exists() or exact_leaf.is_symlink()) and cur.is_dir() and not cur.is_symlink():
+        leaf_low = leaf.lower()
+        try:
+            for child in sorted(cur.iterdir()):
+                if not child.is_symlink() and child.is_file() and child.name.lower() == leaf_low:
+                    leaf = child.name
+                    break
+        except OSError:
+            pass
+    return (*out, leaf)
+
+
 def _collect_prefix_state_entries(
     prefix_dir: Path, include_system_dlls: bool = True,
 ) -> list[tuple[str, Path, Path]]:
@@ -1916,31 +1943,7 @@ def _resolve_existing_rel_parts(
         users_dir = _find_child_ci(drive_c, "users")
         if users_dir is None or _find_child_ci(users_dir, rel_parts[0].lower()) is None:
             adj_rel = (target_user, *rel_parts[1:])
-    raw_parts = (section, *adj_rel)
-    cur = drive_c
-    out: list[str] = []
-    for part in raw_parts[:-1]:
-        exact = cur / part
-        if exact.is_dir() and not exact.is_symlink():
-            chosen = part
-        else:
-            found = _find_child_ci(cur, part.lower())
-            chosen = found.name if found is not None else part
-        out.append(chosen)
-        cur = cur / chosen
-    leaf = raw_parts[-1]
-    exact_leaf = cur / leaf
-    if not (exact_leaf.exists() or exact_leaf.is_symlink()) and cur.is_dir() and not cur.is_symlink():
-        leaf_low = leaf.lower()
-        try:
-            for child in sorted(cur.iterdir()):
-                if not child.is_symlink() and child.is_file() and child.name.lower() == leaf_low:
-                    leaf = child.name
-                    break
-        except OSError:
-            pass
-    out.append(leaf)
-    return tuple(out)
+    return _ci_path(drive_c, (section, *adj_rel), match_file=True)
 
 
 def restored_snapshot_matches(

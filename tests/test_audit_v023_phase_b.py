@@ -235,8 +235,8 @@ def test_a38_non_proton_user_ci_file_var_home_and_windows_steamcloud(tmp_path: P
     home = tmp_path / "home"
     (home / ".config" / "G").mkdir(parents=True)
     (home / ".config" / "G" / "Config.ini").write_bytes(b"upper")
-    assert lds._ci_path(home, (".config", "G", "config.ini"), match_file=False) == (".config", "G", "config.ini")
-    assert lds._ci_path(
+    assert save_sync._ci_path(home, (".config", "G", "config.ini"), match_file=False) == (".config", "G", "config.ini")
+    assert save_sync._ci_path(
         pfx / "drive_c", ("users", "murilo", "Documents", "MyGame", "save.dat"), match_file=True
     )[-1] == "Save.dat"
 

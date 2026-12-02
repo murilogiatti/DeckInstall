@@ -571,33 +571,6 @@ def _target_for(
     return ("home", rest) if save_sync.home_entry_allowed(rest) else None
 
 
-def _ci_path(base: Path, parts: tuple[str, ...], *, match_file: bool = False) -> tuple[str, ...]:
-    """Reuse existing directory (and optionally file) names that differ only in case."""
-    cur, out = base, []
-    for part in parts[:-1]:
-        exact = cur / part
-        found = (
-            save_sync._find_child_ci(cur, part.lower())
-            if not (exact.is_dir() and not exact.is_symlink())
-            else None
-        )
-        name = found.name if found is not None else part
-        out.append(name)
-        cur = cur / name
-    leaf = parts[-1]
-    exact_leaf = cur / leaf
-    if match_file and not (exact_leaf.exists() or exact_leaf.is_symlink()) and cur.is_dir() and not cur.is_symlink():
-        leaf_low = leaf.lower()
-        try:
-            for child in sorted(cur.iterdir()):
-                if not child.is_symlink() and child.is_file() and child.name.lower() == leaf_low:
-                    leaf = child.name
-                    break
-        except OSError:
-            pass
-    return (*out, leaf)
-
-
 class _Source(NamedTuple):
     original: str
     zip_path: Path | None  # None: a plain file at file_path
@@ -1065,7 +1038,7 @@ def import_ludusavi(
         unchanged = kept = 0
         for src, kind, parts in plan:
             base = drive_c if kind == "prefix" else home
-            parts = _ci_path(base, parts, match_file=(kind == "prefix"))
+            parts = save_sync._ci_path(base, parts, match_file=(kind == "prefix"))
             if not _safe_parents_within(base, base.resolve(), parts[:-1]):
                 kept += 1
                 continue
