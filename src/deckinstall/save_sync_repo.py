@@ -432,6 +432,7 @@ class CleanupPlan:
     remove: tuple[Revision, ...]
     kept: int
     freed_bytes: int
+    used_bytes: int = 0  # every stored (non-legacy) revision, measured in the same scan
 
 
 def plan_cleanup(game_dir: Path, keep_ancestors: int = KEEP_ANCESTORS) -> CleanupPlan:
@@ -455,7 +456,8 @@ def plan_cleanup(game_dir: Path, keep_ancestors: int = KEEP_ANCESTORS) -> Cleanu
         if r.rev_id not in keep and not r.legacy and not r.pruned and r.path.is_file()
     )
     full = [r for r in state.revisions.values() if not r.pruned and not r.legacy]
-    return CleanupPlan(game_dir, remove, len(full) - len(remove), sum(r.stored_bytes for r in remove))
+    used = sum(r.stored_bytes for r in state.revisions.values() if not r.legacy)
+    return CleanupPlan(game_dir, remove, len(full) - len(remove), sum(r.stored_bytes for r in remove), used)
 
 
 def apply_cleanup(plan: CleanupPlan) -> int:

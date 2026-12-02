@@ -1816,10 +1816,7 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
             except OSError:
                 games = []
             plans = [repo.plan_cleanup(g) for g in games]
-            used = sum(
-                r.stored_bytes for g in games for r in repo.scan_game_folder(g).revisions.values() if not r.legacy
-            )
-            return used, [pl for pl in plans if pl.remove]
+            return sum(pl.used_bytes for pl in plans), [pl for pl in plans if pl.remove]
 
         def _planned(result: object) -> None:
             if not dlg_alive["open"] or not isinstance(result, tuple):

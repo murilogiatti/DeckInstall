@@ -353,6 +353,8 @@ def test_cleanup_keeps_heads_recent_ancestors_and_history(two: dict[str, Path]) 
     plan = repo.plan_cleanup(game_dir)
     assert len(plan.remove) == 7 - 1 - repo.KEEP_ANCESTORS  # v1..v4 go; v5, v6 and the head v7 stay
     assert head.rev_id not in {r.rev_id for r in plan.remove}
+    stored = [r.stored_bytes for r in before.revisions.values()]
+    assert plan.used_bytes == sum(stored) and plan.freed_bytes < plan.used_bytes
     freed = repo.apply_cleanup(plan)
     assert freed == plan.freed_bytes > 0
     after = repo.scan_game_folder(game_dir)
