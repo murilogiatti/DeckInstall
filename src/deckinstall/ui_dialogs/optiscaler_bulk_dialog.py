@@ -33,6 +33,7 @@ from ..optiscaler import (
     check_optiscaler_compatibility,
     inspect_optiscaler_state,
     standalone_bulk_target,
+    swap_proxy_override,
 )
 from ..standalone import (
     list_standalone_games,
@@ -46,8 +47,6 @@ from ..steam_vdf import (
     get_steam_app_launch_options,
     list_steam_library_games,
     load_shortcuts,
-    merge_winedlloverride,
-    remove_winedlloverride,
     set_steam_app_launch_options,
     update_shortcut_launch_options,
 )
@@ -158,13 +157,13 @@ def _install_files(
                     )
                     if t.steam_shortcut is not None:
                         opts = t.steam_shortcut.launch_options
-                        steam_dll = str(parse_presets(opts)["winedll"])
                         previous = prior.get(t.exe_path)
                         current = inspect_optiscaler_state(t.exe_path)
-                        if previous is not None and (current is None or current.proxy_dll != previous.proxy_dll):
-                            steam_dll = remove_winedlloverride(steam_dll, previous.proxy_dll)
-                        if current is not None:
-                            steam_dll = merge_winedlloverride(steam_dll, current.proxy_dll, "n,b")
+                        steam_dll = swap_proxy_override(
+                            str(parse_presets(opts)["winedll"]),
+                            previous.proxy_dll if previous is not None else "",
+                            current.proxy_dll if current is not None else "",
+                        )
                         writes.append(
                             (
                                 "shortcut",

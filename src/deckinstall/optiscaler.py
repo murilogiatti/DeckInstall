@@ -400,6 +400,16 @@ def _serialize_manifest_path(exe_dir: Path, path: Path) -> str:
         return str(path)
 
 
+def swap_proxy_override(winedll: str, previous: str, current: str) -> str:
+    """WINEDLLOVERRIDES once OptiScaler moved from the `previous` proxy DLL to `current`
+    ("" = not installed): the old proxy's override goes, the new one is loaded native first."""
+    from .steam_vdf import merge_winedlloverride, remove_winedlloverride
+
+    if previous and previous != current:
+        winedll = remove_winedlloverride(winedll, previous)
+    return merge_winedlloverride(winedll, current, "n,b") if current else winedll
+
+
 def inspect_optiscaler_state(exe_path: Path) -> OptiScalerState | None:
     """Inspect the game directory for an OptiScaler installation manifest."""
     launch_dir = exe_path.parent.resolve()

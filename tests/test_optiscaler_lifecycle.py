@@ -289,3 +289,18 @@ def test_readme_is_not_installed_and_remove_leaves_no_empty_folders(tmp_path: Pa
     assert not (game / "D3D12_Optiscaler").exists() and not (game / "Extras").exists()
     assert (game / "Licenses" / "game_eula.txt").exists()  # a folder that still has game files stays
     assert (game / "Game.exe").exists()
+
+
+def test_proxy_override_follows_install_switch_and_removal() -> None:
+    from deckinstall.optiscaler import swap_proxy_override
+
+    def overrides(s: str) -> dict[str, str]:  # Wine's "name=mode;name=mode" format
+        return dict(item.split("=", 1) for item in s.split(";") if item)
+
+    user = "d3dcompiler_47=n"
+    installed = swap_proxy_override(user, "", "dxgi")
+    assert overrides(installed) == {"d3dcompiler_47": "n", "dxgi": "n,b"}
+    switched = swap_proxy_override(installed, "dxgi", "winmm")
+    assert overrides(switched) == {"d3dcompiler_47": "n", "winmm": "n,b"}
+    assert overrides(swap_proxy_override(switched, "winmm", "")) == {"d3dcompiler_47": "n"}
+    assert swap_proxy_override(installed, "dxgi", "dxgi") == installed  # reinstall: unchanged

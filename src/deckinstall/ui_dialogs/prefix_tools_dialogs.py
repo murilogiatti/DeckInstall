@@ -39,6 +39,7 @@ from ..optiscaler import (
     install_optiscaler_for_game,
     optiscaler_executable,
     recommend_proxy,
+    swap_proxy_override,
     uninstall_optiscaler_for_game,
 )
 from ..runtime_manager import (
@@ -854,21 +855,14 @@ def build_optiscaler_panel(
             if not isinstance(state, OptiScalerState):
                 _set_busy(False)
                 return
-            cur_winedll = _current_winedll()
-            if (
-                isinstance(prev_state, OptiScalerState)
-                and prev_state.proxy_dll
-                and prev_state.proxy_dll != state.proxy_dll
-            ):
-                cur_winedll = remove_winedlloverride(cur_winedll, prev_state.proxy_dll)
-            new_winedll = merge_winedlloverride(cur_winedll, state.proxy_dll, "n,b")
+            previous = prev_state.proxy_dll if isinstance(prev_state, OptiScalerState) else ""
+            new_winedll = swap_proxy_override(_current_winedll(), previous, state.proxy_dll)
             done_msg = tr(
                 "optiscaler.install_done",
                 proxy=f"{state.proxy_dll}.dll",
                 backend=state.backend,
                 version=state.version or "-",
             )
-            previous = prev_state.proxy_dll if isinstance(prev_state, OptiScalerState) else ""
             _apply_winedll_update(new_winedll, done_msg, previous_proxy=previous, new_proxy=state.proxy_dll)
 
         def _on_err(err: str) -> None:
@@ -903,13 +897,8 @@ def build_optiscaler_panel(
 
         def _on_ok(res: object) -> None:
             win.status_label.setText(tr("status.ready"))
-            cur_winedll = _current_winedll()
             state = getattr(res, "state", None)
-            new_winedll = (
-                remove_winedlloverride(cur_winedll, state.proxy_dll)
-                if state is not None and state.proxy_dll
-                else cur_winedll
-            )
+            new_winedll = swap_proxy_override(_current_winedll(), state.proxy_dll if state is not None else "", "")
             _apply_winedll_update(
                 new_winedll, tr("optiscaler.remove_done"), previous_proxy=state.proxy_dll if state is not None else "",
             )
