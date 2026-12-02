@@ -88,7 +88,6 @@ def _isolated_libraries(tmp_path_factory: pytest.TempPathFactory, monkeypatch: p
     monkeypatch.setattr(vdf_queue, "default_queue_file", lambda: base / "data" / "vdf_queue.json")
     monkeypatch.setattr(save_sync, "DEFAULT_SNAPSHOTS_DIR", base / "home" / "Games" / "saves" / "snapshots")
     monkeypatch.setattr(save_sync, "DEFAULT_SYNC_DIR", base / "home" / "Games" / "saves" / "sync")
-    monkeypatch.setattr(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", base / "data" / "ludusavi_manifest.json")
     monkeypatch.setattr(steam_vdf, "DEFAULT_SAVES_DIR", base / "home" / "Games" / "saves")
     monkeypatch.setattr(external_actions, "_PRESETS_FALLBACK_FILE", base / "data" / "launch_presets.json")
     # Cleanup scans default to Path.home() (~/Games/saves/backups etc.): use the empty test home.

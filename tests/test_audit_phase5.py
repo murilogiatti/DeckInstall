@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import os
-import time
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -24,42 +21,6 @@ from deckinstall import (
 from deckinstall.steam_paths import SteamPaths
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
-
-
-def test_ludusavi_manifest_dod_cache_and_invalidation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    manifest = tmp_path / "ludusavi.json"
-    manifest.write_text(
-        json.dumps({"Alpha": {"steam": {"id": "100"}, "files": {"C:/a": {}}}}),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest)
-    save_sync._LUDUSAVI_CACHE = None
-
-    calls = 0
-    orig_loads = json.loads
-
-    def _counting_loads(s: str, *a: object, **kw: object) -> object:
-        nonlocal calls
-        calls += 1
-        return orig_loads(s, *a, **kw)
-
-    with mock.patch.object(save_sync.json, "loads", side_effect=_counting_loads):
-        assert save_sync.find_manifest_game_entry("Missing", steam_appid=100) is not None
-        assert save_sync.find_manifest_game_entry("Alpha") is not None
-        assert save_sync.find_manifest_game_entry("alpha") is not None
-    assert calls == 1
-
-    # Updating manifest invalidates cache automatically on mtime/size change.
-    future = time.time() + 10
-    manifest.write_text(
-        json.dumps({"Beta": {"steam": {"id": "200"}, "files": {"C:/b": {}}}}),
-        encoding="utf-8",
-    )
-    os.utime(manifest, (future, future))
-    assert save_sync.find_manifest_game_entry("Beta", steam_appid=200) is not None
-    assert save_sync.find_manifest_game_entry("Alpha") is None
 
 
 def test_home_blocked_roots_and_zip_total_size_guard(tmp_path: Path) -> None:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import stat
 import subprocess
@@ -133,26 +132,11 @@ def test_restore_and_sync_work_with_pfx_dot_and_compatdata_symlink(tmp_path: Pat
     assert save_file.read_bytes() == b"LOCAL_OLD"
 
 
-def test_registry_restore_preserves_wine_directives_and_state_snapshot(tmp_path: Path) -> None:
+def test_state_snapshot_creates_state_safety_snapshot(tmp_path: Path) -> None:
     pfx = tmp_path / "pfx"
     (pfx / "drive_c" / "windows" / "system32").mkdir(parents=True)
     (pfx / "drive_c" / "windows" / "system32" / "dxgi.dll").write_bytes(b"DLL1")
-    sys_reg = pfx / "system.reg"
-    sys_reg.write_text(
-        "WINE REGISTRY Version 2\n\n"
-        "[System\\\\CurrentControlSet] 1700000000\n"
-        "#link\n"
-        '"Link"="ControlSet001"\n\n'
-        "[Software\\\\MyGame] 1700000000\n"
-        "#time=1da123456\n"
-        '"Slot"="A"\n',
-        encoding="utf-8",
-    )
-    reg_bytes = json.dumps({"version": 1, "entries": [{"hive": "HKLM", "subkey": "Software\\MyGame", "lines": ['"Slot"="B"']}]}).encode()
-    assert save_sync._restore_registry_saves(pfx, reg_bytes) == 1
-    out_reg = sys_reg.read_text(encoding="utf-8")
-    assert "#link" in out_reg
-    assert '"Slot"="B"' in out_reg
+    (pfx / "system.reg").write_text("WINE REGISTRY Version 2\n", encoding="utf-8")
 
     # State snapshot restore must create a state safety snapshot (not a save snapshot).
     snap = save_sync.snapshot_prefix_state(pfx, "RegGame", dest_root=tmp_path / "snaps")

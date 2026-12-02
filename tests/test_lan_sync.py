@@ -434,7 +434,6 @@ def test_probe_reports_incompatible_protocol(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: Path) -> None:
-    from deckinstall.save_sync import _is_registry_subkey_safe, _restore_registry_saves
     from deckinstall.steam_vdf import restore_entry_blocked
 
     # 1. Impersonation with same device_id but different TLS cert is rejected by pinned cert_fp
@@ -485,29 +484,7 @@ def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: P
         with pytest.raises(lan_sync.LanSyncError, match="fingerprint"):
             lan_sync.sync_with_peer(spoofed, "", repo_cli, trusted_path=t_cli)
 
-    # 2. Registry save restore blocks autostart/services/classes keys while allowing normal game keys
-    assert _is_registry_subkey_safe(r"Software\MyStudio\MyGame") is True
-    assert _is_registry_subkey_safe(r"Software\Microsoft\Windows\CurrentVersion\Run") is False
-    assert _is_registry_subkey_safe(r"Software\Microsoft\Windows\CurrentVersion\RunOnce") is False
-    assert _is_registry_subkey_safe(r"System\CurrentControlSet\Services\Backdoor") is False
-    assert _is_registry_subkey_safe(r"Software\Classes\exefile\shell\open\command") is False
-
-    pfx = tmp_path / "pfx"
-    pfx.mkdir()
-    reg_payload = json.dumps({
-        "version": 1,
-        "entries": [
-            {"hive": "HKCU", "subkey": r"Software\Microsoft\Windows\CurrentVersion\Run", "lines": ['"evil"="cmd /c calc"']},
-            {"hive": "HKLM", "subkey": r"System\CurrentControlSet\Services\Backdoor", "lines": ['"ImagePath"="evil.exe"']},
-            {"hive": "HKCU", "subkey": r"Software\MyStudio\MyGame", "lines": ['"volume"=dword:00000050']},
-        ],
-    }).encode("utf-8")
-    assert _restore_registry_saves(pfx, reg_payload) == 1
-    user_reg = (pfx / "user.reg").read_text(encoding="utf-8")
-    assert "MyGame" in user_reg and "CurrentVersion\\\\Run" not in user_reg
-    assert not (pfx / "system.reg").exists()
-
-    # 3. Startup folder and dangerous script/plugin suffixes are blocked
+    # 2. Startup folder and dangerous script/plugin suffixes are blocked
     assert restore_entry_blocked(("users", "steamuser", "Start Menu", "Programs", "Startup", "note.txt"), 0) is True
     assert restore_entry_blocked(("users", "steamuser", "Documents", "mod.asi"), 0) is True
     assert restore_entry_blocked(("users", "steamuser", "Documents", "run.hta"), 0) is True
