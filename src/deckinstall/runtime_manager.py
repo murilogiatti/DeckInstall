@@ -2243,21 +2243,6 @@ def drain_stream_lines(
             pass
 
 
-def _resolve_proton_name_in_compat_dirs(
-    proton_name: str, steam_root: Path | None = None
-) -> Path | None:
-    """Resolve a Proton/compat tool name or path across all compatibility tool directories."""
-    from .steam_paths import resolve_compat_tool_dir
-
-    cleaned = proton_name.strip()
-    if not cleaned:
-        return None
-    as_path = Path(cleaned)
-    if as_path.is_dir() and (as_path / "proton").is_file():
-        return as_path
-    return resolve_compat_tool_dir(cleaned, _all_compat_tool_dirs(steam_root))
-
-
 def resolve_game_prefix(
     kind: str,
     obj: object,
@@ -2272,15 +2257,11 @@ def resolve_game_prefix(
         if not isinstance(appid, int):
             raise ValueError(f"Expected integer appid or ShortcutEntry, got {type(obj).__name__}.")
         prefix_dir = paths.compatdata_dir / str(appid) / "pfx"
-        from .steam_paths import find_proton_binary, resolve_builtin_proton
+        from .steam_paths import find_proton_binary, resolve_proton_dir
         from .steam_vdf import get_shortcut_proton
 
-        proton_dir: Path | None = None
         proton_name = get_shortcut_proton(paths.config_vdf, appid)
-        if proton_name:
-            proton_dir = _resolve_proton_name_in_compat_dirs(proton_name, paths.steam_root)
-            if proton_dir is None:
-                proton_dir = resolve_builtin_proton(proton_name, paths.steam_root)
+        proton_dir = resolve_proton_dir(proton_name, paths.steam_root) if proton_name else None
         if proton_dir is None:
             proton_bin = find_proton_binary(paths.steam_root)
             proton_dir = proton_bin.parent if proton_bin is not None else None
@@ -2295,10 +2276,10 @@ def resolve_game_prefix(
         if not inner.is_symlink() and inner.is_dir() and not (prefix_dir / "drive_c").is_dir():
             prefix_dir = inner
 
-        proton_dir = None
+        from .steam_paths import resolve_proton_dir
+
         proton_name = str(getattr(obj, "proton_name", "") or "").strip()
-        if proton_name:
-            proton_dir = _resolve_proton_name_in_compat_dirs(proton_name)
+        proton_dir = resolve_proton_dir(proton_name) if proton_name else None
         if proton_dir is None:
             defaults = list_default_proton_dirs()
             if defaults:

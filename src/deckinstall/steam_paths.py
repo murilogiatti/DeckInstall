@@ -571,12 +571,12 @@ def resolve_builtin_proton(name: str, steam_root: Path) -> Path | None:
     return None
 
 
-def resolve_proton_dir(
-    name: str,
-    steam_root: Path | None = None,
-    extra_compat_dirs: Iterable[Path] = (),
-) -> Path | None:
-    """Resolve a Proton name or path to its directory: explicit path, custom tools, then built-ins."""
+def resolve_proton_dir(name: str, steam_root: Path | None = None) -> Path | None:
+    """Resolve a Proton name or path to its directory: explicit path, custom tools (every
+    compatibilitytools.d, STEAM_EXTRA_COMPAT_TOOLS_PATHS included), then Steam's built-ins.
+    The one lookup for both modes."""
+    from .runtime_manager import _all_compat_tool_dirs
+
     cleaned = name.strip()
     if not cleaned:
         return None
@@ -584,10 +584,7 @@ def resolve_proton_dir(
     if as_path.is_dir() and (as_path / "proton").is_file():
         return as_path
     root = steam_root if steam_root is not None else find_steam_root()
-    compat_dirs = list(extra_compat_dirs)
-    if root is not None:
-        compat_dirs.extend(_iter_compat_tool_dirs(root))
-    found = resolve_compat_tool_dir(cleaned, compat_dirs)
+    found = resolve_compat_tool_dir(cleaned, _all_compat_tool_dirs(root))
     if found is not None:
         return found
     return resolve_builtin_proton(cleaned, root) if root is not None else None

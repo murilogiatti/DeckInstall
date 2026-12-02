@@ -536,7 +536,7 @@ def test_resolve_game_prefix_resolves_builtin_steam_proton(
     )
 
     monkeypatch.setattr(steam_vdf, "get_shortcut_proton", lambda _cfg, _appid: "proton_10")
-    monkeypatch.setattr(rm, "_resolve_proton_name_in_compat_dirs", lambda _name, _root=None: None)
+    monkeypatch.setattr(rm, "_all_compat_tool_dirs", lambda _root=None: [])
     monkeypatch.setattr(steam_paths, "_list_steam_library_roots", lambda _root: [steam_root, lib_root])
 
     prefix_dir, resolved_proton = rm.resolve_game_prefix("steam", 999001, paths)

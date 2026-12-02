@@ -369,10 +369,7 @@ def _resolve_proton_path(proton_name: str) -> str:
         steam_root = find_steam_root()
         proton = find_proton_binary(steam_root, include_custom=False) if steam_root is not None else None
         return str(proton.parent) if proton is not None else "UMU-Proton"
-    from .runtime_manager import get_compat_tools_dir
-
-    steam_root = find_steam_root() or (Path.home() / ".local" / "share" / "Steam")
-    resolved = resolve_proton_dir(name, steam_root, extra_compat_dirs=[get_compat_tools_dir()])
+    resolved = resolve_proton_dir(name)
     return str(resolved) if resolved is not None else name
 
 
