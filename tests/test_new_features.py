@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import tempfile
 import unittest
@@ -11,7 +10,6 @@ from unittest.mock import patch
 
 from conftest import pe_exe_bytes
 
-from deckinstall import save_sync  # noqa: E402
 from deckinstall.cleanup import delete_cleanup_candidates_checked, find_cleanup_candidates
 from deckinstall.runtime_manager import (
     get_umu_protonfix_status,
@@ -19,10 +17,6 @@ from deckinstall.runtime_manager import (
     validate_proton_integrity,
 )
 from deckinstall.save_sync import (
-    _extract_registry_saves,
-    _restore_registry_saves,
-    preview_sync_operation,
-    push_game_saves,
     restore_prefix_state_snapshot,
     snapshot_prefix_state,
 )
@@ -175,88 +169,6 @@ class TestNewFeatures(unittest.TestCase):
             self.assertEqual(dll_restored, 1)
             self.assertIn("WINE REGISTRY Version 2", (pfx / "user.reg").read_text(encoding="utf-8"))
             self.assertEqual((sys32 / "dxgi.dll").read_bytes(), b"orig-dxgi")
-
-    # 4. load_ludusavi_manifest + _extract_registry_saves/_restore_registry_saves + preview_sync_operation
-    def test_ludusavi_manifest_registry_saves_and_preview_sync(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            manifest_file = tmp_path / "manifest.json"
-            manifest_data = {
-                "My Game": {
-                    "steam": {"id": 424242},
-                    "files": {
-                        "<winDocuments>/My Game/*": {"tags": ["save"]},
-                    },
-                    "registry": {
-                        "HKEY_CURRENT_USER/Software/MyStudio/MyGame": {"tags": ["save"]},
-                    },
-                }
-            }
-            manifest_file.write_text(json.dumps(manifest_data), encoding="utf-8")
-
-            index = save_sync._get_ludusavi_index(manifest_file)
-            self.assertIsNotNone(index)
-            self.assertIn("My Game", index.entries if index is not None else {})
-            self.assertIsNone(save_sync._get_ludusavi_index(tmp_path / "missing.json"))
-
-            src_pfx = tmp_path / "src_pfx"
-            src_pfx.mkdir()
-            (src_pfx / "user.reg").write_text(
-                "WINE REGISTRY Version 2\n"
-                "\n"
-                "[Software\\\\MyStudio\\\\MyGame] 1700000000\n"
-                '"Progress"="chapter3"\n'
-                "\n"
-                "[Software\\\\Other\\\\Key] 1700000000\n"
-                '"Ignore"="yes"\n',
-                encoding="utf-8",
-            )
-            save_file = src_pfx / "drive_c" / "users" / "steamuser" / "Documents" / "My Game" / "save.bin"
-            save_file.parent.mkdir(parents=True)
-            save_file.write_bytes(b"save-bytes-123")
-
-            reg_bytes = _extract_registry_saves(src_pfx, ["HKEY_CURRENT_USER/Software/MyStudio/MyGame"])
-            self.assertIsNotNone(reg_bytes)
-            assert reg_bytes is not None
-            reg_json = json.loads(reg_bytes.decode("utf-8"))
-            self.assertEqual(len(reg_json["entries"]), 1)
-            self.assertEqual(reg_json["entries"][0]["subkey"], "Software\\MyStudio\\MyGame")
-
-            dst_pfx = tmp_path / "dst_pfx"
-            dst_pfx.mkdir()
-            restored_keys = _restore_registry_saves(dst_pfx, reg_bytes)
-            self.assertEqual(restored_keys, 1)
-            self.assertIn('"Progress"="chapter3"', (dst_pfx / "user.reg").read_text(encoding="utf-8"))
-
-            # preview_sync_operation for PUSH and PULL
-            sync_root = tmp_path / "sync_root"
-            with patch("deckinstall.save_sync.DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest_file):
-                push_preview = preview_sync_operation(
-                    "My Game",
-                    src_pfx,
-                    sync_root,
-                    action="PUSH",
-                    steam_appid=424242,
-                )
-                self.assertEqual(push_preview.action, "PUSH")
-                self.assertEqual(push_preview.registry_entries, 1)
-                self.assertTrue(any(f.rel_path == "registry/registry.json" for f in push_preview.files))
-                self.assertTrue(any(f.rel_path.endswith("save.bin") for f in push_preview.files))
-
-                push_game_saves("My Game", src_pfx, sync_root, steam_appid=424242)
-
-                pull_preview = preview_sync_operation(
-                    "My Game",
-                    dst_pfx,
-                    sync_root,
-                    action="PULL",
-                    steam_appid=424242,
-                )
-                self.assertEqual(pull_preview.action, "PULL")
-                self.assertEqual(pull_preview.registry_entries, 1)
-                self.assertTrue(
-                    any(f.operation == "PULL" and f.rel_path.endswith("save.bin") for f in pull_preview.files)
-                )
 
     # 5. legacy LSFG tokens in existing launch options are preserved untouched
     def test_apply_launch_presets_preserves_legacy_lsfg_tokens(self) -> None:

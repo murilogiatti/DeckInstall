@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import zipfile
 from pathlib import Path
-from unittest import mock
 
 import pytest
 
@@ -54,19 +52,11 @@ def _make_game(tmp_path: Path) -> tuple[Path, Path]:
 
 def test_restore_never_writes_executables(tmp_path: Path) -> None:
     game, pfx = _make_game(tmp_path)
-    manifest = tmp_path / "manifest.json"
-    manifest.write_text(
-        json.dumps({"G": {"files": {"<base>/saves": {}}}}),
-        encoding="utf-8",
-    )
     z_bad = tmp_path / "bad.zip"
     with zipfile.ZipFile(z_bad, "w") as f:
         f.writestr("game/Game.exe", b"PWNED")
         f.writestr("game/saves/slot1.sav", b"SAVE")
-    with (
-        mock.patch.object(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest),
-        pytest.raises(RuntimeError, match="outside known save roots"),
-    ):
+    with pytest.raises(RuntimeError, match="outside known save roots"):
         save_sync._restore_saves_archive(z_bad, pfx, game, game_name="G")
     assert (game / "Game.exe").read_bytes() == b"orig"
     assert not (game / "saves" / "slot1.sav").exists()
@@ -74,23 +64,23 @@ def test_restore_never_writes_executables(tmp_path: Path) -> None:
     z = tmp_path / "a.zip"
     startup = "users/steamuser/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/x.exe"
     with zipfile.ZipFile(z, "w") as f:
-        f.writestr("game/saves/evil.exe", b"X")
-        f.writestr("game/saves/helper.dll", b"X")
+        f.writestr("users/steamuser/Documents/My Games/G/evil.exe", b"X")
+        f.writestr("users/steamuser/Documents/My Games/G/helper.dll", b"X")
         f.writestr(startup, b"X")
-        f.writestr("game/saves/slot1.sav", b"SAVE")
+        f.writestr("users/steamuser/Documents/My Games/G/slot1.sav", b"SAVE")
         f.writestr("users/steamuser/Documents/My Games/G/s.dat", b"S")
-        info = zipfile.ZipInfo("game/saves/tool")
+        info = zipfile.ZipInfo("users/steamuser/Documents/My Games/G/tool")
         info.external_attr = 0o755 << 16
         f.writestr(info, b"#!/bin/sh")
-    with mock.patch.object(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest):
-        save_sync._restore_saves_archive(z, pfx, game, game_name="G")
+    save_sync._restore_saves_archive(z, pfx, game, game_name="G")
     assert (game / "Game.exe").read_bytes() == b"orig"
-    assert not (game / "saves" / "evil.exe").exists()
-    assert not (game / "saves" / "helper.dll").exists()
-    assert not (game / "saves" / "tool").exists()
+    docs = pfx / "drive_c" / "users" / "steamuser" / "Documents" / "My Games" / "G"
+    assert not (docs / "evil.exe").exists()
+    assert not (docs / "helper.dll").exists()
+    assert not (docs / "tool").exists()
     assert not list((pfx / "drive_c").rglob("x.exe"))
-    assert (game / "saves" / "slot1.sav").read_bytes() == b"SAVE"
-    assert list((pfx / "drive_c").rglob("s.dat"))
+    assert (docs / "slot1.sav").read_bytes() == b"SAVE"
+    assert (docs / "s.dat").read_bytes() == b"S"
 
 
 NAMES = ["100% Orange Juice", "Game $HOME `x` back\\slash", 'Quote " game', "Plain Game", "NoSpace"]

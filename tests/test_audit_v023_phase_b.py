@@ -41,11 +41,6 @@ def test_c05_unsafe_symlink_prefix_rejected_everywhere(tmp_path: Path) -> None:
         save_sync._restore_saves_archive(snap, bad_pfx, None)
     with pytest.raises(OSError):
         save_sync.restore_prefix_state_snapshot(state_snap, bad_pfx)
-    with pytest.raises(OSError):
-        save_sync._restore_registry_saves(
-            bad_pfx,
-            json.dumps({"version": 1, "entries": [{"hive": "HKCU", "subkey": "Software\\G", "lines": ['"k"="1"']}]}).encode(),
-        )
 
     backup = tmp_path / "bk" / "Game"
     (backup / "drive-C" / "Users" / "me" / "Documents").mkdir(parents=True)
@@ -66,58 +61,6 @@ def test_c05_unsafe_symlink_prefix_rejected_everywhere(tmp_path: Path) -> None:
     sym_game.symlink_to(backup)
     assert lds.find_game_folder(root_bk, "Game") is None
     assert lds.list_backup_games(root_bk) == []
-
-
-def test_c07_a39_registry_oserror_propagates_section_injection_and_rbracket(tmp_path: Path) -> None:
-    pfx = tmp_path / "pfx"
-    pfx.mkdir()
-    reg_file = pfx / "user.reg"
-    orig_text = 'WINE REGISTRY Version 2\n\n[Software\\\\Keep\\\\Me] 1\n"Keep"="yes"\n'
-    reg_file.write_text(orig_text, encoding="utf-8")
-
-    real_read_text = Path.read_text
-
-    def fail_on_user_reg(self: Path, *args: object, **kwargs: object) -> str:
-        if self == reg_file:
-            raise PermissionError("EACCES")
-        return real_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
-
-    payload = json.dumps({
-        "version": 1,
-        "entries": [{"hive": "HKCU", "subkey": "Software\\G", "lines": ['"Slot"="2"']}],
-    }).encode()
-    with mock.patch.object(Path, "read_text", fail_on_user_reg), pytest.raises(PermissionError):
-        save_sync._restore_registry_saves(pfx, payload)
-    assert reg_file.read_text(encoding="utf-8") == orig_text
-
-    # Section injection lines must be filtered out; values preserved.
-    inject_payload = json.dumps({
-        "version": 1,
-        "entries": [
-            {
-                "hive": "HKCU",
-                "subkey": "Software\\LegitGame",
-                "lines": [
-                    '"Progress"="5"',
-                    "[Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run] 1",
-                    '"Evil"="evil.exe"',
-                    "@=\"default\"",
-                ],
-            }
-        ],
-    }).encode()
-    count = save_sync._restore_registry_saves(pfx, inject_payload)
-    assert count == 1
-    out = reg_file.read_text(encoding="utf-8")
-    assert '"Progress"="5"' in out
-    assert '@="default"' in out
-    assert "CurrentVersion\\\\Run" not in out
-
-    # Subkey containing ']' uses rindex(']').
-    sections = save_sync._parse_wine_reg_sections(
-        'WINE REGISTRY Version 2\n\n[Software\\\\My [Special] Game\\\\Sub] 123\n"K"="V"\n'
-    )
-    assert sections[0][0] == r"Software\My [Special] Game\Sub"
 
 
 def test_c08_newly_blocked_home_execution_roots() -> None:
@@ -393,19 +336,14 @@ def test_m31_b07_sync_reconciliation_symlink_saves_size_and_slug_collision(tmp_p
     assert save_sync.pull_game_saves("CrossUser", dst_pfx, sym_sync) == (0, None)
     assert (dst_pfx / "drive_c" / "users" / "murilo" / "Documents" / "s.sav").read_bytes() == b"remote-save"
 
-    # saves_size includes game_dir + home_files when passed metadata.
+    # saves_size includes home_files when passed metadata (no game_dir manifest lookup).
     game_dir = tmp_path / "game"
     game_dir.mkdir()
     (game_dir / "profile.dat").write_bytes(b"12345")
-    manifest = tmp_path / "manifest.json"
-    manifest.write_text(json.dumps({"SGame": {"steam": {"id": 99}, "files": {"<base>/profile.dat": {}}}}))
     home = tmp_path / "home"
     (home / ".config" / "SGame").mkdir(parents=True)
     (home / ".config" / "SGame" / "cfg.sav").write_bytes(b"123")
-    with (
-        mock.patch.object(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest),
-        mock.patch.object(save_sync, "_home_root", return_value=home),
-    ):
+    with mock.patch.object(save_sync, "_home_root", return_value=home):
         total, cnt = save_sources.saves_size(
             tmp_path / "empty_pfx",
             game_name="SGame",
@@ -413,7 +351,7 @@ def test_m31_b07_sync_reconciliation_symlink_saves_size_and_slug_collision(tmp_p
             steam_appid=99,
             home_files=(".config/SGame/cfg.sav",),
         )
-    assert (total, cnt) == (8, 2)
+    assert (total, cnt) == (3, 1)
 
     # collect_save_targets keeps distinct games colliding on slug ("DOOM" 1993 vs 2016) with distinct prefixes.
     pfx1 = tmp_path / "pfx1"

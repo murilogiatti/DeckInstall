@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import fcntl
-import fnmatch
 import hashlib
 import json
 import logging
@@ -16,13 +15,12 @@ import time
 import zipfile
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager, nullcontext
-from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
 from . import save_sync_repo as repo
-from .fsutil import FileIdentity, atomic_write_bytes, file_identity, is_within, needs_zip64, open_regular_fd
+from .fsutil import atomic_write_bytes, file_identity, is_within, needs_zip64, open_regular_fd
 from .steam_vdf import (
     _RESTORE_MAX_ENTRIES,
     _RESTORE_MAX_FILE_BYTES,
@@ -41,9 +39,6 @@ from .steam_vdf import (
 
 DEFAULT_SNAPSHOTS_DIR = DEFAULT_SAVES_DIR / "snapshots"
 DEFAULT_SYNC_DIR = DEFAULT_SAVES_DIR / "sync"
-DEFAULT_LUDUSAVI_MANIFEST_PATH = (
-    Path.home() / ".local" / "share" / "deckinstall" / "ludusavi_manifest.json"
-)
 
 # SNAPSHOT_KEEP_DEFAULT (steam_vdf): snapshots kept per game unless the Backup/Sync screen changes it.
 # Per-game sidecar in snapshots/<slug>/: {"digest": last content hash, "zip": its file, "played": run.log mtime}.
@@ -51,7 +46,6 @@ _SNAPSHOT_INDEX = ".index.json"
 _RUN_EXIT_MARKER = b"== DeckInstall: exit code"
 
 _META_MAX_BYTES = 1024 * 1024
-_LUDUSAVI_MANIFEST_MAX_BYTES = 64 * 1024 * 1024
 _PREFIX_STATE_MAX_BYTES = 256 * 1024 * 1024
 
 
@@ -330,627 +324,6 @@ def _collect_prefix_state_entries(
     return entries
 
 
-@dataclass(frozen=True)
-class _LudusaviManifestIndex:
-    """Data-oriented flat lookup tables for the cached Ludusavi manifest."""
-
-    key: tuple[Path, FileIdentity]
-    entries: dict[str, dict[str, object]]
-    by_appid: dict[str, dict[str, object]]
-    by_norm_name: dict[str, dict[str, object]]
-
-
-_LUDUSAVI_CACHE_LOCK = threading.Lock()
-_LUDUSAVI_CACHE: _LudusaviManifestIndex | None = None
-
-
-def _build_ludusavi_index(
-    cache_key: tuple[Path, FileIdentity], raw: dict[object, object]
-) -> _LudusaviManifestIndex:
-    entries: dict[str, dict[str, object]] = {}
-    by_appid: dict[str, dict[str, object]] = {}
-    by_norm_name: dict[str, dict[str, object]] = {}
-    for k, v in raw.items():
-        if not isinstance(v, dict):
-            continue
-        name = str(k)
-        entries[name] = v
-        steam_info = v.get("steam")
-        if isinstance(steam_info, dict):
-            sid = str(steam_info.get("id", "")).strip()
-            if sid and sid not in by_appid:
-                by_appid[sid] = v
-        nk = _norm_key(name)
-        if nk and nk not in by_norm_name:
-            by_norm_name[nk] = v
-    return _LudusaviManifestIndex(
-        key=cache_key,
-        entries=entries,
-        by_appid=by_appid,
-        by_norm_name=by_norm_name,
-    )
-
-
-def _get_ludusavi_index(manifest_path: Path | None = None) -> _LudusaviManifestIndex | None:
-    global _LUDUSAVI_CACHE
-    target = manifest_path if manifest_path is not None else DEFAULT_LUDUSAVI_MANIFEST_PATH
-    with _LUDUSAVI_CACHE_LOCK:
-        try:
-            st = target.lstat()
-            if not stat.S_ISREG(st.st_mode) or st.st_size > _LUDUSAVI_MANIFEST_MAX_BYTES:
-                return None
-            cache_key = (target.absolute(), file_identity(st))
-            if _LUDUSAVI_CACHE is not None and _LUDUSAVI_CACHE.key == cache_key:
-                return _LUDUSAVI_CACHE
-            with os.fdopen(open_regular_fd(target), "rb") as source:
-                if file_identity(os.fstat(source.fileno())) != cache_key[1]:
-                    return None
-                data = source.read(_LUDUSAVI_MANIFEST_MAX_BYTES + 1)
-                if len(data) > _LUDUSAVI_MANIFEST_MAX_BYTES or file_identity(os.fstat(source.fileno())) != cache_key[1]:
-                    return None
-            raw = json.loads(data.decode("utf-8", errors="replace"))
-        except (OSError, ValueError):
-            return None
-        if not isinstance(raw, dict):
-            return None
-        _LUDUSAVI_CACHE = _build_ludusavi_index(cache_key, raw)
-        return _LUDUSAVI_CACHE
-
-
-def find_manifest_game_entry(
-    game_name: str,
-    steam_appid: int | None = None,
-    manifest: dict[str, dict[str, object]] | None = None,
-) -> dict[str, object] | None:
-    """Find a Ludusavi manifest entry by Steam AppID, exact name, or normalized name."""
-    if manifest is None:
-        idx = _get_ludusavi_index()
-        if idx is None or not idx.entries:
-            return None
-        if steam_appid is not None:
-            hit = idx.by_appid.get(str(steam_appid))
-            if hit is not None:
-                return deepcopy(hit)
-        if game_name in idx.entries:
-            return deepcopy(idx.entries[game_name])
-        target_key = _norm_key(game_name)
-        return deepcopy(idx.by_norm_name.get(target_key)) if target_key else None
-
-    if not manifest:
-        return None
-
-    if steam_appid is not None:
-        target_id = str(steam_appid)
-        for entry in manifest.values():
-            steam_info = entry.get("steam")
-            if isinstance(steam_info, dict) and str(steam_info.get("id", "")).strip() == target_id:
-                return entry
-
-    if game_name in manifest:
-        return manifest[game_name]
-
-    target_key = _norm_key(game_name)
-    if target_key:
-        for key, entry in manifest.items():
-            if _norm_key(key) == target_key:
-                return entry
-    return None
-
-
-def _manifest_entry_applies(spec: object) -> bool:
-    """Return True if a Ludusavi file/registry spec applies to Windows saves."""
-    if not isinstance(spec, dict):
-        return True
-    tags = spec.get("tags")
-    if isinstance(tags, list) and tags:
-        norm_tags = {str(t).strip().lower() for t in tags}
-        if "save" not in norm_tags:
-            return False
-    when = spec.get("when")
-    if isinstance(when, list) and when:
-        os_values = {
-            str(w.get("os", "")).strip().lower()
-            for w in when
-            if isinstance(w, dict) and w.get("os")
-        }
-        if os_values and "windows" not in os_values:
-            return False
-    return True
-
-
-def _expand_manifest_template(
-    template: str,
-    user_dirs: list[Path],
-    drive_c: Path,
-    game_dir: Path | None,
-) -> list[tuple[str, Path, Path]]:
-    """Expand a Ludusavi path template into (section, root_dir, resolved_pattern) tuples."""
-    norm = template.replace("\\", "/").strip()
-    if not norm:
-        return []
-
-    results: list[tuple[str, Path, Path]] = []
-    users_dir = drive_c / "users"
-    progdata_dir = drive_c / "ProgramData"
-
-    def _sub_wildcards(rel: str, user_name: str) -> str:
-        rel = rel.replace("<storeUserId>", "*")
-        rel = rel.replace("<osUserName>", user_name)
-        return rel.lstrip("/")
-
-    user_placeholders = {
-        "<winAppData>": "AppData/Roaming",
-        "<winLocalAppData>": "AppData/Local",
-        "<winLocalAppDataLow>": "AppData/LocalLow",
-        "<winDocuments>": "Documents",
-        "<home>": "",
-    }
-    for placeholder, sub_prefix in user_placeholders.items():
-        if norm.startswith(placeholder):
-            rest = norm[len(placeholder) :].lstrip("/")
-            for udir in user_dirs:
-                if udir.name.lower() == "public":
-                    continue
-                rel_sub = _sub_wildcards(rest, udir.name)
-                base = udir / sub_prefix if sub_prefix else udir
-                target = base / rel_sub if rel_sub else base
-                results.append(("users", users_dir, target))
-            return results
-
-    if norm.startswith("<winPublic>"):
-        rest = _sub_wildcards(norm[len("<winPublic>") :], "Public")
-        pub_dir = users_dir / "Public"
-        results.append(("users", users_dir, pub_dir / rest if rest else pub_dir))
-        return results
-
-    if norm.startswith("<winProgramData>"):
-        rest = _sub_wildcards(norm[len("<winProgramData>") :], "Public")
-        results.append(("ProgramData", progdata_dir, progdata_dir / rest if rest else progdata_dir))
-        return results
-
-    for base_tag in ("<base>", "<game>"):
-        if norm.startswith(base_tag) and game_dir is not None:
-            rest = _sub_wildcards(norm[len(base_tag) :], "steamuser")
-            results.append(("game", game_dir, game_dir / rest if rest else game_dir))
-            return results
-
-    return results
-
-
-_LINUX_TEMPLATE_ROOTS: dict[str, tuple[str, ...]] = {
-    "<xdgData>": (".local", "share"),
-    "<xdgConfig>": (".config",),
-    "<home>": (),
-}
-_HOME_WALK_LIMIT = 2000  # files per template: a wrong template must not sweep the home folder
-
-
-def _linux_only_spec(spec: object) -> bool:
-    """A Ludusavi save path that applies on Linux (its `when` names os: linux)."""
-    if not isinstance(spec, dict):
-        return False
-    tags = spec.get("tags")
-    if isinstance(tags, list) and tags and "save" not in {str(t).strip().lower() for t in tags}:
-        return False
-    when = spec.get("when")
-    if not isinstance(when, list):
-        return False
-    return any(isinstance(w, dict) and str(w.get("os", "")).strip().lower() == "linux" for w in when)
-
-
-def _resolve_manifest_home_paths(entry: dict[str, object]) -> list[tuple[str, Path, Path]]:
-    """("home", file, path under $HOME) for the Linux save paths of a Ludusavi entry (native games).
-
-    Only <xdgData>, <xdgConfig> and <home> templates marked for Linux, and only files that
-    home_entry_allowed accepts (never dotfiles of the session, keys or executables).
-    """
-    files_spec = entry.get("files")
-    if not isinstance(files_spec, dict):
-        return []
-    root = _home_root()
-    try:
-        root_resolved = root.resolve()
-    except OSError:
-        return []
-    out: list[tuple[str, Path, Path]] = []
-    seen: set[str] = set()
-    for raw_tpl, spec in files_spec.items():
-        if not _linux_only_spec(spec):
-            continue
-        norm = str(raw_tpl).replace("\\", "/").strip()
-        base_parts: tuple[str, ...] | None = None
-        rest = ""
-        for tag, parts in _LINUX_TEMPLATE_ROOTS.items():
-            if norm.startswith(tag):
-                base_parts, rest = parts, norm[len(tag):].lstrip("/")
-                break
-        if base_parts is None or not rest or "<" in rest:
-            continue
-        base = root.joinpath(*base_parts)
-        try:
-            matches = list(base.glob(rest)) if any(ch in rest for ch in "*?[") else [base / rest]
-        except (OSError, ValueError):
-            continue
-        for cand in matches:
-            if cand.is_symlink() or not is_within(cand, root_resolved):
-                continue
-            files = [cand] if cand.is_file() else []
-            if cand.is_dir():
-                for dirpath, dirnames, filenames in os.walk(cand, followlinks=False):
-                    dirnames[:] = [d for d in dirnames if not (Path(dirpath) / d).is_symlink()]
-                    files.extend(Path(dirpath) / f for f in filenames)
-                    if len(files) > _HOME_WALK_LIMIT:
-                        break
-            for src in files[:_HOME_WALK_LIMIT]:
-                try:
-                    st = src.lstat()
-                    rel = src.relative_to(root)
-                except (OSError, ValueError):
-                    continue
-                if not stat.S_ISREG(st.st_mode) or not home_entry_allowed(rel.parts, st.st_mode):
-                    continue
-                if rel.as_posix() not in seen:
-                    seen.add(rel.as_posix())
-                    out.append(("home", src, rel))
-    return out
-
-
-def _manifest_registry_paths(entry: dict[str, object]) -> list[str]:
-    """Return applicable Windows registry paths declared in a Ludusavi manifest entry."""
-    reg_paths: list[str] = []
-    reg_spec = entry.get("registry")
-    if isinstance(reg_spec, dict):
-        for raw_reg, spec in reg_spec.items():
-            if _manifest_entry_applies(spec) and str(raw_reg).strip():
-                reg_paths.append(str(raw_reg).strip())
-    return reg_paths
-
-
-def _resolve_manifest_save_paths(
-    prefix_dir: Path,
-    entry: dict[str, object],
-    game_dir: Path | None = None,
-) -> tuple[list[tuple[str, Path, Path]], list[str]]:
-    """Resolve Ludusavi manifest files and registry paths inside prefix_dir/game_dir."""
-    file_entries: list[tuple[str, Path, Path]] = []
-    seen_files: set[tuple[str, str]] = set()
-
-    root = _unwrap_prefix_root(prefix_dir)
-    if root.is_symlink():
-        drive_c = root / "drive_c"
-        user_dirs: list[Path] = []
-    else:
-        drive_c = _resolve_drive_c_target(root)
-        users_dir = _prefix_users_dir(root)
-        user_dirs = []
-        if users_dir is not None:
-            try:
-                user_dirs = [
-                    d
-                    for d in users_dir.iterdir()
-                    if not d.is_symlink()
-                    and d.is_dir()
-                    and d.name.lower() not in {"default", "default user", "all users"}
-                ]
-            except OSError:
-                user_dirs = []
-
-    files_spec = entry.get("files")
-    if isinstance(files_spec, dict):
-        for raw_tpl, spec in files_spec.items():
-            if not _manifest_entry_applies(spec):
-                continue
-            for section, section_root, target_pat in _expand_manifest_template(
-                str(raw_tpl), user_dirs, drive_c, game_dir
-            ):
-                if section_root.is_symlink() or not section_root.is_dir():
-                    continue
-                try:
-                    section_root_resolved = section_root.resolve()
-                except OSError:
-                    continue
-
-                pat_str = str(target_pat)
-                if any(ch in pat_str for ch in ("*", "?", "[")):
-                    try:
-                        rel_pat = target_pat.relative_to(section_root).as_posix()
-                        matched_paths = list(section_root.glob(rel_pat))
-                    except (OSError, ValueError):
-                        matched_paths = []
-                else:
-                    matched_paths = [target_pat]
-
-                for cand in matched_paths:
-                    if cand.is_symlink() or not is_within(cand, section_root_resolved):
-                        continue
-                    if cand.is_file():
-                        rel = cand.relative_to(section_root)
-                        key = (section, rel.as_posix())
-                        if key not in seen_files:
-                            seen_files.add(key)
-                            file_entries.append((section, cand, rel))
-                    elif cand.is_dir():
-                        for dirpath, dirnames, filenames in os.walk(cand, followlinks=False):
-                            dirnames[:] = [
-                                d for d in dirnames if not (Path(dirpath) / d).is_symlink()
-                            ]
-                            cur = Path(dirpath)
-                            for fname in filenames:
-                                src_file = cur / fname
-                                if (
-                                    src_file.is_symlink()
-                                    or not src_file.is_file()
-                                    or not is_within(src_file, section_root_resolved)
-                                ):
-                                    continue
-                                rel = src_file.relative_to(section_root)
-                                key = (section, rel.as_posix())
-                                if key not in seen_files:
-                                    seen_files.add(key)
-                                    file_entries.append((section, src_file, rel))
-
-    reg_paths = _manifest_registry_paths(entry)
-
-    file_entries.sort(key=lambda item: (item[0], item[2].as_posix()))
-    return file_entries, reg_paths
-
-
-_HIVE_TO_REG_FILE: dict[str, tuple[str, str]] = {
-    "HKEY_CURRENT_USER": ("HKEY_CURRENT_USER", "user.reg"),
-    "HKCU": ("HKEY_CURRENT_USER", "user.reg"),
-    "HKEY_LOCAL_MACHINE": ("HKEY_LOCAL_MACHINE", "system.reg"),
-    "HKLM": ("HKEY_LOCAL_MACHINE", "system.reg"),
-    "HKEY_USERS\\.DEFAULT": ("HKEY_USERS\\.DEFAULT", "userdef.reg"),
-    "HKU\\.DEFAULT": ("HKEY_USERS\\.DEFAULT", "userdef.reg"),
-}
-
-
-def _split_reg_hive(reg_path: str) -> tuple[str, str, str] | None:
-    """Return (canonical_hive, reg_filename, normalized_subkey) for a Windows registry path."""
-    norm = reg_path.strip().replace("/", "\\")
-    while "\\\\" in norm:
-        norm = norm.replace("\\\\", "\\")
-    norm = norm.strip("\\")
-    if not norm:
-        return None
-    upper = norm.upper()
-    for prefix, (hive, reg_file) in _HIVE_TO_REG_FILE.items():
-        if upper == prefix or upper.startswith(prefix + "\\"):
-            subkey = norm[len(prefix) :].lstrip("\\")
-            if not subkey:
-                return None
-            return hive, reg_file, subkey
-    return None
-
-
-def _parse_wine_reg_sections(reg_text: str) -> list[tuple[str, str, list[str]]]:
-    """Parse a Wine .reg file into [(unescaped_subkey, header_line, value_lines), ...]."""
-    sections: list[tuple[str, str, list[str]]] = []
-    cur_subkey: str | None = None
-    cur_header = ""
-    cur_lines: list[str] = []
-    continuing = False
-
-    for line in reg_text.splitlines():
-        if continuing and cur_subkey is not None:
-            cur_lines.append(line)
-            continuing = line.endswith("\\")
-            continue
-        stripped = line.strip()
-        if stripped.startswith("[") and "]" in stripped:
-            if cur_subkey is not None:
-                sections.append((cur_subkey, cur_header, cur_lines))
-            rbracket = stripped.rindex("]")
-            raw_key = stripped[1:rbracket]
-            cur_subkey = raw_key.replace("\\\\", "\\")
-            cur_header = line
-            cur_lines = []
-            continuing = False
-            continue
-        if cur_subkey is not None:
-            if not stripped:
-                sections.append((cur_subkey, cur_header, cur_lines))
-                cur_subkey = None
-                cur_header = ""
-                cur_lines = []
-                continue
-            if stripped.startswith(";"):
-                continue
-            cur_lines.append(line)
-            continuing = line.endswith("\\")
-
-    if cur_subkey is not None:
-        sections.append((cur_subkey, cur_header, cur_lines))
-    return sections
-
-
-def _extract_registry_saves(prefix_dir: Path, reg_paths: list[str]) -> bytes | None:
-    """Extract matching Wine registry keys from prefix_dir as UTF-8 JSON bytes."""
-    root = _unwrap_prefix_root(prefix_dir)
-    if not reg_paths or root.is_symlink() or not root.is_dir():
-        return None
-    wine_root = _resolve_wine_root(root)
-    targets_by_file: dict[str, list[tuple[str, str]]] = {}
-    for raw_path in reg_paths:
-        parsed = _split_reg_hive(raw_path)
-        if parsed is None:
-            continue
-        hive, reg_filename, subkey = parsed
-        targets_by_file.setdefault(reg_filename, []).append((hive, subkey))
-
-    if not targets_by_file:
-        return None
-
-    extracted: list[dict[str, object]] = []
-    for reg_filename, targets in sorted(targets_by_file.items()):
-        reg_file = wine_root / reg_filename
-        if not reg_file.is_file() or reg_file.is_symlink():
-            continue
-        try:
-            text = reg_file.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        sections = _parse_wine_reg_sections(text)
-        for sec_subkey, _, val_lines in sections:
-            value_only_lines = [ln for ln in val_lines if not ln.lstrip().startswith("#")]
-            if not value_only_lines:
-                continue
-            sec_low = sec_subkey.lower()
-            matched_hive: str | None = None
-            for hive, target_subkey in targets:
-                t_low = target_subkey.lower()
-                if sec_low == t_low or sec_low.startswith(t_low + "\\"):
-                    matched_hive = hive
-                    break
-            if matched_hive is not None:
-                extracted.append(
-                    {
-                        "hive": matched_hive,
-                        "subkey": sec_subkey,
-                        "lines": value_only_lines,
-                    }
-                )
-
-    if not extracted:
-        return None
-    payload = {"version": 1, "entries": extracted}
-    return json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
-
-
-_REGISTRY_BLOCKED_SEGMENTS = (
-    "\\currentversion\\run",
-    "\\currentversion\\runonce",
-    "\\currentversion\\runservices",
-    "\\currentversion\\winlogon",
-    "\\currentversion\\windows",
-    "\\currentversion\\policies\\explorer\\run",
-    "\\currentversion\\image file execution options",
-    "\\active setup\\",
-    "\\appinit_dlls",
-    "\\environment",
-    "\\classes\\",
-    "\\shell\\open\\command",
-)
-
-
-def _is_registry_subkey_safe(subkey: str) -> bool:
-    """Only allow game-save subkeys under Software\\; block autostart, services, and command-exec keys."""
-    low = "\\" + subkey.lower().strip("\\")
-    if not low.startswith("\\software\\"):
-        return False
-    if low in ("\\software", "\\software\\classes") or low.startswith("\\software\\classes\\"):
-        return False
-    for bad in _REGISTRY_BLOCKED_SEGMENTS:
-        if bad in low:
-            return False
-    return True
-
-
-def _restore_registry_saves(prefix_dir: Path, reg_json_bytes: bytes) -> int:
-    """Restore registry key entries from JSON bytes into Wine .reg files in prefix_dir."""
-    if len(reg_json_bytes) > _RESTORE_MAX_FILE_BYTES:
-        raise RuntimeError("Registry save payload exceeds maximum allowed size")
-    try:
-        payload = json.loads(reg_json_bytes.decode("utf-8", errors="replace"))
-    except json.JSONDecodeError as exc:
-        raise RuntimeError(f"Invalid registry save JSON: {exc}") from exc
-    if not isinstance(payload, dict) or not isinstance(payload.get("entries"), list):
-        return 0
-
-    _, wine_root = _require_safe_wine_root(prefix_dir)
-    wine_root.mkdir(parents=True, exist_ok=True)
-    by_file: dict[str, list[tuple[str, list[str]]]] = {}
-
-    for item in payload["entries"]:
-        if not isinstance(item, dict):
-            continue
-        hive_raw = str(item.get("hive", "")).strip().upper()
-        subkey = str(item.get("subkey", "")).strip().replace("/", "\\").strip("\\")
-        raw_lines = item.get("lines")
-        if not subkey or "\n" in subkey or "\r" in subkey or "\0" in subkey or "[" in subkey or "]" in subkey:
-            continue
-        if not _is_registry_subkey_safe(subkey):
-            logging.warning("Refused unsafe registry save subkey during restore: %s", subkey)
-            continue
-        if not isinstance(raw_lines, list):
-            continue
-        hive_info = _HIVE_TO_REG_FILE.get(hive_raw)
-        if hive_info is None:
-            continue
-        _, reg_filename = hive_info
-        lines: list[str] = []
-        prev_continued = False
-        for ln in raw_lines:
-            if not isinstance(ln, str) or "\n" in ln or "\r" in ln or "\0" in ln:
-                continue
-            ls = ln.lstrip()
-            if not ls or ls.startswith("["):
-                continue
-            if not prev_continued and not (ls.startswith('"') or ls.startswith("@=")):
-                continue
-            lines.append(ln)
-            prev_continued = ln.endswith("\\")
-        if lines:
-            by_file.setdefault(reg_filename, []).append((subkey, lines))
-
-    restored_count = 0
-    stamp = int(time.time())
-    for reg_filename, items in by_file.items():
-        reg_file = wine_root / reg_filename
-        if reg_file.is_symlink():
-            continue
-        try:
-            existing_text = reg_file.read_text(encoding="utf-8", errors="replace")
-        except FileNotFoundError:
-            existing_text = ""
-
-        if not existing_text.strip():
-            existing_text = "WINE REGISTRY Version 2\n"
-
-        existing_sections = _parse_wine_reg_sections(existing_text)
-        item_map = {subkey.lower(): (subkey, lines) for subkey, lines in items}
-        replaced_keys: set[str] = set()
-
-        # Rebuild file preserving header and non-overwritten sections
-        header_lines: list[str] = []
-        for ln in existing_text.splitlines():
-            if ln.strip().startswith("["):
-                break
-            header_lines.append(ln)
-        if not header_lines:
-            header_lines = ["WINE REGISTRY Version 2", ""]
-
-        out_lines = list(header_lines)
-        for sec_subkey, sec_header, sec_lines in existing_sections:
-            sec_low = sec_subkey.lower()
-            if sec_low in item_map:
-                _, new_lines = item_map[sec_low]
-                out_lines.append(sec_header)
-                out_lines.extend(new_lines)
-                out_lines.append("")
-                replaced_keys.add(sec_low)
-                restored_count += 1
-            else:
-                out_lines.append(sec_header)
-                out_lines.extend(sec_lines)
-                out_lines.append("")
-
-        for subkey, new_lines in items:
-            sec_low = subkey.lower()
-            if sec_low in replaced_keys:
-                continue
-            replaced_keys.add(sec_low)
-            escaped_subkey = subkey.replace("\\", "\\\\")
-            out_lines.append(f"[{escaped_subkey}] {stamp}")
-            out_lines.extend(new_lines)
-            out_lines.append("")
-            restored_count += 1
-
-        atomic_write_bytes(reg_file, ("\n".join(out_lines).rstrip() + "\n").encode("utf-8"))
-
-    return restored_count
-
-
 # Save folders outside the Wine prefix, stored in snapshots under their own section.
 # "steamcloud" = Steam's local cloud copy (userdata/<user>/<appid>/remote).
 EXTRA_SECTIONS = ("steamcloud",)
@@ -958,7 +331,7 @@ ExtraDirs = tuple[tuple[str, Path], ...]
 _EXTRA_SKIP_DIRS = frozenset({"shadercache", "cache", "logs", "dxvk", "temp", "gpucache"})
 _EXTRA_SKIP_SUFFIXES = (".log", ".dxvk-cache", ".tmp")
 
-# "home" section (native games' saves under $HOME, from Ludusavi): only these folders, each with a
+# "home" section (native games' saves under $HOME, from Ludusavi import or home_files): only these folders, each with a
 # game folder below it; the blocked ones and the names/suffixes below are refused even inside them.
 _HOME_ALLOWED_ROOTS = (
     (".local", "share"), (".local", "state"), (".config",), (".renpy",), ("documents", "my games"),
@@ -1110,17 +483,6 @@ def _collect_prefix_save_entries(
                 seen.add(("ProgramData", rel.as_posix()))
                 entries.append(("ProgramData", src_file, rel))
 
-    if game_name or steam_appid is not None:
-        manifest_entry = find_manifest_game_entry(game_name, steam_appid=steam_appid)
-        if manifest_entry is not None:
-            m_files, _ = _resolve_manifest_save_paths(prefix_dir, manifest_entry, game_dir=game_dir)
-            m_files += _resolve_manifest_home_paths(manifest_entry)
-            for section, src_file, rel in m_files:
-                key = (section, rel.as_posix())
-                if key not in seen:
-                    seen.add(key)
-                    entries.append((section, src_file, rel))
-
     entries.sort(key=lambda item: (item[0], item[2].as_posix()))
     return entries
 
@@ -1231,7 +593,6 @@ def _write_saves_zip_atomic(
     entries = _collect_prefix_save_entries(
         prefix_dir, game_name, game_dir, steam_appid, extra_dirs, home_files, strict=True,
     )
-    reg_bytes = _extract_manifest_reg_bytes(prefix_dir, game_name, steam_appid)
     written = 0
     total_bytes = 0
     has_content = False
@@ -1275,17 +636,6 @@ def _write_saves_zip_atomic(
                     total_bytes += size
                     written += 1
                     seen.add(name)
-            if reg_bytes:
-                if written >= _RESTORE_MAX_ENTRIES:
-                    raise RuntimeError(f"Snapshot exceeds maximum entry count ({_RESTORE_MAX_ENTRIES})")
-                if len(reg_bytes) > _RESTORE_MAX_FILE_BYTES or total_bytes + len(reg_bytes) > _RESTORE_MAX_TOTAL_BYTES:
-                    raise RuntimeError("Snapshot size limit exceeded on registry.json")
-                digest.update(f"registry/registry.json\0{len(reg_bytes)}\0".encode())
-                digest.update(reg_bytes)
-                if zf is not None:
-                    zf.writestr(f"{key_prefix}/registry/registry.json", reg_bytes)
-                written += 1
-                has_content = True
         if written and tmp_zip is not None and target_zip is not None:
             os.replace(tmp_zip, target_zip)
         return written, digest.hexdigest() if has_content else ""
@@ -1983,23 +1333,6 @@ def restore_prefix_state_snapshot(snapshot_zip: Path, prefix_dir: Path) -> tuple
     return reg_count, dll_count
 
 
-def _extract_manifest_reg_bytes(
-    prefix_dir: Path,
-    game_name: str,
-    steam_appid: int | None,
-) -> bytes | None:
-    """Extract registry saves if a Ludusavi manifest entry defines registry paths."""
-    if not game_name and steam_appid is None:
-        return None
-    entry = find_manifest_game_entry(game_name, steam_appid=steam_appid)
-    if entry is None:
-        return None
-    reg_paths = _manifest_registry_paths(entry)
-    if not reg_paths:
-        return None
-    return _extract_registry_saves(prefix_dir, reg_paths)
-
-
 def compute_prefix_saves_fingerprint(
     prefix_dir: Path,
     game_name: str = "",
@@ -2017,8 +1350,7 @@ def compute_prefix_saves_fingerprint(
         extra_dirs=extra_dirs,
         home_files=home_files,
     )
-    reg_bytes = _extract_manifest_reg_bytes(prefix_dir, game_name, steam_appid)
-    if not entries and not reg_bytes:
+    if not entries:
         return SaveFingerprint(latest_mtime=0.0, file_count=0, digest="")
 
     h = hashlib.sha256()
@@ -2039,19 +1371,6 @@ def compute_prefix_saves_fingerprint(
             if file_identity(os.fstat(fh.fileno())) != file_identity(st):
                 raise RuntimeError(f"Save changed while calculating its fingerprint: {src_file}")
         latest_mtime = max(latest_mtime, float(st.st_mtime))
-        file_count += 1
-
-    if reg_bytes:
-        h.update(f"registry/registry.json\0{len(reg_bytes)}\0".encode())
-        h.update(reg_bytes)
-        wine_root = _resolve_wine_root(prefix_dir)
-        for reg_name in ("user.reg", "system.reg", "userdef.reg"):
-            rp = wine_root / reg_name
-            if rp.is_file() and not rp.is_symlink():
-                try:
-                    latest_mtime = max(latest_mtime, float(rp.stat().st_mtime))
-                except OSError:
-                    pass
         file_count += 1
 
     if file_count == 0:
@@ -2327,8 +1646,7 @@ def push_game_saves(
         steam_appid=steam_appid,
         extra_dirs=extra_dirs,
     )
-    reg_bytes = _extract_manifest_reg_bytes(prefix_dir, game_name, steam_appid)
-    if not entries and not reg_bytes:
+    if not entries:
         return None
 
     repo.open_sync_root(sync_root)  # never creates a missing (unmounted) folder
@@ -2338,13 +1656,13 @@ def push_game_saves(
         tmp_zip = repo.staging_file(game_sync_dir)
         try:
             with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                file_count, total_uncompressed = _write_save_entries(zf, entries, reg_bytes)
+                file_count, total_uncompressed = _write_save_entries(zf, entries)
                 if file_count == 0:
                     zf.close()
                     tmp_zip.unlink(missing_ok=True)
                     return None
                 digest, fp_count, _ = repo.save_entries_digest(zf)
-                if fp_count == 0 and not reg_bytes:
+                if fp_count == 0:
                     zf.close()
                     tmp_zip.unlink(missing_ok=True)
                     return None
@@ -2417,7 +1735,7 @@ def _push_parents(
 
 
 def _write_save_entries(
-    zf: zipfile.ZipFile, entries: list[tuple[str, Path, Path]], reg_bytes: bytes | None,
+    zf: zipfile.ZipFile, entries: list[tuple[str, Path, Path]],
 ) -> tuple[int, int]:
     """Write save/<section>/<path> entries (bounded, checked against changes while reading)."""
     file_count = 0
@@ -2456,14 +1774,6 @@ def _write_save_entries(
                 raise RuntimeError(f"Save file changed while syncing (is the game running?): {src_file.name}")
         total_uncompressed += file_bytes
         file_count += 1
-    if reg_bytes:
-        if file_count + 1 > _RESTORE_MAX_ENTRIES:
-            raise RuntimeError(f"Backup exceeds maximum entry count ({_RESTORE_MAX_ENTRIES})")
-        if len(reg_bytes) > _RESTORE_MAX_FILE_BYTES or total_uncompressed + len(reg_bytes) > _RESTORE_MAX_TOTAL_BYTES:
-            raise RuntimeError("Backup size limit exceeded on registry.json")
-        zf.writestr("save/registry/registry.json", reg_bytes)
-        total_uncompressed += len(reg_bytes)
-        file_count += 1
     return file_count, total_uncompressed
 
 
@@ -2490,14 +1800,14 @@ def _parse_sync_zip_entry(
     game_dir: Path | None = None,
     steam_appid: int | None = None,
 ) -> tuple[str, tuple[str, ...]] | None:
-    """Extract (section, rel_parts) for valid users/, ProgramData/, game/, or registry/ entries."""
+    """Extract (section, rel_parts) for valid users/, ProgramData/, game/, home/, or extra save entries."""
     del game_dir, steam_appid
     if not filename or filename.startswith("/") or "\\" in filename:
         return None
     parts = Path(filename).parts
     if any(p in ("..", "", ".") for p in parts):
         return None
-    valid_sections = ("users", "ProgramData", "game", "registry", "home", *EXTRA_SECTIONS)
+    valid_sections = ("users", "ProgramData", "game", "home", *EXTRA_SECTIONS)
     if len(parts) >= 2 and parts[0] in valid_sections:
         found = parts[0], parts[1:]
     elif len(parts) >= 3 and parts[1] in valid_sections:
@@ -2736,104 +2046,6 @@ def remove_restored_snapshot(
         return False
 
 
-_BRACKET_EXPR_RE = re.compile(r"\[[^\]]*\]")
-
-
-def _has_wildcard(seg: str) -> bool:
-    return any(ch in seg for ch in ("*", "?", "["))
-
-
-def _is_wildcard_only_segment(seg: str) -> bool:
-    """True when a path segment has no literal characters (e.g. '*', '**', '?', '*.*', '[a-z]*')."""
-    stripped = _BRACKET_EXPR_RE.sub("", seg)
-    return all(ch in "*?." for ch in stripped)
-
-
-def _allowed_game_save_patterns(
-    game_name: str = "",
-    steam_appid: int | None = None,
-) -> tuple[tuple[tuple[str, ...], bool], ...]:
-    """Return (lowercased_parts, allow_descend) patterns under game_dir from the local Ludusavi manifest."""
-    if not game_name and steam_appid is None:
-        return ()
-    entry = find_manifest_game_entry(game_name, steam_appid=steam_appid)
-    if entry is None:
-        return ()
-    files_spec = entry.get("files")
-    if not isinstance(files_spec, dict):
-        return ()
-    dummy_drive_c = Path("/__dummy_drive_c__")
-    dummy_game_dir = Path("/__dummy_game__")
-    patterns: list[tuple[tuple[str, ...], bool]] = []
-    seen: set[tuple[tuple[str, ...], bool]] = set()
-    for raw_tpl, spec in files_spec.items():
-        if not _manifest_entry_applies(spec):
-            continue
-        raw_str = str(raw_tpl).replace("\\", "/").strip()
-        is_dir_tpl = raw_str.endswith("/")
-        for section, _section_root, target_pat in _expand_manifest_template(
-            raw_str, [], dummy_drive_c, dummy_game_dir
-        ):
-            if section != "game":
-                continue
-            try:
-                parts = target_pat.relative_to(dummy_game_dir).parts
-            except ValueError:
-                continue
-            if not parts or any(p in ("", ".", "..") or "<" in p or "\\" in p for p in parts):
-                continue
-            if _is_wildcard_only_segment(parts[0]):
-                continue
-            low_parts = tuple(p.lower() for p in parts)
-            allow_descend = is_dir_tpl or not _has_wildcard(low_parts[-1])
-            item = (low_parts, allow_descend)
-            if item not in seen:
-                seen.add(item)
-                patterns.append(item)
-    return tuple(patterns)
-
-
-def _match_game_pattern(
-    low_rel: tuple[str, ...],
-    pat: tuple[str, ...],
-    allow_descend: bool,
-) -> bool:
-    """Anchored segment-by-segment match from index 0; '**' consumes zero or more segments."""
-    n_rel = len(low_rel)
-    n_pat = len(pat)
-
-    def _step(ri: int, pi: int) -> bool:
-        while pi < n_pat:
-            p = pat[pi]
-            if p == "**":
-                while pi + 1 < n_pat and pat[pi + 1] == "**":
-                    pi += 1
-                if pi + 1 == n_pat:
-                    return True
-                for k in range(ri, n_rel + 1):
-                    if _step(k, pi + 1):
-                        return True
-                return False
-            if ri >= n_rel or not fnmatch.fnmatchcase(low_rel[ri], p):
-                return False
-            ri += 1
-            pi += 1
-        return ri == n_rel or allow_descend
-
-    return _step(0, 0)
-
-
-def _game_entry_allowed(
-    rel_parts: tuple[str, ...],
-    patterns: tuple[tuple[tuple[str, ...], bool], ...],
-) -> bool:
-    """True when a game/ archive entry falls within a known local save root for the game."""
-    if not rel_parts or not patterns:
-        return False
-    low_rel = tuple(p.lower() for p in rel_parts)
-    return any(_match_game_pattern(low_rel, pat, allow_descend) for pat, allow_descend in patterns)
-
-
 def _validate_open_zip(
     zf: zipfile.ZipFile,
     *,
@@ -2842,7 +2054,7 @@ def _validate_open_zip(
     enforce_game_roots: bool = True,
 ) -> list[zipfile.ZipInfo]:
     """Validate archive limits and fail-closed game/ save-root restrictions on an open ZipFile."""
-    patterns = _allowed_game_save_patterns(game_name, steam_appid) if enforce_game_roots else ()
+    del steam_appid
     infolist = zf.infolist()
     payload_infos = [i for i in infolist if i.filename != repo.REV_MANIFEST]
     if len(payload_infos) > _RESTORE_MAX_ENTRIES:
@@ -2861,10 +2073,10 @@ def _validate_open_zip(
         parsed = _parse_sync_zip_entry(info.filename)
         if parsed is None:
             continue
-        section, rel_parts = parsed
+        section, _rel_parts = parsed
         if info.file_size > _RESTORE_MAX_FILE_BYTES:
             raise RuntimeError(f"Sync file too large: {info.filename}")
-        if enforce_game_roots and section == "game" and not _game_entry_allowed(rel_parts, patterns):
+        if enforce_game_roots and section == "game":
             raise RuntimeError(
                 f"Refused game/ save entry outside known save roots for "
                 f"{game_name or 'game'}: {info.filename}"
@@ -2912,8 +2124,6 @@ def _restore_saves_archive(
     root_prefix = _unwrap_prefix_root(prefix_dir)
     extras = {name: root for name, root in (extra_dirs or ()) if name in EXTRA_SECTIONS}
     staged_by_target: dict[Path, Path] = {}
-    reg_payloads: list[bytes] = []
-    reg_restored = 0
     total_bytes = 0
     expected_files = 0
     verified_targets: set[Path] = set()
@@ -2971,39 +2181,10 @@ def _restore_saves_archive(
                 if parsed is None:
                     continue
                 section, rel_parts = parsed
-                if section != "registry" and restore_entry_blocked(rel_parts, info.external_attr):
+                if restore_entry_blocked(rel_parts, info.external_attr):
                     continue
                 if info.file_size > _RESTORE_MAX_FILE_BYTES:
                     raise RuntimeError(f"Sync file too large: {info.filename}")
-
-                if section == "registry":
-                    if verify_only:
-                        return 0
-                    if rel_parts != ("registry.json",):
-                        continue
-                    if root_prefix.is_symlink():
-                        raise OSError(f"Unsafe target wine root: {prefix_dir}")
-                    chunks: list[bytes] = []
-                    copied = 0
-                    with zf.open(info, "r") as src_fh:
-                        while chunk := src_fh.read(65536):
-                            copied += len(chunk)
-                            total_bytes += len(chunk)
-                            if (
-                                copied > _RESTORE_MAX_FILE_BYTES
-                                or total_bytes > _RESTORE_MAX_TOTAL_BYTES
-                            ):
-                                raise RuntimeError(
-                                    f"Decompression limit exceeded on {info.filename}"
-                                )
-                            chunks.append(chunk)
-                    raw_reg = b"".join(chunks)
-                    try:
-                        json.loads(raw_reg.decode("utf-8", errors="replace"))
-                    except json.JSONDecodeError as exc:
-                        raise RuntimeError(f"Invalid registry save JSON: {exc}") from exc
-                    reg_payloads.append(raw_reg)
-                    continue
 
                 if section == "game":
                     if game_dir is None or game_dir_resolved is None:
@@ -3015,7 +2196,7 @@ def _restore_saves_archive(
                 elif section == "home":
                     if not allow_home:
                         continue
-                    # Native games' files under $HOME (from Ludusavi): allowed save folders only, and an
+                    # Native games' files under $HOME: allowed save folders only, and an
                     # existing file is replaced only when the safety snapshot holds it.
                     if not home_entry_allowed(rel_parts, info.external_attr >> 16):
                         continue
@@ -3097,43 +2278,14 @@ def _restore_saves_archive(
         if verify_only:
             return len(verified_targets) if len(verified_targets) == expected_files else 0
 
-        def _apply_regs() -> None:
-            nonlocal reg_restored
-            if not reg_payloads:
-                return
-            _, wine_root = _require_safe_wine_root(root_prefix)
-            reg_backups: dict[Path, bytes | None] = {}
-            for reg_name in ("user.reg", "system.reg", "userdef.reg"):
-                rp = wine_root / reg_name
-                if not rp.is_symlink():
-                    reg_backups[rp] = rp.read_bytes() if rp.is_file() else None
-            try:
-                for raw_reg in reg_payloads:
-                    if _restore_registry_saves(root_prefix, raw_reg) > 0:
-                        reg_restored += 1
-            except BaseException:
-                for rp, orig_bytes in reg_backups.items():
-                    try:
-                        if orig_bytes is None:
-                            rp.unlink(missing_ok=True)
-                        else:
-                            atomic_write_bytes(rp, orig_bytes)
-                    except OSError:
-                        pass
-                raise
-
         staged = [(tmp_path, target) for target, tmp_path in staged_by_target.items()]
-        _commit_staged_files(
-            staged,
-            mtime=remote_updated_at,
-            post_commit=_apply_regs if reg_payloads else None,
-        )
+        _commit_staged_files(staged, mtime=remote_updated_at)
     except BaseException:
         for tmp_path in staged_by_target.values():
             tmp_path.unlink(missing_ok=True)
         raise
 
-    return len(staged_by_target) + reg_restored
+    return len(staged_by_target)
 
 
 def _read_sync_meta(meta_path: Path) -> dict[str, object] | None:
@@ -3222,9 +2374,7 @@ def plan_sync_all(
             entries = _collect_prefix_save_entries(
                 prefix_dir, game_name, item_game_dir, item_appid, item_extra,
             )
-            has_local = any(_save_file_nonempty(path) for _, path, _ in entries) or bool(
-                _extract_manifest_reg_bytes(prefix_dir, game_name, item_appid)
-            )
+            has_local = any(_save_file_nonempty(path) for _, path, _ in entries)
         action, reason = _plan_action(state, distinct, has_local, local_fp, prefix_dir, sync_root, slug)
         problem = _identity_problem(state.heads(), linked_save_id, item_appid) if distinct else ""
         if problem and action != "IN_SYNC":  # never pull or push across different games silently
@@ -3305,7 +2455,7 @@ def preview_sync_operation(
     steam_appid: int | None = None,
     extra_dirs: ExtraDirs | None = None,
 ) -> SyncDryRunPreview:
-    """Build a dry-run preview of files and registry entries for a sync operation."""
+    """Build a dry-run preview of files for a sync operation."""
     slug, preview_dir, _ = _game_sync_folder(sync_root, game_name, prefix_dir, game_dir)
     if action:
         effective_action = action.strip().upper()
@@ -3349,21 +2499,6 @@ def preview_sync_operation(
                 )
             )
             total_bytes += fsize
-        reg_bytes = _extract_manifest_reg_bytes(prefix_dir, game_name, steam_appid)
-        if reg_bytes:
-            try:
-                reg_payload = json.loads(reg_bytes.decode("utf-8"))
-                registry_entries = len(reg_payload.get("entries", []))
-            except (ValueError, TypeError):
-                registry_entries = 1
-            files.append(
-                SyncDryRunFile(
-                    rel_path="registry/registry.json",
-                    size_bytes=len(reg_bytes),
-                    operation="PUSH",
-                )
-            )
-            total_bytes += len(reg_bytes)
     elif effective_action == "PULL":
         preview_heads = repo.scan_game_folder(preview_dir).distinct_heads() if preview_dir.is_dir() else []
         latest_zip = preview_heads[-1].path if preview_heads else preview_dir / "latest.zip"
@@ -3385,21 +2520,8 @@ def preview_sync_operation(
                     if parsed is None:
                         continue
                     section, rel_parts = parsed
-                    if section == "game" and game_dir is None:
+                    if section == "game":
                         continue
-                    if section == "registry" and rel_parts == ("registry.json",):
-                        if info.file_size <= _RESTORE_MAX_FILE_BYTES:
-                            try:
-                                reg_data = json.loads(zf.read(info).decode("utf-8", errors="replace"))
-                                registry_entries = (
-                                    len(reg_data.get("entries", []))
-                                    if isinstance(reg_data, dict)
-                                    else 1
-                                )
-                            except (ValueError, TypeError):
-                                registry_entries = 1
-                        else:
-                            registry_entries = 1
                     rel_str = f"{section}/{'/'.join(rel_parts)}"
                     files.append(
                         SyncDryRunFile(

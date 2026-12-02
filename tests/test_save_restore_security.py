@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -38,12 +37,8 @@ def _publish_crafted_revision(
     return repo.publish_revision(game_sync_dir, tmp_zip, rev_id)
 
 
-def test_game_section_inside_known_save_root_restores(tmp_path: Path) -> None:
-    manifest = tmp_path / "manifest.json"
-    manifest.write_text(
-        json.dumps({"MyGame": {"steam": {"id": 101}, "files": {"<base>/saves": {}}}}),
-        encoding="utf-8",
-    )
+# Local manifest index was removed: any game/ entry is now always refused fail-closed on pull/restore.
+def test_game_section_always_refused_on_pull(tmp_path: Path) -> None:
     sync_root = tmp_path / "sync"
     snaps = tmp_path / "snaps"
     pfx = tmp_path / "pfx"
@@ -58,13 +53,13 @@ def test_game_section_inside_known_save_root_restores(tmp_path: Path) -> None:
         steam_appid=101,
     )
 
-    with mock.patch.object(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest):
-        restored, _ = save_sync.pull_game_saves(
+    with pytest.raises(RuntimeError, match="outside known save roots"):
+        save_sync.pull_game_saves(
             "MyGame", pfx, sync_root, snapshots_root=snaps, game_dir=game_dir, steam_appid=101,
         )
 
-    assert restored == 1
-    assert (game_dir / "saves" / "slot1.sl2").read_bytes() == b"SL2DATA"
+    assert not (game_dir / "saves" / "slot1.sl2").exists()
+    assert not snaps.exists()
 
 
 @pytest.mark.parametrize(
@@ -77,11 +72,6 @@ def test_game_section_inside_known_save_root_restores(tmp_path: Path) -> None:
 def test_game_section_outside_save_root_rejects_entire_revision_without_writes(
     tmp_path: Path, bad_entry: str,
 ) -> None:
-    manifest = tmp_path / "manifest.json"
-    manifest.write_text(
-        json.dumps({"MyGame": {"steam": {"id": 101}, "files": {"<base>/saves": {}}}}),
-        encoding="utf-8",
-    )
     sync_root = tmp_path / "sync"
     snaps = tmp_path / "snaps"
     pfx = tmp_path / "pfx"
@@ -99,10 +89,7 @@ def test_game_section_outside_save_root_rejects_entire_revision_without_writes(
         steam_appid=101,
     )
 
-    with (
-        mock.patch.object(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest),
-        pytest.raises(RuntimeError, match="outside known save roots"),
-    ):
+    with pytest.raises(RuntimeError, match="outside known save roots"):
         save_sync.pull_game_saves(
             "MyGame", pfx, sync_root, snapshots_root=snaps, game_dir=game_dir, steam_appid=101,
         )
@@ -113,11 +100,6 @@ def test_game_section_outside_save_root_rejects_entire_revision_without_writes(
 
 
 def test_game_section_rejected_when_no_known_game_save_roots(tmp_path: Path) -> None:
-    manifest = tmp_path / "manifest.json"
-    manifest.write_text(
-        json.dumps({"MyGame": {"steam": {"id": 101}, "files": {"<winDocuments>/MyGame": {}}}}),
-        encoding="utf-8",
-    )
     z = tmp_path / "rev.zip"
     with zipfile.ZipFile(z, "w") as f:
         f.writestr("users/steamuser/Documents/MyGame/s.sav", b"OK")
@@ -127,10 +109,7 @@ def test_game_section_rejected_when_no_known_game_save_roots(tmp_path: Path) -> 
     game_dir = tmp_path / "game"
     game_dir.mkdir()
 
-    with (
-        mock.patch.object(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest),
-        pytest.raises(RuntimeError, match="outside known save roots"),
-    ):
+    with pytest.raises(RuntimeError, match="outside known save roots"):
         save_sync._restore_saves_archive(z, pfx, game_dir, game_name="MyGame", steam_appid=101)
 
     assert not pfx.exists()
@@ -171,66 +150,21 @@ def test_blocked_code_extensions_and_versioned_so_rejected_in_users(tmp_path: Pa
     assert (docs / "user.config").read_bytes() == b"CONFIGDATA"
 
 
-def test_anchored_patterns_and_broad_pattern_filtering(tmp_path: Path) -> None:
-    manifest = tmp_path / "manifest.json"
-    manifest.write_text(
-        json.dumps({
-            "G1": {"files": {"<base>/saves": {}}},
-            "G2": {"files": {"<base>/saves/*.sav": {}}},
-            "G3": {"files": {"<base>/*": {}, "<base>/**/*.sav": {}, "<base>": {}}},
-            "G4": {"files": {"<base>/*.sav": {}}},
-        }),
-        encoding="utf-8",
-    )
-    with mock.patch.object(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest):
-        p1 = save_sync._allowed_game_save_patterns("G1")
-        p2 = save_sync._allowed_game_save_patterns("G2")
-        p3 = save_sync._allowed_game_save_patterns("G3")
-        p4 = save_sync._allowed_game_save_patterns("G4")
-
-    assert save_sync._game_entry_allowed(("saves", "slot1.sav"), p1) is True
-    assert save_sync._game_entry_allowed(("evil", "saves", "x.sav"), p1) is False
-    assert save_sync._game_entry_allowed(("saves_evil", "x"), p1) is False
-
-    assert save_sync._game_entry_allowed(("saves", "x.sav"), p2) is True
-    assert save_sync._game_entry_allowed(("evil", "saves", "x.sav"), p2) is False
-    assert save_sync._game_entry_allowed(("saves", "x.sav", "y"), p2) is False
-
-    assert p3 == ()
-    assert save_sync._game_entry_allowed(("renpy", "main.py"), p3) is False
-    assert save_sync._game_entry_allowed(("renpy", "main.sav"), p3) is False
-
-    assert save_sync._game_entry_allowed(("slot1.sav",), p4) is True
-    assert save_sync._game_entry_allowed(("x.sav", "y"), p4) is False
-
-
-def test_config_inside_saves_restores(tmp_path: Path) -> None:
-    manifest = tmp_path / "manifest.json"
-    manifest.write_text(
-        json.dumps({"MyGame": {"steam": {"id": 101}, "files": {"<base>/saves": {}}}}),
-        encoding="utf-8",
-    )
+def test_registry_section_in_zip_is_ignored(tmp_path: Path) -> None:
     pfx = tmp_path / "pfx"
-    (pfx / "drive_c" / "users" / "steamuser").mkdir(parents=True)
-    game_dir = tmp_path / "game"
-    game_dir.mkdir()
-    z = tmp_path / "cfg.zip"
+    (pfx / "drive_c" / "users" / "steamuser" / "Documents").mkdir(parents=True)
+    z = tmp_path / "reg.zip"
     with zipfile.ZipFile(z, "w") as f:
-        f.writestr("game/saves/user.config", b"<config/>")
+        f.writestr("users/steamuser/Documents/save.dat", b"SAVE")
+        f.writestr("registry/registry.json", b'{"version":1,"entries":[{"hive":"HKCU","subkey":"Software\\\\G","lines":["\\"k\\"=\\"v\\""]}]}')
 
-    with mock.patch.object(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest):
-        restored = save_sync._restore_saves_archive(z, pfx, game_dir, game_name="MyGame", steam_appid=101)
-
+    restored = save_sync._restore_saves_archive(z, pfx, None)
     assert restored == 1
-    assert (game_dir / "saves" / "user.config").read_bytes() == b"<config/>"
+    assert (pfx / "drive_c" / "users" / "steamuser" / "Documents" / "save.dat").read_bytes() == b"SAVE"
+    assert not (pfx / "user.reg").exists()
 
 
 def test_local_snapshot_restores_and_verifies_even_if_manifest_changed(tmp_path: Path) -> None:
-    manifest = tmp_path / "manifest.json"
-    manifest.write_text(
-        json.dumps({"MyGame": {"steam": {"id": 101}, "files": {"<base>/saves": {}}}}),
-        encoding="utf-8",
-    )
     home = tmp_path / "home"
     snaps = home / "snapshots"
     snaps.mkdir(parents=True)
@@ -248,10 +182,7 @@ def test_local_snapshot_restores_and_verifies_even_if_manifest_changed(tmp_path:
     with zipfile.ZipFile(clean_snap, "w") as f:
         f.writestr("snap/game/old_root/slot1.sav", b"LOCAL_UNDO")
 
-    with (
-        mock.patch.object(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest),
-        mock.patch.object(save_sync, "_home_root", return_value=home),
-    ):
+    with mock.patch.object(save_sync, "_home_root", return_value=home):
         restored, _ = save_sync.restore_snapshot_safely(
             snap, pfx, "MyGame", game_dir=game_dir, steam_appid=101, dest_root=snaps,
         )

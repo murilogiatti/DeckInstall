@@ -2,7 +2,6 @@
 
 import os
 import zipfile
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -20,26 +19,6 @@ def test_technology_scan_maps_one_binary_once(tmp_path: Path, monkeypatch: pytes
     gfx, _ = gameinfo.detect_game_tech(exe)
     assert gfx == "DirectX 11 + Vulkan"
     mapped.assert_called_once()
-
-
-def test_ludusavi_cold_cache_builds_once_and_returns_independent_values(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    manifest = tmp_path / "manifest.json"
-    manifest.write_text('{"Game":{"steam":{"id":"1"}}}')
-    monkeypatch.setattr(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest)
-    build = Mock(wraps=save_sync._build_ludusavi_index)
-    monkeypatch.setattr(save_sync, "_build_ludusavi_index", build)
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(save_sync.find_manifest_game_entry, ["Game"] * 12))
-
-    build.assert_called_once()
-    first = results[0]
-    assert first is not None
-    assert isinstance(first["steam"], dict)
-    first["steam"]["id"] = "changed"
-    assert save_sync.find_manifest_game_entry("Game") == {"steam": {"id": "1"}}  # callers get copies
 
 
 def test_umu_cache_detects_replaced_inode_and_rejects_symlink(tmp_path: Path) -> None:

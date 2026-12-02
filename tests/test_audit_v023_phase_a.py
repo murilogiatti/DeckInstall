@@ -20,7 +20,6 @@ from deckinstall import (
     library,
     play_monitor,
     proton_policy,
-    save_sync,
     standalone,
     steam_vdf,
     ui,
@@ -303,43 +302,6 @@ def test_kill_pids_never_sigkills_when_initial_epoch_unknown() -> None:
         mon.deleteLater()
 
     assert (987654, signal.SIGKILL) not in kills
-
-
-def test_resolve_manifest_save_paths_with_symlinked_prefix_and_pfx_selflink(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _home(tmp_path, monkeypatch)
-    real_pfx = tmp_path / "Prefixes" / "uid-game"
-    save_dir = real_pfx / "drive_c" / "users" / "steamuser" / "AppData" / "Local" / "TestGame"
-    save_dir.mkdir(parents=True)
-    exact_file = save_dir / "save.dat"
-    glob_file = save_dir / "slot1.sav"
-    exact_file.write_text("exact", encoding="utf-8")
-    glob_file.write_text("glob", encoding="utf-8")
-    (real_pfx / "pfx").symlink_to(".")
-    (real_pfx / "user.reg").write_text("WINE REGISTRY Version 2\n", encoding="utf-8")
-
-    compat_link = tmp_path / "compatdata" / "12345"
-    compat_link.parent.mkdir(parents=True)
-    compat_link.symlink_to(real_pfx)
-
-    entry: dict[str, object] = {
-        "files": {
-            "<winLocalAppData>/TestGame/save.dat": {"tags": ["save"], "when": [{"os": "windows"}]},
-            "<winLocalAppData>/TestGame/*.sav": {"tags": ["save"], "when": [{"os": "windows"}]},
-        },
-        "registry": {"HKEY_CURRENT_USER/Software/TestGame": {"tags": ["save"]}},
-    }
-
-    for p in (compat_link, real_pfx / "pfx", real_pfx):
-        files, reg_paths = save_sync._resolve_manifest_save_paths(p, entry)
-        rels = {rel.as_posix() for _, _, rel in files}
-        assert "steamuser/AppData/Local/TestGame/save.dat" in rels
-        assert "steamuser/AppData/Local/TestGame/slot1.sav" in rels
-        assert reg_paths == ["HKEY_CURRENT_USER/Software/TestGame"]
-
-    with mock.patch.object(save_sync, "find_manifest_game_entry", return_value=entry):
-        save_sync._extract_manifest_reg_bytes(compat_link, "TestGame", None)
 
 
 def test_proton_bulk_options_and_cancel_steam_preserves_manifests(

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import tempfile
@@ -43,50 +42,6 @@ class SaveIntegrityTests(unittest.TestCase):
                     with self.assertRaisesRegex(OSError, "Unsafe target drive_c"):
                         save_sync._restore_saves_archive(archive, prefix, None)
                     self.assertEqual(list(outside.iterdir()), [])
-
-    def test_pull_preserves_manifest_game_files_and_registry_in_snapshot(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            manifest = root / "manifest.json"
-            manifest.write_text(json.dumps({
-                "Manifest Game": {
-                    "steam": {"id": 42},
-                    "files": {"<base>/profile.dat": {}},
-                    "registry": {"HKCU/Software/MyGame": {}},
-                },
-            }), encoding="utf-8")
-            src_prefix, dst_prefix = root / "src", root / "dst"
-            src_game, dst_game = root / "src_game", root / "dst_game"
-            for prefix, game, value in ((src_prefix, src_game, "remote"), (dst_prefix, dst_game, "local")):
-                (prefix / "drive_c").mkdir(parents=True)
-                game.mkdir()
-                (game / "profile.dat").write_text(value, encoding="utf-8")
-                (prefix / "user.reg").write_text(
-                    'WINE REGISTRY Version 2\n\n[Software\\\\MyGame] 1\n"Progress"="' + value + '"\n',
-                    encoding="utf-8",
-                )
-            with mock.patch.object(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest):
-                save_sync.push_game_saves("Manifest Game", src_prefix, root / "sync", src_game, 42)
-                restored, snapshot = save_sync.pull_game_saves(
-                    "Manifest Game", dst_prefix, root / "sync", snapshots_root=root / "snapshots",
-                    game_dir=dst_game, steam_appid=42,
-                )
-            self.assertEqual(restored, 2)
-            self.assertEqual((dst_game / "profile.dat").read_text(encoding="utf-8"), "remote")
-            self.assertIsNotNone(snapshot)
-            with zipfile.ZipFile(snapshot) as zf:
-                self.assertEqual(zf.read("snap/game/profile.dat"), b"local")
-                payload = json.loads(zf.read("snap/registry/registry.json"))
-                self.assertIn('"Progress"="local"', payload["entries"][0]["lines"])
-            with mock.patch.object(save_sync, "DEFAULT_LUDUSAVI_MANIFEST_PATH", manifest):
-                count, safety = save_sync.restore_snapshot_safely(
-                    snapshot, dst_prefix, "Manifest Game", game_dir=dst_game, steam_appid=42,
-                    dest_root=root / "snapshots",
-                )
-            self.assertEqual(count, 2)
-            self.assertIsNotNone(safety)  # the restore always keeps a copy of what it replaces
-            self.assertEqual((dst_game / "profile.dat").read_text(encoding="utf-8"), "local")
-            self.assertIn('"Progress"="local"', (dst_prefix / "user.reg").read_text(encoding="utf-8"))
 
     def test_migration_rejects_nested_destination_before_copying(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
