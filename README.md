@@ -11,7 +11,7 @@ Every game runs in one of two modes:
 
 You can switch a game to the other mode at any time in **Configure**.
 
-**Current version:** `0.47.1`
+**Current version:** `0.47.2`
 
 ## Screenshots
 

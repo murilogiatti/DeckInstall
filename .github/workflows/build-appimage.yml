@@ -179,7 +179,7 @@ jobs:
 
       - name: Install system graphics and build dependencies
         run: |
-          pkgs="libegl1 libgl1 patchelf desktop-file-utils ccache"
+          pkgs="libegl1 libgl1 patchelf desktop-file-utils ccache build-essential perl binutils curl openssl"
           if [ ! -f assets/icon.png ]; then pkgs="$pkgs librsvg2-bin"; fi
           missing=$(for p in $pkgs; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
           if [ -n "$missing" ]; then sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends $missing; fi
@@ -268,6 +268,11 @@ jobs:
           EOF
           chmod +x "$APPDIR/AppRun"
 
+      - name: Bundle OpenSSL LTS and check TLS on Jammy
+        run: |
+          bash tools/bundle-appimage-openssl.sh build/DeckInstall.AppDir
+          bash tools/validate-appimage-tls.sh build/DeckInstall.AppDir
+
       - name: Smoke test packaged AppDir
         run: |
           APPDIR="build/DeckInstall.AppDir"
@@ -301,6 +306,11 @@ jobs:
           rc=0
           "$APPIMAGE" --appimage-extract-and-run --doctor --json > doctor.json || rc=$?
           test "$rc" -le 2
+          # Verify the shipped image (not a host SSL library) after extraction.
+          verify_dir=$(mktemp -d)
+          trap 'rm -rf -- "$verify_dir"' EXIT
+          (cd "$verify_dir"; "$GITHUB_WORKSPACE/${APPIMAGE#./}" --appimage-extract > /dev/null)
+          bash tools/validate-appimage-tls.sh "$verify_dir/squashfs-root"
           python -c "import json; r = json.load(open('doctor.json')); assert r['app'][0]['detail'].endswith('${{ steps.meta.outputs.version }}'), r['app']"
 
       - name: Upload AppImage artifact
