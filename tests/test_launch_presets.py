@@ -131,7 +131,6 @@ def test_presets_are_judged_for_the_game_gpu() -> None:
     laptop = HardwareProfile("amd", "Ryzen 5 5600H with Radeon Graphics", "", (rtx, vega), "wayland", "595.99")
     assert availability("descriptor_heap", rtx, laptop) == (OK, "")
     assert availability("disable_nvapi", vega, laptop)[0] == HIDE  # an NVIDIA option on the AMD GPU
-    assert availability("prime", vega, laptop) == (OK, "")
     old_driver = HardwareProfile("amd", "", "", (rtx, vega), "x11", "580.1")
     assert availability("descriptor_heap", rtx, old_driver) == (OFF, "need_nvidia_595")
     assert availability("hide_nvidia_gpu", rtx, laptop) == (OK, "")
@@ -140,7 +139,6 @@ def test_presets_are_judged_for_the_game_gpu() -> None:
     for gone in ("nvapi", "no_esync", "hdr", "dlss_upgrade", "fsr4_upgrade", "wayland", "prefer_sdl"):
         assert gone not in FLAGS  # GE-Proton's and obsolete switches are gone for good
     deck = HardwareProfile("amd", "AMD Custom APU 0932", "Steam Deck", (vega,), "gamescope")
-    assert availability("prime", vega, deck)[0] == HIDE  # one GPU: nothing to send elsewhere
     assert availability("vendor_amd", vega, deck)[0] == HIDE
     assert availability("descriptor_heap", None, None) == (OK, "")  # unknown hardware never blocks
     names = ("UMU-Proton-11.0-2e-x86_64", "GE-Proton11-14", "proton-cachyos-11", "proton_experimental", "")
@@ -148,16 +146,11 @@ def test_presets_are_judged_for_the_game_gpu() -> None:
 
 
 def test_recommended_for_this_pc() -> None:
-    from deckinstall.hardware import Gpu, HardwareProfile
-    from deckinstall.launch_presets import recommend, recommended_upscaler
+    from deckinstall.hardware import Gpu
+    from deckinstall.launch_presets import recommended_upscaler
 
-    vega = Gpu("amd", "amdgpu", "a", "Vega", True, True, "gcn", 512)
     rtx = Gpu("nvidia", "nvidia", "b", "RTX 3050", False, False, "rtx")
-    laptop = HardwareProfile("amd", "", "", (rtx, vega), "wayland", "595.99")
-    assert recommend(laptop) == {"prime": True}  # the dedicated GPU; upscalers are OptiScaler's
     deck_gpu = Gpu("amd", "amdgpu", "c", "Custom GPU 0405", True, True, "rdna2", 1024)
-    deck = HardwareProfile("amd", "AMD Custom APU 0932", "Steam Deck", (deck_gpu,), "gamescope")
-    assert recommend(deck) == {}  # the frame cap is the user's choice, never recommended
     arc = Gpu("intel", "xe", "0000:03:00.0", "Arc B580", False, True, "arc")
     assert [recommended_upscaler(g) for g in (rtx, arc, deck_gpu, None)] == ["dlss", "xess", "fsr3", "auto"]
 
@@ -186,9 +179,7 @@ def test_presets_window_follows_the_gpu_the_game_runs_on() -> None:
         boxes = {c.text(): c for c in dlg.findChildren(QCheckBox)}
         nvapi_off, as_amd = boxes[tr("opt.disable_nvapi")], boxes[tr("opt.hide_nvidia_gpu")]
         assert tr("opt.wined3d") in boxes and not any("DLSS" in text for text in boxes)
-        gpu = dlg.findChild(QComboBox, "gameGpu")
-        seen["on_vega"] = (not nvapi_off.isHidden(), not as_amd.isHidden())
-        gpu.setCurrentIndex(gpu.findData(True))
+        seen["picker"] = dlg.findChild(QComboBox, "gameGpu")  # no GPU choice: always automatic
         seen["on_rtx"] = (not nvapi_off.isHidden(), nvapi_off.isEnabled(), not as_amd.isHidden())
         dlg.reject()
 
@@ -199,8 +190,9 @@ def test_presets_window_follows_the_gpu_the_game_runs_on() -> None:
                 mock.Mock(), "Game", "standalone", "", "", parent=parent
             )
         assert res is None
-        assert seen["on_vega"] == (False, False)  # NVIDIA options on the AMD GPU: hidden
-        assert seen["on_rtx"] == (True, True, True)  # sent to the RTX: the NVIDIA options appear
+        assert seen["picker"] is None
+        # DirectX games run on the RTX of a hybrid laptop on their own: its options are shown.
+        assert seen["on_rtx"] == (True, True, True)
     finally:
         parent.deleteLater()
         app.processEvents()

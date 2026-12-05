@@ -491,7 +491,7 @@ def test_configure_dialog_managed_steam_and_reset_default_proton(tmp_path: Path)
             QTimer.singleShot(0, _inspect)
             configure_game_dialog.open_configure_game_dialog(win)
 
-        assert seen["combos"] == ["gameProton", "gameGpu", "gameExe"]
+        assert seen["combos"] == ["gameProton", "gameExe"]
         btn_texts = seen["buttons"]
         assert isinstance(btn_texts, list)
         assert not any("microSD" in t or "Compatdata" in t for t in btn_texts)

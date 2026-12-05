@@ -869,7 +869,7 @@ def test_single_run_lines_uses_private_mktemp_dir() -> None:
     assert "$0.rc" not in script
 
 
-def test_import_standalone_to_steam_preserves_dri_prime_not_nvidia(tmp_path: Path) -> None:
+def test_import_standalone_to_steam_drops_the_old_prime_variables(tmp_path: Path) -> None:
     from deckinstall import steam_paths as sp
 
     gdir = tmp_path / "Games" / "G"
@@ -912,8 +912,7 @@ def test_import_standalone_to_steam_preserves_dri_prime_not_nvidia(tmp_path: Pat
         mock.patch.object(standalone, "set_shortcut_proton"),
     ):
         standalone.import_standalone_to_steam(paths, game)
-    assert "DRI_PRIME=1" in captured["launch_options"]
-    assert "__NV_PRIME_RENDER_OFFLOAD" not in captured["launch_options"]
+    assert "PRIME" not in captured["launch_options"]  # the GPU is always automatic
 
 
 def test_list_standalone_games_does_not_reparse_library_json_per_game(tmp_path: Path) -> None:

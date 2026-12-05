@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 from shiboken6 import isValid
@@ -12,7 +12,7 @@ from shiboken6 import isValid
 from .game_fixes import Fix, apply_fixes, fix_file, local_protonfixes, refresh_protonfixes, umu_fixes, valve_fixes
 from .hardware import hardware
 from .i18n import tr
-from .launch_presets import OK, apply_presets, availability, parse_presets, recommend
+from .launch_presets import apply_presets
 from .ui_cards import note_label, section_card
 
 if TYPE_CHECKING:
@@ -40,7 +40,6 @@ class Target:
 
 @dataclass
 class Found:
-    presets: dict[str, Any] = field(default_factory=dict)
     valve: list[Fix] = field(default_factory=list)
     umu: list[Fix] = field(default_factory=list)
     umu_file: bool = False
@@ -53,11 +52,9 @@ def gather(target: Target) -> Found:
     from .runtime_manager import list_default_proton_dirs
 
     profile = hardware()
-    current = parse_presets(target.opts)
-    presets = recommend(profile)
     upscalers = _game_upscalers(target)  # upscalers are OptiScaler's: suggested below, never a preset
-    found = Found(presets={k: v for k, v in presets.items() if not current.get(k)})
-    found.suggest_optiscaler = _optiscaler_helps(target, upscalers, profile.game_gpu(bool(current.get("prime"))))
+    found = Found()
+    found.suggest_optiscaler = _optiscaler_helps(target, upscalers, profile.game_gpu())
     found.valve = valve_fixes(target.proton_dir, target.steam_appid)
     if target.steam_appid or (target.store and target.codename):
         root = local_protonfixes(list_default_proton_dirs()) or refresh_protonfixes()
@@ -96,13 +93,6 @@ def _fix_text(fix: Fix) -> str:
     return texts.get(fix.kind, fix.value)
 
 
-def _preset_text(key: str) -> str:
-    dedicated = hardware().dedicated
-    texts = {
-        "prime": tr("launch.prime_on_gpu", name=dedicated.name if dedicated is not None else "-"),
-    }
-    return texts.get(key, key)
-
 
 def add_game_recommendations(
     win: MainWindow,
@@ -137,18 +127,6 @@ def add_game_recommendations(
         if not isValid(parent) or not isinstance(found, Found):
             return
         status.hide()
-        preset_buttons: dict[str, QPushButton] = {}
-        for key, value in found.presets.items():
-            if key == "prime":  # the shortcut for this suggestion is beside the GPU picker
-                continue
-            btn = QPushButton(_preset_text(key))
-            btn.clicked.connect(
-                lambda _checked=False, k=key, v=value: editor.set_options(
-                    apply_presets(editor.raw.text(), **{k: v}), editor.dll.text(),
-                )
-            )
-            actions.addWidget(btn)
-            preset_buttons[key] = btn
         if found.suggest_optiscaler:
             actions.addWidget(note_label(tr("rec.optiscaler")))
         for fix in found.valve:
@@ -163,31 +141,7 @@ def add_game_recommendations(
                     add_fix(fix)
             if any(f.kind == "advanced" for f in found.umu):
                 actions.addWidget(note_label(tr("rec.umu_advanced")))
-        others = actions.count() - empty_count - len(preset_buttons)
-
-        def refresh(_text: str = "") -> None:
-            """Hide the suggestions the launch line already has; hide the card when none is left."""
-            if not isValid(card):
-                return
-            current = parse_presets(editor.raw.text())
-            profile = hardware()
-            gpu = profile.game_gpu(bool(current.get("prime")))
-            for name, button in preset_buttons.items():
-                button.setVisible(
-                    availability(name, gpu, profile)[0] == OK and not current.get(name)
-                )
-            card.setVisible(others > 0 or any(not b.isHidden() for b in preset_buttons.values()))
-
-        if preset_buttons:
-            # One connection per load, dropped with these suggestions (they reload on each Proton change).
-            connection = editor.raw.textChanged.connect(refresh)
-
-            def drop(_obj: object = None) -> None:
-                if isValid(editor.raw):
-                    editor.raw.textChanged.disconnect(connection)
-
-            parent.destroyed.connect(drop)
-        refresh()
+        card.setVisible(actions.count() > empty_count)  # no suggestion: no card
 
     def failed(err: str) -> None:
         if isValid(parent):

@@ -58,7 +58,7 @@ def test_hybrid_laptop_amd_apu_and_rtx(tmp_path: Path) -> None:
     (tmp_path / "sys/module/nvidia/version").write_text("595.99.02\n")
     hw = detect_hardware(tmp_path, env={"WAYLAND_DISPLAY": "wayland-0"}, names={"0000:06:00.0": "Radeon Vega"})
     assert hw.is_hybrid and hw.nvidia_major == 595 and hw.device == ""
-    primary, dedicated = hw.game_gpu(False), hw.game_gpu(True)
+    primary, dedicated = hw.primary, hw.game_gpu()  # DXVK picks the dedicated GPU
     assert primary is not None and primary.name == "Radeon Vega" and primary.integrated and primary.generation == "gcn"
     assert dedicated is not None and dedicated.generation == "rtx" and dedicated.proprietary_nvidia
 
@@ -84,7 +84,7 @@ def test_intel_igpu_plus_arc(tmp_path: Path) -> None:
     _gpu(tmp_path, 0, "0000:00:02.0", "0x8086", "i915", boot=True)
     _gpu(tmp_path, 1, "0000:03:00.0", "0x8086", "xe", boot=False)
     hw = detect_hardware(tmp_path, env={}, names={})
-    igpu, arc = hw.game_gpu(False), hw.game_gpu(True)
+    igpu, arc = hw.primary, hw.game_gpu()
     assert igpu is not None and igpu.integrated and igpu.generation == "xe"
     assert arc is not None and not arc.integrated and arc.generation == "arc" and arc.driver == "xe"
 
@@ -139,5 +139,5 @@ def test_desktop_card_with_the_igpu_on_is_not_hybrid(tmp_path: Path) -> None:
     _gpu(tmp_path, 0, "0000:00:02.0", "0x8086", "i915", boot=False)
     _gpu(tmp_path, 1, "0000:01:00.0", "0x10de", "nvidia", boot=True, nvidia_model="NVIDIA GeForce RTX 4070")
     hw = detect_hardware(tmp_path, env={}, names={})
-    gpu = hw.game_gpu(True)
+    gpu = hw.game_gpu()
     assert not hw.is_hybrid and gpu is not None and gpu.generation == "rtx"  # games stay on the RTX

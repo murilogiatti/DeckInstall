@@ -79,9 +79,9 @@ class HardwareProfile:
         match = re.match(r"(\d+)", self.nvidia_driver)
         return int(match.group(1)) if match else 0
 
-    def game_gpu(self, dedicated: bool = False) -> Gpu | None:
-        """The GPU a game runs on: the dedicated one when sent there (PRIME), else the primary."""
-        return (self.dedicated if dedicated else None) or self.primary
+    def game_gpu(self) -> Gpu | None:
+        """The GPU a game runs on: DXVK and VKD3D-Proton pick the dedicated one of a hybrid laptop."""
+        return self.dedicated or self.primary
 
 
 def _read(path: Path) -> str:

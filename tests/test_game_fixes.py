@@ -210,7 +210,6 @@ def test_inline_recommendations_change_only_the_selected_setting(monkeypatch: py
 
     app = QApplication.instance() or QApplication([])
     found = rec.Found(
-        presets={"prime": True},
         valve=[Fix("compat", "noopwr", "valve")],
         umu=[Fix("arg", "-dx11", "umu"), Fix("advanced", "winetricks d3dx9", "umu")],
         umu_file=True,
@@ -229,7 +228,6 @@ def test_inline_recommendations_change_only_the_selected_setting(monkeypatch: py
     buttons = {b.text(): b for b in parent.findChildren(QPushButton)}
     editor.set_options.assert_not_called()
     assert not any("d3dx9" in text for text in buttons)  # only UMU-Proton installs it (a note says so)
-    assert tr("launch.prime_offload") not in buttons
     buttons[tr("rec.fix_compat", value="noopwr")].click()
     editor.set_options.assert_called_once_with("STEAM_COMPAT_CONFIG=noopwr %command% --custom", "")
     parent.deleteLater()
@@ -258,12 +256,10 @@ def test_upscaler_upgrades_only_for_upscalers_the_game_ships(tmp_path: Path, mon
         monkeypatch.setattr(rec, "hardware", lambda: HardwareProfile("amd", "", "", (gpu,), "wayland"))
         return rec.gather(rec.Target("Game", 1, tmp_path, "standalone", "umu", None, "", "", True, exe=exe))
 
-    # UMU-Proton has no upscaler upgrades: never a preset, whatever the game ships (OptiScaler instead).
-    assert run(rtx, []).presets == {}
-    assert run(rtx, ["DLSS"]).presets == {}
-    assert run(deck, ["FSR"]).presets == {}
-    only_dlss = run(deck, ["DLSS"])
-    assert only_dlss.presets == {} and only_dlss.suggest_optiscaler  # OptiScaler can give it FSR/XeSS
+    # UMU-Proton has no upscaler upgrades: OptiScaler only when the GPU cannot run the game's DLSS.
+    assert not run(rtx, []).suggest_optiscaler
+    assert not run(deck, ["FSR"]).suggest_optiscaler
+    assert run(deck, ["DLSS"]).suggest_optiscaler  # OptiScaler can give it FSR/XeSS
     assert not run(rtx, ["DLSS"]).suggest_optiscaler
 
 

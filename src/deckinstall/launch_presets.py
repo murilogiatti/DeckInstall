@@ -1,4 +1,4 @@
-"""Launch presets (MangoHud, PRIME, wined3d, sync, GPU and compatibility switches).
+"""Launch presets (MangoHud, wined3d, sync, GPU and compatibility switches).
 
 Every preset is one UMU-Proton 11 (the default Proton) really reads: checked in its `proton` script,
 its protonfixes, wineserver/win32u and the DXVK/VKD3D-Proton DLLs, and in Valve's Proton 11 README
@@ -20,7 +20,6 @@ from .steam_vdf import apply_launch_presets
 # Boolean presets, in the order the dialog and the summary show them.
 FLAGS: tuple[str, ...] = (
     "mangohud",
-    "prime",
     "wined3d",
     "no_fsync",
     "debug_log",
@@ -64,6 +63,9 @@ OBSOLETE_KEYS = frozenset({
     "PROTON_XESS_UPGRADE", "PROTON_ENABLE_WAYLAND", "PROTON_ENABLE_HDR", "PROTON_PREFER_SDL",
     "PROTON_ENABLE_NVAPI", "DXVK_ENABLE_NVAPI", "PROTON_NO_ESYNC",
     "DXVK_FRAME_RATE", "VKD3D_FRAME_RATE",
+    # The GPU is always automatic (DXVK and VKD3D-Proton pick the dedicated GPU of a hybrid laptop):
+    # the old "dedicated GPU" option's PRIME variables are dropped too.
+    "__NV_PRIME_RENDER_OFFLOAD", "__GLX_VENDOR_LIBRARY_NAME", "__VK_LAYER_NV_optimus", "DRI_PRIME",
 })
 OBSOLETE_TOKENS = frozenset({"PROTON_FORCE_LARGE_ADDRESS_AWARE=1"})  # =0 still turns it off: kept
 _OBSOLETE_DXVK_KEYS = ("dxgi.maxFrameRate", "d3d9.maxFrameRate")
@@ -93,7 +95,6 @@ class Need:
     vendor: str = ""
     proprietary_nvidia: bool = False
     min_nvidia: int = 0
-    hybrid: bool = False
 
 
 NEEDS: dict[str, Need] = {
@@ -101,7 +102,6 @@ NEEDS: dict[str, Need] = {
     "disable_nvapi": Need(vendor="nvidia"),
     "hide_nvidia_gpu": Need(vendor="nvidia"),
     "vendor_amd": Need(vendor="intel"),
-    "prime": Need(hybrid=True),
 }
 
 OK, HIDE, OFF = "ok", "hide", "off"
@@ -125,8 +125,6 @@ def availability(key: str, gpu: Any, profile: Any) -> tuple[str, str]:
     need = NEEDS.get(key)
     if need is None:
         return OK, ""
-    if need.hybrid and profile is not None and not profile.is_hybrid:
-        return HIDE, ""
     if gpu is not None:
         if need.vendor and gpu.vendor != need.vendor:
             return HIDE, ""
@@ -137,17 +135,6 @@ def availability(key: str, gpu: Any, profile: Any) -> tuple[str, str]:
     return OK, ""
 
 
-def recommend(profile: Any) -> dict[str, Any]:
-    """The presets this computer benefits from, as changes to apply (never turns anything off).
-
-    Hybrid laptop: the game goes to the dedicated GPU. Upscalers are OptiScaler's (per game), not a
-    preset.
-    """
-    changes: dict[str, Any] = {}
-    dedicated = profile.dedicated if profile is not None else None
-    if dedicated is not None and not dedicated.integrated:
-        changes["prime"] = True
-    return changes
 
 
 def recommended_upscaler(gpu: Any) -> str:
@@ -211,11 +198,6 @@ def parse_presets(opts: str) -> dict[str, Any]:
         "mangohud": "MANGOHUD=1" in tokens_now or "mangohud" in tokens_list[:command_idx],
         "mh_level": mh_level,
         "mh_position": mh_position,
-        "prime": (
-            "__NV_PRIME_RENDER_OFFLOAD=1" in tokens_now
-            or "__GLX_VENDOR_LIBRARY_NAME=nvidia" in tokens_now
-            or "DRI_PRIME=1" in tokens_now
-        ),
         "wined3d": "PROTON_USE_WINED3D=1" in tokens_now,
         "no_fsync": "PROTON_NO_FSYNC=1" in tokens_now,
         "debug_log": "UMU_LOG=1" in tokens_now or "PROTON_LOG=1" in tokens_now,
@@ -264,9 +246,7 @@ def apply_presets(
         no_fsync=flag("no_fsync"),
         winedlloverrides=winedlloverrides,
         mangohud_level=level if isinstance(level, int) and level in MANGOHUD_LEVELS else None,
-        prime_offload=flag("prime"),
         mangohud_position=str(merged.get("mh_position") or ""),
-        prime_vendor=prime_vendor(),
         debug_log=flag("debug_log"),
         extra_envs=extra,
         managed_tokens=TOGGLE_TOKENS | OBSOLETE_TOKENS,
@@ -291,14 +271,6 @@ def migrate_launch_options(opts: str) -> str:
         return opts
 
 
-def prime_vendor() -> str:
-    """How to send a game to the other GPU here: "nvidia" (PRIME offload), or "mesa" (DRI_PRIME)
-    on a hybrid machine whose dedicated GPU is not NVIDIA (AMD + AMD, Intel + AMD, Intel + Arc)."""
-    from .hardware import hardware
-
-    profile = hardware()
-    dedicated = profile.dedicated
-    return "mesa" if (dedicated is not None and dedicated.vendor != "nvidia") else "nvidia"
 
 
 def active_flags(opts: str) -> list[str]:

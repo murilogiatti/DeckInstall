@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 from .. import __app_name__
 from ..hardware import hardware
 from ..i18n import tr
-from ..launch_presets import apply_presets, parse_presets, recommended_upscaler
+from ..launch_presets import apply_presets, recommended_upscaler
 from ..optiscaler import (
     OPTISCALER_BACKENDS,
     OPTISCALER_FG_MODES,
@@ -514,7 +514,7 @@ def build_optiscaler_panel(
                 combo_proxy.setCurrentIndex(r_idx)
                 combo_proxy.setToolTip(tr("optiscaler.proxy_recommended", proxy=f"{recommended}.dll"))
             # Not installed yet: start from the upscaler that suits the GPU this game runs on.
-            game_gpu = hardware().game_gpu(bool(parse_presets(_current_opts()).get("prime")))
+            game_gpu = hardware().game_gpu()
             b_idx = combo_backend.findData(recommended_upscaler(game_gpu))
             if b_idx >= 0 and combo_backend.currentData() == "auto":
                 combo_backend.setCurrentIndex(b_idx)

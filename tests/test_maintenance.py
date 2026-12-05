@@ -303,13 +303,11 @@ class MaintenanceTests(unittest.TestCase):
             wined3d=False,
             no_fsync=False,
             mangohud_level=2,
-            prime_offload=True,
         )
         self.assertIn("MANGOHUD=1", opts)
         self.assertIn("position=top-center", opts)
         self.assertIn("horizontal", opts)
-        self.assertIn("__NV_PRIME_RENDER_OFFLOAD=1", opts)
-        self.assertIn("__GLX_VENDOR_LIBRARY_NAME=nvidia", opts)
+        self.assertNotIn("PRIME", opts)  # the GPU is always automatic
         for gone in ("PROTON_ENABLE_NVAPI", "DXVK_ENABLE_NVAPI", "PROTON_ENABLE_WAYLAND"):  # not read by UMU-Proton
             self.assertNotIn(gone, opts)
 

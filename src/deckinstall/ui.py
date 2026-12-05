@@ -1942,7 +1942,6 @@ class MainWindow(QMainWindow):
         "mh_level",
         "mh_position",
         "local_shader_cache",
-        "prime",
     })
 
     def _save_last_launch_prefs(self, launch_opts: str) -> None:
@@ -1974,7 +1973,6 @@ class MainWindow(QMainWindow):
     def _update_add_presets_summary(self) -> None:
         names = {  # the same plain names the options have in Configure
             "mangohud": tr("opt.mangohud"),
-            "prime": tr("presets.short_prime"),
             "wined3d": tr("opt.wined3d"),
             "no_fsync": tr("opt.no_fsync"),
             "debug_log": tr("opt.debug_log"),

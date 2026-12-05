@@ -133,25 +133,14 @@ def test_clean_child_env_drops_appimage_paths() -> None:
     assert env == {"PATH": "/usr/bin", "HOME": "/home/u"}
 
 
-def test_prime_preset_follows_the_gpus(monkeypatch: pytest.MonkeyPatch) -> None:
-    from deckinstall import hardware, launch_presets
+def test_old_dedicated_gpu_option_is_dropped_from_launch_lines() -> None:
+    # The GPU is always automatic now: the PRIME variables of the removed option go on any rewrite.
+    from deckinstall import launch_presets
 
-    igpu = hardware.Gpu("amd", "amdgpu", "0000:06:00.0", "Vega", True, True, "gcn", 512)
-    amd_dgpu = hardware.Gpu("amd", "amdgpu", "0000:01:00.0", "RX 7600", False, False, "rdna3", 8192)
-    nv_dgpu = hardware.Gpu("nvidia", "nvidia", "0000:01:00.0", "RTX 3050", False, False, "rtx", 4096)
-
-    def profile(nvidia: bool) -> hardware.HardwareProfile:
-        return hardware.HardwareProfile(
-            "amd", "Ryzen", "", (nv_dgpu if nvidia else amd_dgpu, igpu), "wayland", "595.99" if nvidia else ""
-        )
-
-    monkeypatch.setattr(hardware, "hardware", lambda: profile(False))
-    opts = launch_presets.apply_presets("", {"prime": True})
-    assert opts == "DRI_PRIME=1 PROTON_LOCAL_SHADER_CACHE=1 %command%"
-    assert launch_presets.parse_presets(opts)["prime"]
-    monkeypatch.setattr(hardware, "hardware", lambda: profile(True))
-    opts = launch_presets.apply_presets(opts, {"prime": True})
-    assert "DRI_PRIME" not in opts and "__NV_PRIME_RENDER_OFFLOAD=1" in opts
+    nvidia = "__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only MANGOHUD=1 %command% -dx11"
+    assert launch_presets.migrate_launch_options(nvidia) == "MANGOHUD=1 PROTON_LOCAL_SHADER_CACHE=1 %command% -dx11"
+    assert launch_presets.migrate_launch_options("DRI_PRIME=1 %command%") == "PROTON_LOCAL_SHADER_CACHE=1 %command%"
+    assert "prime" not in launch_presets.FLAGS and "prime" not in launch_presets.parse_presets(nvidia)
 
 
 def test_debug_log_preset_round_trip() -> None:

@@ -2951,10 +2951,8 @@ def apply_launch_presets(
     no_fsync: bool = False,
     winedlloverrides: str | None = None,
     mangohud_level: int | None = None,
-    prime_offload: bool = False,
     mangohud_position: str = "",
     preserve_mangohud_config: bool = False,
-    prime_vendor: str = "nvidia",
     debug_log: bool = False,
     extra_envs: Sequence[str] = (),
     managed_tokens: Collection[str] = (),
@@ -2962,8 +2960,6 @@ def apply_launch_presets(
 ) -> str:
     """Toggle common SteamOS/Proton launch presets while preserving existing custom options.
 
-    prime_vendor: "nvidia" (PRIME render offload to an NVIDIA dGPU) or "mesa" (DRI_PRIME=1:
-    the other AMD/Intel GPU on a hybrid machine without NVIDIA).
     extra_envs: more preset variables to add; managed_tokens (exact tokens) and managed_keys
     (any value) are the ones the caller manages, removed first so turning one off drops it.
     """
@@ -3020,13 +3016,6 @@ def apply_launch_presets(
         preset_envs.append("PROTON_USE_WINED3D=1")
     if no_fsync:
         preset_envs.append("PROTON_NO_FSYNC=1")
-    if prime_offload:
-        if prime_vendor == "mesa":
-            preset_envs.append("DRI_PRIME=1")
-        else:
-            preset_envs.append("__NV_PRIME_RENDER_OFFLOAD=1")
-            preset_envs.append("__GLX_VENDOR_LIBRARY_NAME=nvidia")
-            preset_envs.append("__VK_LAYER_NV_optimus=NVIDIA_only")
     if debug_log:
         preset_envs.append("UMU_LOG=1")
         preset_envs.append("PROTON_LOG=1")

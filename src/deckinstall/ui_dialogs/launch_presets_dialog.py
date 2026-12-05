@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from .. import __app_name__
 from ..external_actions import load_external_launch_presets, save_external_launch_presets
-from ..hardware import Gpu, hardware
+from ..hardware import hardware
 from ..i18n import tr
 from ..launch_presets import (
     HIDE,
@@ -66,12 +66,6 @@ from ..vdf_queue import QueuedVdfEdit
 
 if TYPE_CHECKING:
     from ..ui import MainWindow
-
-
-def _gpu_label(gpu: Gpu) -> str:
-    """'NVIDIA GeForce RTX 3050 Laptop GPU (dedicated)' for the dialog."""
-    kind = tr("hw.integrated") if gpu.integrated else tr("hw.dedicated")
-    return f"{gpu.name or gpu.vendor.upper()} ({kind})"
 
 
 @dataclass
@@ -206,10 +200,6 @@ def build_launch_options(
     mh_opts_col.addLayout(mh_extra_row)
 
     profile = hardware()
-    prime_active = bool(st["prime"])
-
-    chk_prime = QCheckBox()  # no box of its own: the GPU picker above drives it
-    chk_prime.setChecked(prime_active)
 
     chk_debug = QCheckBox(tr("opt.debug_log"))
     chk_debug.setChecked(bool(st.get("debug_log")))
@@ -288,7 +278,7 @@ def build_launch_options(
 
     checks = {
         "mangohud": chk_mh, "wined3d": chk_w3d, "no_fsync": chk_fsync,
-        "prime": chk_prime, "debug_log": chk_debug, **toggle_checks,
+        "debug_log": chk_debug, **toggle_checks,
     }
 
     def _widget_state() -> dict[str, object]:
@@ -453,28 +443,6 @@ def build_launch_options(
         else:
             _add(note_label(tr("launch.optiscaler_after_install")))
 
-    gpu_choice = QComboBox()
-    gpu_choice.setObjectName("gameGpu")
-    primary = profile.primary
-    dedicated = profile.dedicated
-    automatic = tr("launch.gpu_auto", name=_gpu_label(primary)) if primary else tr("launch.gpu_automatic")
-    gpu_choice.addItem(automatic, False)
-    if dedicated is not None or prime_active:
-        gpu_choice.addItem(_gpu_label(dedicated) if dedicated else tr("launch.prime_offload"), True)
-    gpu_choice.setCurrentIndex(gpu_choice.findData(prime_active))
-    gpu_choice.setEnabled(gpu_choice.count() > 1)
-    gpu_row = QHBoxLayout()
-    gpu_row.addWidget(gpu_choice, 1)
-    if dedicated is not None:
-        gpu_name = dedicated.name.removeprefix("NVIDIA GeForce ").removesuffix(" Laptop GPU")
-        use_gpu = QPushButton(tr("launch.use_gpu", name=gpu_name or dedicated.vendor.upper()))
-        use_gpu.clicked.connect(lambda: gpu_choice.setCurrentIndex(gpu_choice.findData(True)))
-        gpu_choice.currentIndexChanged.connect(lambda: use_gpu.setVisible(not bool(gpu_choice.currentData())))
-        use_gpu.setVisible(not prime_active)
-        gpu_row.addWidget(use_gpu)
-    quick.addRow(tr("launch.gpu_label"), gpu_row)
-    gpu_choice.currentIndexChanged.connect(lambda: chk_prime.setChecked(bool(gpu_choice.currentData())))
-
     _section(tr("launch.section_performance"))
     _add_tool_preset(chk_mh, tr("opt.mangohud_hint"), "mangohud", extra_row=mh_opts_col, blocked_note=mangohud_note)
     mh_level_combo.currentIndexChanged.connect(_sync_preview)
@@ -501,7 +469,7 @@ def build_launch_options(
                 _ruled(toggle.key, toggle_checks[toggle.key], toggle_texts[toggle.key][1])
 
     def _refresh_rules() -> None:
-        game_gpu = profile.game_gpu(chk_prime.isChecked())
+        game_gpu = profile.game_gpu()
         for key, (chk, hint, normal) in ruled.items():
             state, reason = availability(key, game_gpu, profile)
             on = chk.isChecked()  # an option already on stays usable, so it can be turned off
@@ -517,11 +485,6 @@ def build_launch_options(
             others = [w for w in boxes if w is not None and not isinstance(w, (QCheckBox, QLabel))]
             card.setVisible(bool(others) or not checks_in or any(not c.isHidden() for c in checks_in))
 
-    def _gpu_changed() -> None:
-        _sync_preview()
-        _refresh_rules()
-
-    chk_prime.toggled.connect(_gpu_changed)
     _add_toggles("performance")  # still in Performance
 
     _section(tr("launch.section_gpu"))
@@ -576,12 +539,6 @@ def build_launch_options(
         try:
             for key, chk in checks.items():
                 chk.setChecked(bool(state.get(key)))
-            gpu_idx = gpu_choice.findData(chk_prime.isChecked())
-            if gpu_idx < 0:  # PRIME in the line on a PC without a known dedicated GPU
-                gpu_choice.addItem(tr("launch.prime_offload"), True)
-                gpu_choice.setEnabled(True)
-                gpu_idx = gpu_choice.findData(True)
-            gpu_choice.setCurrentIndex(gpu_idx)
             mh_level_combo.setCurrentIndex(max(0, mh_level_combo.findData(state.get("mh_level"))))
             mh_pos_combo.setCurrentIndex(max(0, mh_pos_combo.findData(state.get("mh_position"))))
             chk_dxgi.setChecked(remove_winedlloverride(dll, "dxgi") != dll)
