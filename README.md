@@ -52,7 +52,7 @@ New to DeckInstall? Read [Getting started](docs/GETTING_STARTED.md) next. It wal
 
 ### Verify the download
 
-Each release comes with a `SHA256SUMS` file, its ed25519 signature `SHA256SUMS.sig`, and a Sigstore build provenance.
+Releases include `SHA256SUMS`, its Ed25519 signature `SHA256SUMS.sig`, and Sigstore build provenance. New releases also include `release.json` and `release.json.sig`. The signed manifest records the version, filename, architecture, and SHA-256 of each AppImage.
 
 ```bash
 echo "release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICzxaLnAqYnH2TJe2bgkF3G5f4dcXa/Vv1W4XvGGmIrF" > allowed_signers
@@ -61,7 +61,15 @@ sha256sum -c SHA256SUMS
 gh attestation verify "DeckInstall-$VERSION-x86_64.AppImage" --repo murilogiatti/DeckInstall
 ```
 
-The built-in updater only downloads from this repository's GitHub Releases over HTTPS. It verifies `SHA256SUMS.sig` with the public key above (using the system's `ssh-keygen`) and checks the AppImage against the signed SHA-256. Without a valid signature it does not update and points you to the release page.
+If the release includes `release.json`, verify it with the same public key and namespace.
+
+```bash
+ssh-keygen -Y verify -f allowed_signers -I release -n deckinstall-release -s release.json.sig < release.json
+```
+
+Compare the manifest's version with the release tag (without `v`), and check that the entry for your AppImage matches its architecture and the output of `sha256sum` for that file.
+
+The built-in updater downloads from this repository's GitHub Releases over HTTPS. It accepts tags in `MAJOR.MINOR.PATCH` form with an optional leading `v`. Before replacing the AppImage, it verifies the manifest signature with `ssh-keygen`, requires a version that matches the tag and is newer than the running app, and checks the architecture and SHA-256. Installed versions 0.48.0 and later require both manifest files. Earlier installed versions can use signed `SHA256SUMS` when both manifest files are absent.
 
 ## Guides
 

@@ -9,12 +9,15 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 import tracemalloc
 import warnings
 import zipfile
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from queue import Queue
 from unittest.mock import Mock
 
 import pytest
@@ -702,10 +705,9 @@ def test_per_ip_connection_limit_rejects_fifth_connection(tmp_path: Path) -> Non
         ctx = lan_sync._client_ssl_context()
         held: list[socket.socket] = []
         try:
-            for _ in range(lan_sync.MAX_CONNS_PER_IP):
+            for _ in range(4):
                 s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", srv.port), timeout=2.0))
-                s.sendall(b"GET /info HTTP/1.1\r\nHost: localhost\r\n\r\n")
-                assert b"200 OK" in s.recv(4096)
+                # Leave the request pending so the server keeps each connection open.
                 held.append(s)
 
             # 5th simultaneous connection from 127.0.0.1 should be rejected/closed immediately
@@ -716,7 +718,9 @@ def test_per_ip_connection_limit_rejects_fifth_connection(tmp_path: Path) -> Non
                     fifth = ctx.wrap_socket(fifth_raw)
                     data = fifth.recv(1024)
                     assert data == b""
-                except (OSError, TimeoutError):
+                except TimeoutError:
+                    pytest.fail("The fifth connection stayed open")
+                except OSError:
                     pass
             finally:
                 if fifth is not None:
@@ -725,6 +729,75 @@ def test_per_ip_connection_limit_rejects_fifth_connection(tmp_path: Path) -> Non
         finally:
             for s in held:
                 s.close()
+
+
+def test_preauth_limit_preserves_token_capacity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    reading_pair_body: Queue[int] = Queue()
+    release_pair_bodies = threading.Event()
+    trusted_path = tmp_path / "trusted.json"
+    peer_id, token = "a" * 32, bytes.fromhex("b" * 64)
+    lan_sync.save_trusted_peer(peer_id, "Peer", token.hex(), trusted_path)
+
+    def init_http_server(server: lan_sync._SyncHTTPServer, _address: object, handler_class: type) -> None:
+        server.RequestHandlerClass = handler_class
+
+    def run_worker(server: lan_sync._SyncHTTPServer, sock: Mock, address: tuple[str, int]) -> None:
+        server.process_request_thread(sock, address)
+
+    # Exercise HTTP parsing, authentication and admission without opening a real socket.
+    monkeypatch.setattr(lan_sync.http.server.ThreadingHTTPServer, "__init__", init_http_server)
+    monkeypatch.setattr(lan_sync.http.server.ThreadingHTTPServer, "process_request", run_worker)
+    tls = Mock()
+    tls.wrap_socket.side_effect = lambda sock, **_: sock
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    pair_key = b"pairing key"
+    server = lan_sync._SyncHTTPServer(
+        ("127.0.0.1", 0), repo, pair_key, "Host", "c" * 32, "", "d" * 64, tls, trusted_path=trusted_path,
+    )
+
+    def request(path: str, source: int, *, slow_body: bool = False) -> int | None:
+        method, body, key = ("POST", b"[]", pair_key) if path.startswith("/pair/") else ("GET", b"", token)
+        nonce = secrets.token_hex(16)
+        digest = hashlib.sha256(body).hexdigest()
+        signature = lan_sync.sign_request(key, method, path, nonce, server.cert_fp, digest)
+        headers = (
+            f"{method} {path} HTTP/1.0\r\nContent-Length: {len(body)}\r\n"
+            f"X-Nonce: {nonce}\r\nX-Sig: {signature}\r\nX-Body-SHA256: {digest}\r\nX-Peer-Id: {peer_id}\r\n\r\n"
+        ).encode()
+
+        def slow_stream():
+            yield headers
+            reading_pair_body.put(source)
+            release_pair_bodies.wait(timeout=10)
+            yield body
+            yield b""
+
+        response = io.BytesIO()
+        sock = Mock()
+        sock.sendall.side_effect = response.write
+        if slow_body:
+            sock.makefile.return_value.read1.side_effect = slow_stream()
+        else:
+            sock.makefile.return_value = io.BytesIO(headers + body)
+        server.process_request(sock, (f"127.0.0.{source}", 12345))
+        wire = response.getvalue()
+        return int(wire.split(maxsplit=2)[1]) if wire else None
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        pending = []
+        try:
+            for index in range(8):
+                source = 2 + index // 4
+                pending.append(pool.submit(request, "/pair/start", source, slow_body=True))
+                assert reading_pair_body.get(timeout=3) == source
+            assert request("/pair/start", 4) == 503
+            assert request("/info", 4) == 503
+            assert request("/manifest", 4) == 200
+        finally:
+            release_pair_bodies.set()
+        assert all(future.result(timeout=5) == 400 for future in pending)
+        assert request("/info", 4) == 200
 
 
 def test_put_returns_507_on_low_disk_or_session_quota(
