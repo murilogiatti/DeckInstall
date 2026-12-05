@@ -57,6 +57,7 @@ from ..ui_cards import (
     _dialog_parent,
     _parse_launch_preset_state,
     _resolve_game_exe_path,
+    ask_yes_no,
     note_label,
     section_card,
 )
@@ -372,9 +373,7 @@ def build_launch_options(
             install_btn = QPushButton(tr("launch.btn_install_bin", bin=bin_name))
 
             def _on_install_bin() -> None:
-                if QMessageBox.question(
-                    dlg, __app_name__, tr("launch.mangohud_official_confirm")
-                ) == QMessageBox.StandardButton.Yes:
+                if ask_yes_no(dlg, tr("launch.mangohud_official_confirm")):
                     _start_install(_do_install_official_mangohud)
 
             def _do_install_official_mangohud() -> tuple[bool, str]:

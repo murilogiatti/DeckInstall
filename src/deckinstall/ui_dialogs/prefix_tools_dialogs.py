@@ -68,6 +68,7 @@ from ..ui_cards import (
     _parse_launch_preset_state,
     _pick_file_async,
     _resolve_game_exe_path,
+    ask_yes_no,
     dialog_footer,
     note_label,
     section_card,
@@ -838,12 +839,10 @@ def build_optiscaler_panel(
             _set_busy(False)
             if win._closing_pending:
                 return
-            ans = QMessageBox.question(
+            if ask_yes_no(
                 dlg if dlg_alive() else win,
-                __app_name__,
                 tr("optiscaler.conflict_confirm", path=existing_path),
-            )
-            if ans == QMessageBox.StandardButton.Yes and dlg_alive():
+            ) and dlg_alive():
                 _start_install(True)
 
         def _on_ok(res: object) -> None:
@@ -883,6 +882,8 @@ def build_optiscaler_panel(
 
     def _on_remove() -> None:
         if operation["busy"]:
+            return
+        if not ask_yes_no(dlg if dlg_alive() else win, tr("optiscaler.remove_confirm")):
             return
         auto_snap_enabled = win._is_auto_snapshot_enabled()
         _set_busy(True, tr("optiscaler.removing"))

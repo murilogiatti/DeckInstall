@@ -6,13 +6,11 @@ from typing import TYPE_CHECKING
 
 import requests
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox
 
-from . import __app_name__
 from .i18n import tr
 from .library_art import ArtJob, fetch_artwork, has_all_art, job_for_row
 from .steamgriddb import api_key
-from .ui_cards import _dialog_parent
+from .ui_cards import _dialog_parent, ask_yes_no
 from .ui_workers import SteamOpWorker
 
 if TYPE_CHECKING:
@@ -52,8 +50,7 @@ def fetch_selected_art(win: MainWindow) -> None:
         return
     replace = False
     if has_all_art(job):
-        ans = QMessageBox.question(_dialog_parent(win), __app_name__, tr("art.replace_prompt", name=job.name))
-        if ans != QMessageBox.StandardButton.Yes:
+        if not ask_yes_no(_dialog_parent(win), tr("art.replace_prompt", name=job.name)):
             return
         replace = True
     _run(win, [job], replace=replace)

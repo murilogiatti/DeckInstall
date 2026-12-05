@@ -76,6 +76,7 @@ from ..ui_cards import (
     _setting_bool,
     _SortableTableItem,
     action_row,
+    ask_yes_no,
     dialog_footer,
     format_size_bytes,
     page_layout,
@@ -780,7 +781,7 @@ def _restore_selected(win: MainWindow) -> None:
     if _is_wine_game_running():
         QMessageBox.warning(_dialog_parent(win), __app_name__, tr("saves.game_running"))
         return
-    if QMessageBox.question(_dialog_parent(win), __app_name__, question) != QMessageBox.StandardButton.Yes:
+    if not ask_yes_no(_dialog_parent(win), question):
         return
 
     def _ok(res: object) -> None:
@@ -1080,9 +1081,9 @@ def offer_existing_saves(win: MainWindow, game: StandaloneGame) -> None:
         if not isinstance(res, Path) or win._closing_pending or win._steam_busy:
             return
         folder = res
-        if QMessageBox.question(
-            _dialog_parent(win), __app_name__, tr("saves.offer_ludusavi", name=game.name, path=folder)
-        ) != QMessageBox.StandardButton.Yes:
+        if not ask_yes_no(
+            _dialog_parent(win), tr("saves.offer_ludusavi", name=game.name, path=folder)
+        ):
             return
 
         def _imported(imp_res: object) -> None:

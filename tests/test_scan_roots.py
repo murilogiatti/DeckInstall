@@ -160,6 +160,7 @@ def test_scan_folder_defaults_can_be_removed_and_restored(tmp_path: Path) -> Non
         mock.patch.object(Path, "home", return_value=home),
         mock.patch.object(ui, "default_scan_roots", return_value=[disk]),
         mock.patch.object(configure_game_dialog, "_dialog_parent", return_value=None),
+        mock.patch.object(configure_game_dialog, "ask_yes_no", return_value=True),
         mock.patch.object(QDialog, "exec", fake_exec),
     ):
         configure_game_dialog.open_scan_folders_dialog(win)  # type: ignore[arg-type]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,7 @@ from .runtime_manager import (
     run_winetricks_verbs,
 )
 from .scanner import (
+    DEFAULT_TOTAL_SCAN_TIMEOUT_S,
     DetectedGame,
     is_native_linux_exe,
     scan_all_games,
@@ -269,16 +271,43 @@ class ScanWorker(QThread):
         self,
         roots: list[Path] | None = None,
         scan_fn: Callable[..., list[DetectedGame]] | None = None,
+        *,
+        roots_fn: Callable[[Callable[[], bool], float], list[Path]] | None = None,
     ) -> None:
         super().__init__()
         self.roots = roots
         self._scan_fn = scan_fn
+        self._roots_fn = roots_fn
+        self.partial = False
+        self.scanned_root_count: int | None = None
 
     def run(self) -> None:
         try:
             fn = self._scan_fn or scan_all_games
+            deadline = time.monotonic() + DEFAULT_TOTAL_SCAN_TIMEOUT_S
+            roots = (
+                self._roots_fn(self.isInterruptionRequested, deadline)
+                if self._roots_fn is not None
+                else self.roots
+            )
+            if roots is not None:
+                self.scanned_root_count = len(roots)
+            if self.isInterruptionRequested():
+                self.finished_scan.emit([])
+                return
+            if time.monotonic() >= deadline:
+                self.partial = True
             # closeEvent calls requestInterruption(): stop the disk walk instead of making it wait
-            self.finished_scan.emit(fn(roots=self.roots, should_stop=self.isInterruptionRequested))
+            if self._scan_fn is None or self._scan_fn is scan_all_games:
+                games = fn(
+                    roots=roots,
+                    should_stop=self.isInterruptionRequested,
+                    deadline=deadline,
+                    on_partial=lambda: setattr(self, "partial", True),
+                )
+            else:
+                games = fn(roots=roots, should_stop=self.isInterruptionRequested)
+            self.finished_scan.emit(games)
         except Exception:
             logging.exception("ScanWorker failed")
             self.finished_scan.emit([])

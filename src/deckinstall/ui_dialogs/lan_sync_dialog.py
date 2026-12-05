@@ -47,7 +47,7 @@ from ..lan_sync import (
 )
 from ..save_sync import SyncGameTarget, _game_sync_folder
 from ..steam_vdf import DEFAULT_SAVES_DIR
-from ..ui_cards import _dialog_parent, clamp_dialog_size, note_label, section_card
+from ..ui_cards import _dialog_parent, ask_yes_no, clamp_dialog_size, note_label, section_card
 from ..ui_workers import SteamOpWorker
 
 if TYPE_CHECKING:
@@ -602,6 +602,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         key = str(item.data(Qt.ItemDataRole.UserRole) or "")
         peer = peers_by_key.get(key)
         if peer is None or not peer.device_id:
+            return
+        if not ask_yes_no(dlg, tr("lan_sync.forget_confirm", device=peer.device)):
             return
         if forget_trusted_peer(peer.device_id):
             item.setText(f"{peer.device}  ({key}  ·  ID {peer.short_fp})")

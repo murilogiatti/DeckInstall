@@ -11,6 +11,7 @@ import mmap
 import os
 import re
 import struct
+import time
 from collections import deque
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -91,6 +92,13 @@ _CONTAINER_NAMES = frozenset(
 # Folders added by injected tools, not by the game: OptiScaler brings its own Agility SDK
 # (D3D12_Optiscaler/D3D12Core.dll), which says nothing about the game's API.
 _TOOL_DIRS = frozenset({"d3d12_optiscaler"})
+# Heavy non-game trees that can sit next to an .exe (installers, dev projects, Python/Node envs).
+_SKIP_DIRS = frozenset({
+    "node_modules", ".git", ".hg", ".svn", "__pycache__", "site-packages",
+    "dist-packages", "venv", ".venv", "virtualenv", "bower_components",
+    ".cache", ".npm", ".yarn", ".pnpm-store", ".tox", ".mypy_cache",
+    ".pytest_cache", ".ruff_cache",
+})
 # Folders where engines keep their binaries and backend modules.
 _CODE_DIRS = frozenset(
     {"engine", "binaries", "bin", "bin64", "bin32", "win64", "win32", "wingdk", "winarm64", "x64",
@@ -236,49 +244,108 @@ def _ue_fixed_file_version_mm(mm: mmap.mmap) -> tuple[int, int] | None:
 class _Tree:
     """File names collected from a bounded, breadth-first walk of the game folder."""
 
-    def __init__(self, root: Path, must_list: Path | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        must_list: Path | None = None,
+        *,
+        max_depth: int = _MAX_DEPTH,
+        max_entries: int = _MAX_ENTRIES,
+        should_stop: Callable[[], bool] | None = None,
+        deadline: float | None = None,
+    ) -> None:
         self.files: dict[str, Path] = {}  # lowercase name -> first path seen (shallowest)
         self.dirs: dict[str, Path] = {}
+        self.truncated = False
         count = 0
         queue: deque[tuple[Path, int]] = deque([(root, 0)])
         # Breadth-first so a huge content folder cannot use up the budget before Binaries/ is seen.
         listed: set[Path] = set()
         while queue:
+            if count >= max_entries:
+                self.truncated = True
+                break
+            if should_stop is not None and should_stop():
+                self.truncated = True
+                break
+            if deadline is not None and time.monotonic() >= deadline:
+                self.truncated = True
+                break
             cur, depth = queue.popleft()
             listed.add(cur)
-            if depth < _MAX_DEPTH:
-                count += self._list(cur, queue, depth, budget_left=count <= _MAX_ENTRIES)
+            remaining = max_entries - count
+            if depth < max_depth:
+                count += self._list(
+                    cur, queue, depth, remaining=remaining, should_stop=should_stop, deadline=deadline
+                )
             else:
-                count += self._list(cur, None, depth, budget_left=False)
-        # The exe's own folder is always looked at, whatever the budget did.
-        if must_list is not None and must_list not in listed:
-            self._list(must_list, None, 0, budget_left=False)
+                count += self._list(
+                    cur, None, depth, remaining=remaining, should_stop=should_stop, deadline=deadline
+                )
+        # Look at the exe's own folder too if any shared entry/time budget remains.
+        if (
+            must_list is not None
+            and must_list not in listed
+            and count < max_entries
+            and not (should_stop and should_stop())
+            and (deadline is None or time.monotonic() < deadline)
+        ):
+            count += self._list(
+                must_list,
+                None,
+                0,
+                remaining=max_entries - count,
+                should_stop=should_stop,
+                deadline=deadline,
+            )
 
-    def _list(self, cur: Path, queue: deque[tuple[Path, int]] | None, depth: int, *, budget_left: bool) -> int:
+    def _list(
+        self,
+        cur: Path,
+        queue: deque[tuple[Path, int]] | None,
+        depth: int,
+        *,
+        remaining: int,
+        should_stop: Callable[[], bool] | None = None,
+        deadline: float | None = None,
+    ) -> int:
         n = 0
+        subdirs: list[tuple[str, Path]] = []
         try:
             with os.scandir(cur) as it:
-                entries = sorted(it, key=lambda e: e.name)
+                for entry in it:
+                    if n >= remaining:
+                        self.truncated = True
+                        break
+                    if (n & 255) == 0:
+                        if should_stop is not None and should_stop():
+                            self.truncated = True
+                            break
+                        if deadline is not None and time.monotonic() >= deadline:
+                            self.truncated = True
+                            break
+                    n += 1
+                    low = entry.name.lower()
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            if low in _TOOL_DIRS or low in _SKIP_DIRS or entry.name.startswith("."):
+                                continue
+                            path = Path(entry.path)
+                            self.dirs.setdefault(low, path)
+                            if queue is not None:
+                                subdirs.append((low, path))
+                        elif entry.is_file(follow_symlinks=False):
+                            self.files.setdefault(low, Path(entry.path))
+                    except OSError:
+                        continue
         except OSError:
             return 0
-        for entry in entries:
-            n += 1
-            low = entry.name.lower()
-            try:
-                if entry.is_symlink():
-                    continue
-                if entry.is_dir(follow_symlinks=False):
-                    if low in _TOOL_DIRS:
-                        continue
-                    path = Path(entry.path)
-                    self.dirs.setdefault(low, path)
-                    # Code folders are always entered: the budget is for content, not for binaries.
-                    if queue is not None and (budget_left or low in _CODE_DIRS):
-                        queue.append((path, depth + 1))
-                elif entry.is_file(follow_symlinks=False):
-                    self.files.setdefault(low, Path(entry.path))
-            except OSError:
-                continue
+        if queue is not None and subdirs:
+            subdirs.sort(key=lambda item: (0 if item[0] in _CODE_DIRS else 1, item[0]))
+            for _, path in subdirs:
+                queue.append((path, depth + 1))
         return n
 
     def any_suffix(self, *suffixes: str) -> bool:
@@ -526,7 +593,15 @@ def safe_scan_root(exe_path: Path, game_dir: Path | None) -> Path:
     return root
 
 
-def detect_game_tech(exe_path: Path, game_dir: Path | None = None) -> tuple[str, str]:
+def detect_game_tech(
+    exe_path: Path,
+    game_dir: Path | None = None,
+    *,
+    max_depth: int = _MAX_DEPTH,
+    max_entries: int = _MAX_ENTRIES,
+    should_stop: Callable[[], bool] | None = None,
+    deadline: float | None = None,
+) -> tuple[str, str]:
     """(graphics API text, engine text) for a game. Cheap to call again: results are cached."""
     try:
         st = exe_path.stat()
@@ -555,13 +630,38 @@ def detect_game_tech(exe_path: Path, game_dir: Path | None = None) -> tuple[str,
                     pass
             return by_path[path]
 
-        result = _detect_game_tech(exe_path, root, map_binary)
-    _cache[key] = result
+        result, truncated = _detect_game_tech(
+            exe_path,
+            root,
+            map_binary,
+            max_depth=max_depth,
+            max_entries=max_entries,
+            should_stop=should_stop,
+            deadline=deadline,
+        )
+    if not truncated or (should_stop is None and deadline is None):
+        _cache[key] = result
     return result
 
 
-def _detect_game_tech(exe_path: Path, root: Path, map_binary: _MapBinary) -> tuple[str, str]:
-    tree = _Tree(root, must_list=exe_path.parent)
+def _detect_game_tech(
+    exe_path: Path,
+    root: Path,
+    map_binary: _MapBinary,
+    *,
+    max_depth: int = _MAX_DEPTH,
+    max_entries: int = _MAX_ENTRIES,
+    should_stop: Callable[[], bool] | None = None,
+    deadline: float | None = None,
+) -> tuple[tuple[str, str], bool]:
+    tree = _Tree(
+        root,
+        must_list=exe_path.parent,
+        max_depth=max_depth,
+        max_entries=max_entries,
+        should_stop=should_stop,
+        deadline=deadline,
+    )
     engine, engine_binary = _engine(tree, exe_path, map_binary)
 
     apis: set[str] = set()
@@ -588,4 +688,4 @@ def _detect_game_tech(exe_path: Path, root: Path, map_binary: _MapBinary) -> tup
         apis = apis or {"opengl"}  # the launcher exe is Python; the renderer is OpenGL (ANGLE on Windows)
     elif (mm := map_binary(engine_binary or exe_path)) is not None:
         apis |= _scan_mmap_gfx(mm)
-    return _format_graphics(apis), engine
+    return (_format_graphics(apis), engine), tree.truncated

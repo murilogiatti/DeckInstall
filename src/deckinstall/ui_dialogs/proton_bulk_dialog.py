@@ -51,7 +51,14 @@ from ..steam_vdf import (
     orphan_shortcut_mappings,
     remove_orphan_shortcut_mappings,
 )
-from ..ui_cards import _BusyGuardedDialog, _dialog_guard, _dialog_parent, _format_worker_error, dialog_footer
+from ..ui_cards import (
+    _BusyGuardedDialog,
+    _dialog_guard,
+    _dialog_parent,
+    _format_worker_error,
+    ask_yes_no,
+    dialog_footer,
+)
 from ..ui_workers import SteamOpWorker
 from ..vdf_queue import QueuedVdfEdit
 
@@ -740,9 +747,8 @@ def _show(
         def _ready(fresh: object) -> None:
             if not dlg_alive() or win._closing_pending:
                 return
-            if isinstance(fresh, list) and fresh and (
-                QMessageBox.question(dlg, __app_name__, tr("proton_bulk.confirm_orphans", count=len(fresh)))
-                == QMessageBox.StandardButton.Yes
+            if isinstance(fresh, list) and fresh and ask_yes_no(
+                dlg, tr("proton_bulk.confirm_orphans", count=len(fresh))
             ):
                 _steam_write("remove", fresh, "", [])
             else:

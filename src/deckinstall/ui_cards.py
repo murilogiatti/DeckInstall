@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QTableWidgetItem,
@@ -68,6 +69,25 @@ def _dialog_guard(dlg: QDialog) -> Callable[[], bool]:
     dlg.finished.connect(lambda _r: state.__setitem__("open", False))
     dlg.destroyed.connect(lambda: state.__setitem__("open", False))
     return lambda: state["open"]
+
+
+def ask_yes_no(
+    parent: QWidget | None,
+    text: str,
+    *,
+    title: str | None = None,
+) -> bool:
+    """Show a Yes/No confirmation dialog with No as default and Escape button."""
+    from . import __app_name__
+
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle(title if title is not None else __app_name__)
+    box.setText(text)
+    box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+    box.setDefaultButton(QMessageBox.StandardButton.No)
+    box.setEscapeButton(QMessageBox.StandardButton.No)
+    return box.exec() == int(QMessageBox.StandardButton.Yes)
 
 
 class _BusyGuardedDialog(QDialog):
