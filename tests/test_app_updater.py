@@ -426,11 +426,15 @@ def test_release_files_only_come_from_this_repository() -> None:
     url = "https://github.com/murilogiatti/home2play/releases/download/v0.52.0/home2play-0.52.0-x86_64.AppImage"
     assert app_updater._validate_release_asset_url(url) == url
     for bad in (
+        "https://github.com/murilogiatti/DeckInstall/releases/download/v0.52.0/x-x86_64.AppImage",  # old name
         "https://github.com/someone/home2play/releases/download/v0.52.0/x-x86_64.AppImage",
         "https://github.com/murilogiatti/home2play-evil/releases/download/v1/x-x86_64.AppImage",
+        "https://github.com/murilogiatti/HOME2PLAY-evil/releases/download/v1/x-x86_64.AppImage",
+        "https://github.com/murilogiatti/home2play/releases/download/../../other/x.AppImage",
         "https://github.com/murilogiatti/home2play/releases/download/%2e%2e/%2E%2E/other/x-x86_64.AppImage",
         "https://user@github.com/murilogiatti/home2play/releases/download/v1/x-x86_64.AppImage",
         "https://github.com:8443/murilogiatti/home2play/releases/download/v1/x-x86_64.AppImage",
+        "https://github.com.evil.example/murilogiatti/home2play/releases/download/v1/x-x86_64.AppImage",
         "http://github.com/murilogiatti/home2play/releases/download/v1/x-x86_64.AppImage",
     ):
         with pytest.raises(ValueError):
