@@ -77,6 +77,8 @@ _OWN_DATA_ENTRIES = (
     "vdf_queue.lock",
     "vdf_queue.apply.lock",
     "cleanup.lock",
+    "receipts.json",
+    "receipts.lock",
     "restore.lock",
     "deckinstall.log",
     "deckinstall.log.1",

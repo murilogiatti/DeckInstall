@@ -23,6 +23,7 @@ from requests.exceptions import HTTPError, SSLError, Timeout
 from . import library, runtime_manager
 from .fsutil import _safe_chmod, atomic_copy_file, clean_child_env, copy_dir_no_symlinks, move_dir_safely
 from .i18n import tr
+from .operations import extraction_workspace
 from .scanner import clean_game_name
 from .steam_paths import find_proton_binary, find_steam_root
 
@@ -1032,15 +1033,13 @@ def run_windows_installer(
     # Map D: to a fresh per-install staging folder instead of target_dir.parent so a buggy or
     # malicious Windows installer can never see, overwrite, or delete sibling games in the library.
     with (
-        tempfile.TemporaryDirectory(prefix=".deckinstall_stage_", dir=str(target_dir.parent)) as stage_tmp,
-        tempfile.TemporaryDirectory(prefix="deckinstall_pfx_", dir=str(prefix_parent)) as tmp,
+        extraction_workspace(target_dir.parent, ".deckinstall_stage_") as stage_root,
+        extraction_workspace(prefix_parent, "deckinstall_pfx_") as tmp_pfx,
     ):
-        stage_root = Path(stage_tmp)
         stage_target = stage_root / target_dir.name
         stage_target.mkdir(parents=True, exist_ok=True)
         args = [] if repack else installer_arguments(installer_exe, stage_target)
         drives = installer_drives(installer_exe, stage_target)
-        tmp_pfx = Path(tmp)
         cmd, env, inst_pfx = _installer_command(installer_exe, args, tmp_pfx, on_log, cancel_flag)
         if repack:
             env["WINE_LARGE_ADDRESS_AWARE"] = "0"
@@ -1123,8 +1122,8 @@ def run_windows_installer(
             and library.fs_type_of(game_root).lower() not in library.NON_UNIX_FS
         ):
             if not saved_pfx.exists() and not saved_pfx.is_symlink():
-                with tempfile.TemporaryDirectory(prefix=".deckinstall-prefix-", dir=game_root) as staging:
-                    staged = Path(staging) / "prefix"
+                with extraction_workspace(game_root, ".deckinstall-prefix-") as staging:
+                    staged = staging / "prefix"
                     copy_dir_no_symlinks(inst_pfx, staged)
                     os.rename(staged, saved_pfx)
     return game_root
@@ -1196,8 +1195,7 @@ def extract_gog_installer(
                 break
             idx += 1
     dest_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="deckinstall_gog_", dir=str(dest_root)) as tmp:
-        tmp_path = Path(tmp)
+    with extraction_workspace(dest_root, "deckinstall_gog_") as tmp_path:
         if on_progress:
             on_progress(5, f"Unpacking {installer.name} with innoextract...")
         cmd = [tool, "--gog", "--exclude-temp", "--silent", "--output-dir", str(tmp_path), str(installer)]

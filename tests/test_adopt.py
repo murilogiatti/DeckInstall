@@ -17,7 +17,7 @@ import pytest
 import vdf
 from conftest import pe_exe_bytes
 
-from deckinstall import adopt, launcher_scan, library, standalone, steam_vdf
+from deckinstall import adopt, launcher_scan, library, operations, standalone, steam_vdf
 from deckinstall.manifest import MANIFEST_V2, find_manifest
 from deckinstall.steam_paths import SteamPaths
 
@@ -246,6 +246,10 @@ def test_adopt_moves_game_and_prefix_and_writes_manifest(home: Path) -> None:
     assert [m.what for m in plan.moves] == ["game", "prefix"]
     steps: list[str] = []
     result = adopt.adopt(plan, steps.append, lambda p, n, r, k: snaps.append((p, r)) or None)
+    receipt, = operations.list_receipts()
+    assert receipt["type"] == "install" and receipt["title"] == result.game.name
+    assert {item["path"] for item in receipt["items"]} == {str(result.game.game_dir), str(result.game.prefix_dir)}
+    assert not list(operations.journal_dir("install").glob("*.json"))
 
     lib = library.internal_library_root()
     game = result.game

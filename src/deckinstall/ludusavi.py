@@ -857,7 +857,9 @@ def find_import_duplicates(dest_root: Path | None = None) -> list[Path]:
     return sorted(path for snap_dir in game_dirs for path in _verified_import_duplicates(snap_dir))
 
 
-def remove_import_duplicate(path: Path) -> bool:
+def remove_import_duplicate(
+    path: Path, *, discard: Callable[[Callable[[Path], None]], None] | None = None,
+) -> bool:
     """Check the duplicate again under the same lock used to write snapshots."""
     if path.parent.absolute() != path.parent.resolve():
         return False
@@ -865,7 +867,10 @@ def remove_import_duplicate(path: Path) -> bool:
         before = file_identity(path.lstat())
         if path not in _verified_import_duplicates(path.parent) or file_identity(path.lstat()) != before:
             return False
-        path.unlink()
+        if discard is None:
+            path.unlink()
+        else:
+            discard(Path.unlink)
         return True
 
 

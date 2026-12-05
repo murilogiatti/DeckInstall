@@ -12,6 +12,7 @@ import stat
 import tempfile
 import time
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -932,7 +933,10 @@ def save_backup_matches_installed_games(paths: SteamPaths | None, zip_path: Path
         return False
 
 
-def remove_imported_save_backup(paths: SteamPaths | None, zip_path: Path) -> bool:
+def remove_imported_save_backup(
+    paths: SteamPaths | None, zip_path: Path, *,
+    discard: Callable[[Callable[[Path], None]], None] | None = None,
+) -> bool:
     """Recheck an archive selected for cleanup and unlink only the verified source file."""
     try:
         before = zip_path.lstat()
@@ -942,6 +946,12 @@ def remove_imported_save_backup(paths: SteamPaths | None, zip_path: Path) -> boo
             return False
         if file_identity(zip_path.lstat()) != file_identity(before):
             return False
+    except OSError:
+        return False
+    if discard is not None:
+        discard(Path.unlink)
+        return True
+    try:
         zip_path.unlink()
         return True
     except OSError:

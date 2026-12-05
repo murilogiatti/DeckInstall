@@ -679,7 +679,9 @@ def find_runtime_leftovers() -> dict[Path, str]:
     return leftovers
 
 
-def remove_runtime_leftover(path: Path) -> bool:
+def remove_runtime_leftover(
+    path: Path, *, discard: Callable[[Callable[[Path], None]], None] | None = None,
+) -> bool:
     """Serialize deletion with the installer that owns the workspace."""
     lock = find_runtime_leftovers().get(path)
     if lock is None:
@@ -687,7 +689,10 @@ def remove_runtime_leftover(path: Path) -> bool:
     with file_lock(get_runtime_dir() / ".locks" / f"{lock}.lock"):
         if find_runtime_leftovers().get(path) != lock:
             return False
-        shutil.rmtree(path)
+        if discard is None:
+            shutil.rmtree(path)
+        else:
+            discard(shutil.rmtree)
         return True
 
 
@@ -1957,7 +1962,10 @@ def is_system_compat_tool(tool_path: Path) -> bool:
 
 
 @_serialize_runtime("compat-tools")
-def remove_compat_tool(tool_path: Path, *, managed_only: bool = False) -> None:
+def remove_compat_tool(
+    tool_path: Path, *, managed_only: bool = False,
+    discard: Callable[[Callable[[Path], None]], None] | None = None,
+) -> None:
     """Safely remove a custom compatibility tool directory from compatibilitytools.d."""
     if tool_path.is_symlink():
         raise ValueError(f"Refusing to remove symlink: {tool_path}")
@@ -1976,7 +1984,10 @@ def remove_compat_tool(tool_path: Path, *, managed_only: bool = False) -> None:
         )
     if managed_only and not is_managed_compat_tool(tool_path):
         raise ValueError(f"Runtime is not managed by DeckInstall: {tool_path}")
-    shutil.rmtree(tool_path)
+    if discard is None:
+        shutil.rmtree(tool_path)
+    else:
+        discard(shutil.rmtree)
 
 
 def check_runtime_updates(force: bool = False) -> dict[str, Any]:
