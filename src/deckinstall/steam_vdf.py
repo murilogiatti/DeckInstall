@@ -1105,11 +1105,6 @@ def list_compat_tool_usage(paths: SteamPaths) -> list[CompatMappingEntry]:
 
     steam_names = _installed_steam_app_names(paths.steam_root)
     mapping = get_compat_tool_map(paths.config_vdf)
-    from .steam_appinfo import steam_app_names
-
-    cached_names = steam_app_names(
-        paths.steam_root, (a for a in mapping if a not in shortcut_names and a not in steam_names)
-    )
     results: list[CompatMappingEntry] = []
     for appid, tool in mapping.items():
         if appid in shortcut_names:
@@ -1117,7 +1112,7 @@ def list_compat_tool_usage(paths: SteamPaths) -> list[CompatMappingEntry]:
         elif appid in steam_names:
             source, name = "Steam", steam_names[appid]
         else:
-            source, name = "Orphan", cached_names.get(appid) or f"AppID {appid}"
+            source, name = "Orphan", f"AppID {appid}"
         results.append(CompatMappingEntry(appid_u32=appid, name=name, source=source, tool_name=tool))
     rank = {"Non-Steam": 0, "Steam": 1, "Orphan": 2}
     results.sort(key=lambda r: (rank.get(r.source, 9), r.name.lower(), r.appid_u32))

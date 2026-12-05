@@ -368,7 +368,6 @@
   "scan_folders.btn_remove": "Remover",
   "scan_folders.btn_restore": "Restaurar padrões",
   "scan_folders.pick_title": "Escolher pasta para buscar jogos",
-  "scan_folders.migrated": "A aba Instalar agora procura jogos só nas Pastas de busca. As pastas onde havia jogos na sua pasta pessoal foram adicionadas. Discos conectados aparecem como sugestões nas Pastas de busca.",
   "scan_folders.connected_disks": "Discos conectados",
   "scan_folders.add_disk": "Adicionar",
   "scan_folders.disk_notice": "{name} conectado. Para procurar jogos nele, adicione-o em Pastas de busca.",

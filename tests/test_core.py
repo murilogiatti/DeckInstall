@@ -923,7 +923,6 @@ class CoreTests(unittest.TestCase):
         import tarfile
 
         from deckinstall.artwork import _is_valid_image_bytes, _validate_appid, fetch_header_preview
-        from deckinstall.scanner import legacy_scan_roots
         from deckinstall.steam_paths import _proton_version_key
         from deckinstall.steam_vdf import (
             _iter_prefix_save_pairs,
@@ -953,22 +952,10 @@ class CoreTests(unittest.TestCase):
             self.assertTrue((out / "Game" / "ok.txt").is_file())
             self.assertFalse((out / "Game" / "evil_link").exists() or (out / "Game" / "evil_link").is_symlink())
 
-        # 2) /run/media steamapps skipped
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            media_mnt = root / "card1"
-            (media_mnt / "steamapps").mkdir(parents=True)
-            (media_mnt / "Games").mkdir(parents=True)
-            mountinfo = f"40 30 179:1 / {media_mnt} rw - exfat /dev/mmcblk0p1 rw\n"
-            with mock.patch("deckinstall.scanner._read_mountinfo", return_value=mountinfo):
-                roots = legacy_scan_roots()
-            self.assertIn(media_mnt / "Games", roots)
-            self.assertNotIn(media_mnt / "steamapps", roots)
-
-        # 3) Numeric Proton sorting (10.0 > 9.0)
+        # 2) Numeric Proton sorting (10.0 > 9.0)
         self.assertGreater(_proton_version_key(Path("Proton 10.0")), _proton_version_key(Path("Proton 9.0")))
 
-        # 4) Artwork validation & fetch_header_preview size/type guards
+        # 3) Artwork validation & fetch_header_preview size/type guards
         with self.assertRaises(ValueError):
             _validate_appid(0)
         self.assertTrue(_is_valid_image_bytes(b"\xff\xd8\xff\xe0" + b"0" * 600))
@@ -983,7 +970,7 @@ class CoreTests(unittest.TestCase):
         with mock.patch("deckinstall.artwork.requests.get", return_value=fake_resp):
             self.assertIsNone(fetch_header_preview(12345))
 
-        # 5) Launch options safety + empty preset + reentrant flock + Default user skip
+        # 4) Launch options safety + empty preset + reentrant flock + Default user skip
         _preset_off = dict(gamemode=False, mangohud=False, wined3d=False, no_fsync=False)
         with self.assertRaises(ValueError):
             apply_launch_presets("FOO=1\nrm -rf /", **_preset_off)

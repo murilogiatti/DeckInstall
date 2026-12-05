@@ -301,13 +301,11 @@ class ScanWorker(QThread):
         scan_fn: Callable[..., list[DetectedGame]] | None = None,
         *,
         roots_fn: Callable[[Callable[[], bool], float], list[Path]] | None = None,
-        prepare: Callable[[Callable[[], bool]], None] | None = None,
     ) -> None:
         super().__init__()
         self.roots = roots
         self._scan_fn = scan_fn
         self._roots_fn = roots_fn
-        self._prepare = prepare
         self.partial = False
         self.scanned_root_count: int | None = None
         self.game_keys: dict[Path, str] = {}
@@ -315,8 +313,6 @@ class ScanWorker(QThread):
     def run(self) -> None:
         try:
             fn = self._scan_fn or scan_all_games
-            if self._prepare is not None and not self.isInterruptionRequested():
-                self._prepare(self.isInterruptionRequested)
             deadline = time.monotonic() + DEFAULT_TOTAL_SCAN_TIMEOUT_S
             roots = (
                 self._roots_fn(self.isInterruptionRequested, deadline)

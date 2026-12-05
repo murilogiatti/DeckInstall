@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from conftest import pe_exe_bytes
@@ -55,65 +54,10 @@ def _choose(win: ui.MainWindow, name: str) -> None:
     table.setCurrentCell(row, 0)
 
 
-def test_migrates_legacy_search_once(install_window, tmp_path, monkeypatch) -> None:
-    app, win, home = install_window
-    pack = _program(home / "Packs" / "Adventure", marker=True)
-    _program(home / "Packs" / "Racing", marker=True)
-    _program(home / "Tools" / "Editor")
-    _program(home / "DirectlyInHome", marker=True)
-    _program(home / "Games" / "DefaultGame", marker=True)
-    disk = tmp_path / "External"
-    _program(disk / "DiskGame", marker=True)
-    inside_mount = home / "External"
-    _program(inside_mount / "Packs" / "MountedGame", marker=True)
-    origins = home / "Previous Sources"
-    origins.mkdir()
-    (home / "Alias").symlink_to(pack.parent, target_is_directory=True)
-    missing = home / "Missing" / "Archive"
-    sources = [origins / "MovedGame", home / "Alias" / "Racing", disk / "DiskGame", home / "OldGame", missing]
-    monkeypatch.setattr(ui, "list_standalone_games", lambda: [
-        SimpleNamespace(meta={"source": {"origin": str(origin)}}) for origin in sources
-    ])
-    info = (
-        f"10 1 8:1 / {disk} rw - ext4 /dev/sdb1 rw\n"
-        f"11 1 8:2 / {inside_mount} rw - ext4 /dev/sdc1 rw\n"
-    )
-    monkeypatch.setattr(scanner, "_read_mountinfo", lambda: info)
-    legacy_calls = []
-    original = ui.scan_legacy_games
-
-    def legacy_scan(stop):
-        games = original(stop)
-        legacy_calls.append({g.name for g in games})
-        return games
-
-    monkeypatch.setattr(ui, "scan_legacy_games", legacy_scan)
-    notices = []
-    monkeypatch.setattr(win, "notify", lambda msg, kind: notices.append((msg, kind)))
-    win._first_run = False  # an update from 0.48: it had settings already
-    win.settings.setValue("scan_folders/version", 1)
-    win._refresh_games()
-    win._refresh_games()
-    assert ui._wait_for_workers(app, win, 5)
-    assert len(legacy_calls) == 1
-    assert {"DiskGame", "MountedGame", "DirectlyInHome"} <= legacy_calls[0]
-    custom = win._load_scan_folders()[1]
-    assert {entry["path"] for entry in custom} == {str(pack.parent), str(origins)}
-    assert all(entry["enabled"] for entry in custom)
-    assert _names(win) == {"Adventure", "Racing", "DefaultGame"}
-    assert win.settings.value("scan_folders/version", type=int) == 2
-
-    win._refresh_games()
-    assert ui._wait_for_workers(app, win, 5)
-    assert len(legacy_calls) == 1
-    assert notices == [(tr("scan_folders.migrated"), "info")]
-
-
 def test_install_decisions_change_list_and_can_be_undone(install_window, monkeypatch) -> None:
     app, win, home = install_window
     game = _program(home / "Games" / "Adventure", marker=True)
     tool = _program(home / "Games" / "Editor")
-    win.settings.setValue("scan_folders/version", 2)
     win._refresh_games()
     assert ui._wait_for_workers(app, win, 5)
     assert _names(win) == {"Adventure"}
@@ -164,7 +108,6 @@ def test_disk_suggestion_adds_root_and_poll_notifies_once(install_window, tmp_pa
     monkeypatch.setattr(configure_game_dialog, "mounted_disks", lambda: mounted[:])
     monkeypatch.setattr(ui, "folder_keys", lambda paths, _info: {path: "uuid:disk-id:." for path in paths})
     monkeypatch.setattr(win, "notify", lambda msg, kind: calls.append((msg, kind)))
-    win.settings.setValue("scan_folders/version", 2)
 
     def poll() -> None:
         win._poll_mounted_disks()
@@ -207,21 +150,6 @@ def test_disk_suggestion_adds_root_and_poll_notifies_once(install_window, tmp_pa
 
     monkeypatch.setattr(QDialog, "exec", covered_in_dialog)
     configure_game_dialog.open_scan_folders_dialog(win)
-
-
-def test_first_start_uses_the_defaults_without_migrating(install_window, monkeypatch) -> None:
-    app, win, home = install_window
-    _program(home / "Packs" / "Adventure", marker=True)
-    calls = []
-    monkeypatch.setattr(ui, "scan_legacy_games", lambda stop: calls.append(1) or [])
-    notices = []
-    monkeypatch.setattr(win, "notify", lambda msg, kind: notices.append(msg))
-    win._first_run = True
-    win._refresh_games()
-    assert ui._wait_for_workers(app, win, 5)
-    assert calls == [] and notices == []
-    assert win.settings.value("scan_folders/version", type=int) == 2
-    assert win._load_scan_folders()[1] == []
 
 
 def test_chosen_folder_with_a_loose_installer_still_lists_its_games(tmp_path) -> None:

@@ -77,7 +77,7 @@ from .external_actions import (
     create_steam_shortcut_from_external,
     load_external_launch_presets,
 )
-from .fsutil import folder_keys, is_within, mount_sources
+from .fsutil import folder_keys, is_within
 from .i18n import LOCALES_DIR, set_language, tr
 from .launch_presets import active_flags, apply_presets, parse_presets, turned_off_defaults
 from .launcher_scan import ExternalLauncherGame, scan_external_launcher_games
@@ -123,7 +123,6 @@ from .scanner import (
     mounted_disks,
     scan_all_games,
     scan_game_folder,
-    scan_legacy_games,
 )
 from .standalone import (
     StandaloneGame,
@@ -240,20 +239,6 @@ def _inside_any(path: Path, dirs: set[str] | list[str]) -> bool:
         if parent == cur:
             return False
         cur = parent
-
-
-def _setting_int(settings: QSettings, key: str, default: int = 0) -> int:
-    val = settings.value(key, default)
-    if isinstance(val, bool):
-        return int(val)
-    if isinstance(val, (int, float)):
-        return int(val)
-    if isinstance(val, str):
-        try:
-            return int(val.strip())
-        except ValueError:
-            return default
-    return default
 
 
 PAGE_INSTALL, PAGE_LIBRARY, PAGE_SAVES, PAGE_SETTINGS = range(4)
@@ -469,7 +454,6 @@ class MainWindow(QMainWindow):
         self._extract_worker: ExtractWorker | None = None
         self._scan_worker: ScanWorker | None = None
         self._initial_scan_pending = True
-        self._scan_migrating = False
         self._scan_game_keys: dict[Path, str] = {}
         self._library_size_worker: SteamOpWorker | None = None
         self._play = PlayMonitor(self)
@@ -1859,61 +1843,6 @@ class MainWindow(QMainWindow):
                 continue
         return list(roots.values())
 
-    def _migrated_scan_folders(
-        self,
-        custom: list[dict[str, object]],
-        excluded: set[str],
-        should_stop: Callable[[], bool],
-    ) -> list[dict[str, object]]:
-        home = Path.home().resolve()
-        mounts = []
-        for mount in mount_sources(scanner._read_mountinfo()):
-            try:
-                resolved_mount = mount.resolve()  # /home may be a link (/var/home on image-based systems)
-            except (OSError, RuntimeError):
-                continue
-            if home in resolved_mount.parents:
-                mounts.append(resolved_mount)
-        legacy = scan_legacy_games(should_stop)
-        if should_stop():
-            return []
-        origins = [entry.root_dir for entry in legacy if entry.looks_like_game]
-        for game in list_standalone_games():
-            if should_stop():
-                return []
-            source = game.meta.get("source")
-            origin = source.get("origin") if isinstance(source, dict) else None
-            if isinstance(origin, str):
-                try:
-                    origin_path = Path(origin).expanduser()
-                except RuntimeError:
-                    continue
-                if origin_path.is_absolute():
-                    origins.append(origin_path)
-        seen = {p.resolve() for p in default_scan_folders()}
-        for raw in excluded | {str(entry["path"]) for entry in custom}:
-            try:
-                seen.add(Path(raw).expanduser().resolve())
-            except (OSError, RuntimeError):
-                continue
-        added: list[dict[str, object]] = []
-        for origin in sorted(set(origins)):
-            if should_stop():
-                return []
-            try:
-                resolved = origin.resolve()
-                parent = resolved.parent
-                if (
-                    home not in parent.parents or parent in seen or not parent.is_dir()
-                    or any(resolved.is_relative_to(mount) for mount in mounts)
-                ):
-                    continue
-            except (OSError, RuntimeError):
-                continue
-            seen.add(parent)
-            added.append({"path": str(parent), "enabled": True})
-        return added
-
     def _update_scan_folders_label(self, *, count: int | None = None, partial: bool = False) -> None:
         """Update the muted active scan folder count label."""
         if hasattr(self, "lbl_scan_folders_count"):
@@ -1929,34 +1858,15 @@ class MainWindow(QMainWindow):
 
     def _refresh_games(self, *, on_done: Callable[[], None] | None = None) -> None:
         self._initial_scan_pending = False
-        if self._scan_migrating and self._scan_worker is not None:
-            if on_done is not None:
-                self._scan_worker.finished.connect(on_done)
-            return
         self.btn_scan_folders.setEnabled(False)
-        migrated: list[dict[str, object]] | None = None
         if self._smoke:
             worker = ScanWorker(roots=[], scan_fn=scan_all_games)
         else:
             defaults, custom = self._load_scan_folders()
-            # Only an update from 0.48 or older migrates; a first start begins with the defaults.
-            if self._first_run and _setting_int(self.settings, "scan_folders/version") < 2:
-                self.settings.setValue("scan_folders/version", 2)
-            self._scan_migrating = _setting_int(self.settings, "scan_folders/version") < 2
-            excluded = self._scan_folder_set("scan_folders/disabled_defaults")
-            excluded |= self._scan_folder_set("scan_folders/removed_defaults")
-
-            def _prepare(stop: Callable[[], bool]) -> None:
-                nonlocal migrated
-                added = self._migrated_scan_folders(custom, excluded, stop)
-                if not stop():
-                    migrated = [*custom, *added]
-
             worker = ScanWorker(
                 scan_fn=scan_all_games,
-                prepare=_prepare if self._scan_migrating else None,
                 roots_fn=lambda _stop, _deadline: self._enabled_scan_roots(
-                    folders=(defaults, custom if migrated is None else migrated),
+                    folders=(defaults, custom),
                 ),
             )
         self._scan_worker = worker
@@ -1965,12 +1875,6 @@ class MainWindow(QMainWindow):
         def _finished_scan(games: list[DetectedGame]) -> None:
             if worker is not self._scan_worker or self._closing_pending or self._closed:
                 return
-            self._scan_migrating = False
-            if migrated is not None:
-                self.settings.setValue("scan_folders/custom", json.dumps(migrated))
-                self.settings.setValue("scan_folders/version", 2)
-                self.settings.sync()
-                self._notify_scan_folders(tr("scan_folders.migrated"))
             self._on_games_scanned(worker, games)
 
         worker.finished_scan.connect(_finished_scan)

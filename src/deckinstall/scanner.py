@@ -411,7 +411,6 @@ def _extract_steam_appid(
 
 
 CANDIDATE_SCAN_MAX_ENTRIES = 8000
-VISIBLE_SUBDIRS_MAX_ENTRIES = 2000
 DEFAULT_ROOT_SCAN_TIMEOUT_S = 10.0
 DEFAULT_TOTAL_SCAN_TIMEOUT_S = 20.0
 
@@ -548,13 +547,6 @@ def scan_game_folder(
         steam_appid=steam_appid,
         reason=store,
     )
-
-
-def _safe_is_dir(path: Path) -> bool:
-    try:
-        return path.is_dir()
-    except OSError:
-        return False
 
 
 # The home walk goes down until it meets each game folder, within these safety limits.
@@ -780,48 +772,6 @@ def mounted_disks(mountinfo: str | None = None) -> list[Path]:
     return disks
 
 
-def _visible_subdirs(
-    path: Path,
-    *,
-    max_entries: int = VISIBLE_SUBDIRS_MAX_ENTRIES,
-    should_stop: Callable[[], bool] | None = None,
-    deadline: float | None = None,
-    on_partial: Callable[[], None] | None = None,
-) -> list[Path]:
-    out: list[Path] = []
-    seen_entries = 0
-    try:
-        with os.scandir(path) as it:
-            for entry in it:
-                if seen_entries >= max_entries:
-                    if on_partial is not None:
-                        on_partial()
-                    break
-                if (seen_entries & 255) == 0:
-                    if should_stop is not None and should_stop():
-                        return []
-                    if deadline is not None and time.monotonic() >= deadline:
-                        if on_partial is not None:
-                            on_partial()
-                        break
-                seen_entries += 1
-                if entry.name.startswith("."):
-                    continue
-                low = entry.name.lower()
-                if low in _SKIP_DISK_CHILDREN or low in HOME_SCAN_SKIP:
-                    continue
-                try:
-                    if entry.is_symlink() or not entry.is_dir(follow_symlinks=True):
-                        continue
-                except OSError:
-                    continue
-                out.append(Path(entry.path))
-    except OSError:
-        return []
-    out.sort(key=lambda p: p.name)
-    return out
-
-
 def default_scan_folders(home: Path | None = None, user_dirs_text: str | None = None) -> list[Path]:
     """Return the existing XDG Downloads and Games directories."""
     home = home or Path.home()
@@ -855,69 +805,6 @@ def default_scan_folders(home: Path | None = None, user_dirs_text: str | None = 
     return folders
 
 
-def scan_legacy_games(should_stop: Callable[[], bool]) -> list[DetectedGame]:
-    """Run the previous home and disk search for the scan-folder migration."""
-    deadline = time.monotonic() + DEFAULT_TOTAL_SCAN_TIMEOUT_S
-    roots = [Path.home(), *legacy_scan_roots(should_stop=should_stop, deadline=deadline)]
-    return scan_all_games(roots, should_stop, deadline=deadline, _legacy=True)
-
-
-def legacy_scan_roots(
-    *,
-    should_stop: Callable[[], bool] | None = None,
-    deadline: float | None = None,
-    on_partial: Callable[[], None] | None = None,
-) -> list[Path]:
-    """Mounted cards and disks (each child folder is a game), plus their Games and first-level folders.
-
-    Only disks really mounted (mountinfo) and readable are used. Home is walked separately.
-    """
-    roots: list[Path] = []
-    for disk in mounted_disks():
-        if should_stop is not None and should_stop():
-            return []
-        if deadline is not None and time.monotonic() >= deadline:
-            if on_partial is not None:
-                on_partial()
-            break
-        roots.append(disk)
-        games_sub = disk / "Games"
-        if _safe_is_dir(games_sub):
-            roots.append(games_sub)
-        disk_steam_common = disk / "steamapps" / "common"
-        if _safe_is_dir(disk_steam_common):
-            roots.append(disk_steam_common)
-        for sub in _visible_subdirs(
-            disk, should_stop=should_stop, deadline=deadline, on_partial=on_partial
-        ):
-            if should_stop is not None and should_stop():
-                return []
-            if deadline is not None and time.monotonic() >= deadline:
-                if on_partial is not None:
-                    on_partial()
-                break
-            if _dir_has_game_exe(sub):
-                continue
-            sub_games = sub / "Games"
-            roots.append(sub_games if _safe_is_dir(sub_games) else sub)
-            sub_steam_common = sub / "steamapps" / "common"
-            if _safe_is_dir(sub_steam_common):
-                roots.append(sub_steam_common)
-    deduped: list[Path] = []
-    seen_roots: set[Path] = set()
-    for r in roots:
-        if not _safe_is_dir(r):
-            continue
-        try:
-            res = r.resolve()
-        except OSError:
-            res = r
-        if res not in seen_roots:
-            seen_roots.add(res)
-            deduped.append(r)
-    return deduped
-
-
 def scan_all_games(
     roots: list[Path] | None = None,
     should_stop: Callable[[], bool] | None = None,
@@ -926,7 +813,6 @@ def scan_all_games(
     total_timeout_s: float = DEFAULT_TOTAL_SCAN_TIMEOUT_S,
     deadline: float | None = None,
     on_partial: Callable[[], None] | None = None,
-    _legacy: bool = False,
 ) -> list[DetectedGame]:
     """Scan roots for installed/extracted games.
 
@@ -997,7 +883,7 @@ def scan_all_games(
             # games: a loose installer next to them (Downloads) must not hide them. Decided by the layout
             # only: judging the folder as a game would read the games inside it.
             if (
-                not _legacy and resolved_root not in seen
+                resolved_root not in seen
                 and _dir_has_game_exe(root, should_stop=should_stop, deadline=root_deadline)
                 and not _any_child_has_game_exe(root, should_stop=should_stop, deadline=root_deadline)
             ):
@@ -1047,8 +933,7 @@ def scan_all_games(
                     resolved = child.resolve()
                 except OSError:
                     continue
-                explicit = resolved in containers and (not _legacy or child.name.lower() in _HOME_CONTAINERS)
-                if resolved in seen or explicit:
+                if resolved in seen or resolved in containers:
                     continue
                 seen.add(resolved)
                 root_candidates.append(child)

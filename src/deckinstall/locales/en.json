@@ -368,7 +368,6 @@
   "scan_folders.btn_remove": "Remove",
   "scan_folders.btn_restore": "Restore Defaults",
   "scan_folders.pick_title": "Select Game Scan Folder",
-  "scan_folders.migrated": "Install now searches only in Scan Folders. Folders where games were found at home were added. Connected drives appear as suggestions in Scan Folders.",
   "scan_folders.connected_disks": "Connected drives",
   "scan_folders.add_disk": "Add",
   "scan_folders.disk_notice": "{name} connected. To search for games on it, add it in Scan Folders.",

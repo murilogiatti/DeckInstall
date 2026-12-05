@@ -10,7 +10,7 @@ from unittest import mock
 import pytest
 
 from deckinstall import library, scanner, standalone
-from deckinstall.scanner import legacy_scan_roots, scan_all_games
+from deckinstall.scanner import scan_all_games
 
 MOUNTINFO = "\n".join(
     [
@@ -54,17 +54,16 @@ def test_mounted_disks_reads_mountinfo_only() -> None:
 def test_unreadable_mount_point_is_skipped(tmp_path: Path) -> None:
     ok = tmp_path / "ok"
     locked = tmp_path / "locked"
-    (ok / "Games" / "Alpha").mkdir(parents=True)
+    ok.mkdir()
     locked.mkdir()
     info = f"40 22 8:1 / {ok} rw - ext4 /dev/sdx1 rw\n41 22 8:2 / {locked} rw - ext4 /dev/sdy1 rw\n"
     locked.chmod(0o000)
     try:
         with mock.patch.object(scanner, "_read_mountinfo", return_value=info):
-            roots = scanner.legacy_scan_roots()
+            disks = scanner.mounted_disks()
     finally:
         locked.chmod(0o700)
-    assert ok in roots and ok / "Games" in roots
-    assert all(locked not in (r, *r.parents) for r in roots)
+    assert disks == [ok]
 
 
 def _lib_game(tmp_path: Path, lib: library.Library | None = None) -> standalone.StandaloneGame:
@@ -87,7 +86,7 @@ def test_library_game_cache_is_not_orphan_without_scan_roots(tmp_path: Path, mon
     stray = library.internal_library_root() / "Caches" / "stray"
     stray.mkdir(parents=True)
     # The user's scan folders never decide what is an orphan.
-    with mock.patch.object(scanner, "legacy_scan_roots", side_effect=AssertionError("scan folders used")):
+    with mock.patch.object(scanner, "scan_all_games", side_effect=AssertionError("scan folders used")):
         orphans = {entry.path for entry in standalone.find_orphan_shader_caches()}
     assert stray in orphans
     assert game.cache_dir not in orphans
@@ -216,7 +215,6 @@ class TestScannerRegressions(unittest.TestCase):
                 mock.patch("deckinstall.scanner._read_mountinfo", return_value=mountinfo),
                 mock.patch("deckinstall.scanner.Path.home", return_value=fake_home),
             ):
-                self.assertIn(device_dir, legacy_scan_roots())
                 self.assertEqual(scan_all_games(), [])
                 found = scan_all_games([device_dir])
             self.assertEqual(len(found), 1)
