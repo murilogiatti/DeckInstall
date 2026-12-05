@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 from shiboken6 import isValid
 
-from .game_fixes import Fix, apply_fixes, fix_file, local_protonfixes, refresh_protonfixes, umu_fixes, valve_fixes
 from .hardware import hardware
 from .i18n import tr
-from .launch_presets import apply_presets
 from .ui_cards import note_label, section_card
 
 if TYPE_CHECKING:
@@ -40,28 +38,14 @@ class Target:
 
 @dataclass
 class Found:
-    valve: list[Fix] = field(default_factory=list)
-    umu: list[Fix] = field(default_factory=list)
-    umu_file: bool = False
     suggest_optiscaler: bool = False
 
 
 def gather(target: Target) -> Found:
-    """Everything to recommend that the game does not have yet (runs in a worker: reads files,
-    may download protonfixes)."""
-    from .runtime_manager import list_default_proton_dirs
-
+    """Everything to recommend that the game does not have yet (runs in a worker)."""
     profile = hardware()
     upscalers = _game_upscalers(target)  # upscalers are OptiScaler's: suggested below, never a preset
-    found = Found()
-    found.suggest_optiscaler = _optiscaler_helps(target, upscalers, profile.game_gpu())
-    found.valve = valve_fixes(target.proton_dir, target.steam_appid)
-    if target.steam_appid or (target.store and target.codename):
-        root = local_protonfixes(list_default_proton_dirs()) or refresh_protonfixes()
-        path = fix_file(root, target.steam_appid, target.store, target.codename) if root is not None else None
-        found.umu_file = path is not None
-        found.umu = umu_fixes(path, target.game_dir)
-    return found
+    return Found(suggest_optiscaler=_optiscaler_helps(target, upscalers, profile.game_gpu()))
 
 
 def _game_upscalers(target: Target) -> tuple[str, ...] | None:
@@ -83,17 +67,6 @@ def _optiscaler_helps(target: Target, upscalers: tuple[str, ...] | None, gpu: ob
     return not (target.game_dir is not None and detect_anticheat(target.game_dir))
 
 
-def _fix_text(fix: Fix) -> str:
-    texts = {
-        "env": tr("rec.fix_env", value=fix.value),
-        "arg": tr("rec.fix_arg", value=fix.value),
-        "dll": tr("rec.fix_dll", value=fix.value),
-        "compat": tr("rec.fix_compat", value=fix.value),
-    }
-    return texts.get(fix.kind, fix.value)
-
-
-
 def add_game_recommendations(
     win: MainWindow,
     parent: QWidget,
@@ -102,6 +75,7 @@ def add_game_recommendations(
     target: Target,
 ) -> None:
     """Load suggestions when More options is opened. Each change is explicit."""
+    del editor
     from .ui_workers import SteamOpWorker
 
     card, actions, _ = section_card(tr("rec.fixes_title"))
@@ -110,37 +84,12 @@ def add_game_recommendations(
     actions.addWidget(status)
     empty_count = actions.count()
 
-    def add_fix(fix: Fix) -> None:
-        btn = QPushButton(_fix_text(fix))
-        btn.setToolTip(tr("rec.from_valve") if fix.source == "valve" else tr("rec.from_umu"))
-
-        def apply() -> None:
-            opts, dll = apply_fixes(*editor.values(), [fix])
-            if target.dll_in_opts:
-                opts = apply_presets(opts, winedlloverrides=dll)
-            editor.set_options(opts, dll)
-
-        btn.clicked.connect(apply)
-        actions.addWidget(btn)
-
     def loaded(found: object) -> None:
         if not isValid(parent) or not isinstance(found, Found):
             return
         status.hide()
         if found.suggest_optiscaler:
             actions.addWidget(note_label(tr("rec.optiscaler")))
-        for fix in found.valve:
-            add_fix(fix)
-        if target.mode == "standalone" and found.umu_file:
-            actions.addWidget(note_label(tr("rec.umu_automatic")))
-        elif found.umu_file and target.proton in ("umu", "ge") and target.steam_appid:
-            add_fix(Fix("env", f"UMU_ID=umu-{target.steam_appid}", "umu"))
-        else:
-            for fix in found.umu:
-                if fix.kind != "advanced":
-                    add_fix(fix)
-            if any(f.kind == "advanced" for f in found.umu):
-                actions.addWidget(note_label(tr("rec.umu_advanced")))
         card.setVisible(actions.count() > empty_count)  # no suggestion: no card
 
     def failed(err: str) -> None:

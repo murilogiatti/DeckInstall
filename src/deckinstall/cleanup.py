@@ -885,6 +885,13 @@ def _find_unused_umu_database(ctx: _ScanContext) -> Iterator[_Found]:
             yield _plain("Runtime Data", database.name, database, database.stat().st_size), None
 
 
+def _find_old_protonfixes_cache(ctx: _ScanContext) -> Iterator[_Found]:
+    """Offer the protonfixes cache directory left behind by older DeckInstall versions."""
+    cache = ctx.home / ".cache" / "DeckInstall" / "protonfixes"
+    if _safe_scan_root(cache.parent) and cache.is_dir() and not cache.is_symlink():
+        yield _plain("Runtime Data", cache.name, cache), 0
+
+
 def _find_library_leftovers(ctx: _ScanContext) -> Iterator[_Found]:
     """Inspect the managed library layout and protect every known game reference."""
     from . import library as lib
@@ -1000,6 +1007,7 @@ RULES: tuple[CleanupRule, ...] = (
     CleanupRule("old_compat_tools", "runtimes", _find_old_compat_tools, deep=True),
     CleanupRule("runtime_leftovers", "runtimes", _find_runtime_leftovers, deep=True),
     CleanupRule("unused_umu_database", "runtimes", _find_unused_umu_database, deep=True),
+    CleanupRule("old_protonfixes_cache", "runtimes", _find_old_protonfixes_cache, deep=True),
 )
 
 

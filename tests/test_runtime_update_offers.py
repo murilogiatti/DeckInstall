@@ -60,7 +60,7 @@ def test_proton_dialog_after_an_update_opens_only_for_pinned_games(
     monkeypatch: pytest.MonkeyPatch, _no_boxes: Mock, rows: list[pbd.ProtonRow], opens: bool,
 ) -> None:
     show, closed = Mock(), Mock()
-    monkeypatch.setattr(pbd, "_LoadWorker", _worker((rows, [], "UMU-Proton-11.0-2e", None)))
+    monkeypatch.setattr(pbd, "_LoadWorker", _worker((rows, "UMU-Proton-11.0-2e", None)))
     monkeypatch.setattr(pbd, "_show", show)
     pbd.bulk_proton_dialog(_win(), preferred_tool="UMU-Proton-11.0-2e", on_close=closed,  # type: ignore[arg-type]
                            only_if_pinned=True)
@@ -72,7 +72,7 @@ def test_proton_dialog_after_an_update_opens_only_for_pinned_games(
 def test_proton_dialog_opened_by_hand_still_says_when_empty(
     monkeypatch: pytest.MonkeyPatch, _no_boxes: Mock,
 ) -> None:
-    monkeypatch.setattr(pbd, "_LoadWorker", _worker(([], [], "", None)))
+    monkeypatch.setattr(pbd, "_LoadWorker", _worker(([], "", None)))
     pbd.bulk_proton_dialog(_win())  # type: ignore[arg-type]
     _no_boxes.assert_called_once()
 

@@ -1,4 +1,4 @@
-"""Proton in batch: unified list (DeckInstall games + Steam shortcuts) with target Proton selector.
+"""Proton in batch: DeckInstall games (standalone and Steam shortcuts) with target Proton selector.
 
 Never downloads UMU-Proton implicitly: Steam users default to Steam's official Proton (or pick an
 already-installed Proton / explicit GitHub download with confirmation). Only checked rows are modified.
@@ -44,19 +44,15 @@ from ..runtime_manager import (
 from ..standalone import list_standalone_games, match_owned_shortcuts, primary_owned_shortcuts
 from ..steam_paths import SteamPaths, find_steam_root, list_installed_protons, resolve_builtin_proton
 from ..steam_vdf import (
-    _strip_vdf_quotes,
     bulk_migrate_compat_tool,
     get_compat_tool_map,
     load_shortcuts,
-    orphan_shortcut_mappings,
-    remove_orphan_shortcut_mappings,
 )
 from ..ui_cards import (
     _BusyGuardedDialog,
     _dialog_guard,
     _dialog_parent,
     _format_worker_error,
-    ask_yes_no,
     dialog_footer,
 )
 from ..ui_workers import SteamOpWorker
@@ -80,12 +76,11 @@ class ProtonRow:
     has_previous: bool = False
 
 
-def collect_rows(paths: SteamPaths | None) -> tuple[list[ProtonRow], list[int], str]:
-    """(rows, orphan Steam mappings, newest local default Proton name) for the dialog."""
+def collect_rows(paths: SteamPaths | None) -> tuple[list[ProtonRow], str]:
+    """(rows, newest local default Proton name) for the dialog."""
     newest = newest_default_proton()
     newest_name = newest.name if newest is not None else ""
     games = list_standalone_games()
-    orphans: list[int] = []
     shortcuts = []
     compat: dict[int, str] = {}
     if paths is not None:
@@ -94,10 +89,6 @@ def collect_rows(paths: SteamPaths | None) -> tuple[list[ProtonRow], list[int], 
             compat = get_compat_tool_map(paths.config_vdf)
         except Exception:
             logging.exception("Could not read Steam shortcuts for bulk Proton")
-        try:
-            orphans = orphan_shortcut_mappings(paths)
-        except (OSError, ValueError):
-            logging.exception("Could not verify all Steam shortcut files for orphan cleanup")
     owned = match_owned_shortcuts(shortcuts, games, paths.user_id if paths else None)
     primary = primary_owned_shortcuts(shortcuts, owned)
     chosen_appids = {entry.appid_u32 for entry in primary.values()}
@@ -114,24 +105,22 @@ def collect_rows(paths: SteamPaths | None) -> tuple[list[ProtonRow], list[int], 
     ]
     for sc in shortcuts:
         game = owned.get(sc.appid_u32)
-        if game is None and not _strip_vdf_quotes(sc.exe).lower().endswith((".exe", ".bat")):
-            continue
-        if game is not None and sc.appid_u32 not in chosen_appids:
+        if game is None or sc.appid_u32 not in chosen_appids:
             continue
         tool = compat.get(sc.appid_u32, "")
         rows.append(
             ProtonRow(
-                name=game.name if game is not None else sc.app_name,
+                name=game.name,
                 source="shortcut",
                 current=tool,
                 newest=bool(newest_name) and tool == newest_name,
-                game_dir=game.game_dir if game is not None else None,
+                game_dir=game.game_dir,
                 steam_tools=((sc.appid_u32, tool),),
-                has_previous=bool(game is not None and str(game.meta.get("proton_previous") or "").strip()),
+                has_previous=bool(str(game.meta.get("proton_previous") or "").strip()),
             )
         )
     rows.sort(key=lambda r: r.name.lower())
-    return rows, orphans, newest_name
+    return rows, newest_name
 
 
 def collect_target_options(
@@ -201,9 +190,9 @@ class _LoadWorker(QThread):
 
     def run(self) -> None:
         try:
-            rows, orphans, newest = collect_rows(self._paths)
+            rows, newest = collect_rows(self._paths)
             target_info = collect_target_options(self._paths, newest)
-            self.ready.emit((rows, orphans, newest, target_info))
+            self.ready.emit((rows, newest, target_info))
         except Exception as exc:
             self.failed.emit(_format_worker_error(exc))
 
@@ -261,16 +250,16 @@ def bulk_proton_dialog(
     def _loaded(res: object) -> None:
         win._bulk_proton_loading = False  # type: ignore[attr-defined]
         win.status_label.setText(tr("status.ready"))
-        if win._closing_pending or not isinstance(res, tuple) or len(res) != 4:
+        if win._closing_pending or not isinstance(res, tuple) or len(res) != 3:
             return
-        rows, orphans, newest, target_info = res
+        rows, newest, target_info = res
         if only_if_pinned:
             if any(not row.newest for row in rows):
-                _show(win, rows, orphans, newest, target_info, preferred_tool=preferred_tool)
-        elif not rows and not orphans:
+                _show(win, rows, newest, target_info, preferred_tool=preferred_tool)
+        elif not rows:
             QMessageBox.information(_dialog_parent(win), __app_name__, tr("proton_bulk.empty"))
         else:
-            _show(win, rows, orphans, newest, target_info, preferred_tool=preferred_tool)
+            _show(win, rows, newest, target_info, preferred_tool=preferred_tool)
         if on_close is not None:
             on_close()
 
@@ -309,7 +298,6 @@ def _row_matches_target(
 def _show(
     win: MainWindow,
     rows: list[ProtonRow],
-    orphans: list[int],
     newest: str,
     target_info: tuple[list[tuple[str, str]], dict[str, str], bool],
     *,
@@ -442,16 +430,13 @@ def _show(
     btn_update.setObjectName("primaryBtn")
     btn_previous = QPushButton(tr("configure.btn_previous_proton"))
     btn_previous.setToolTip(tr("proton_bulk.btn_previous_tip"))
-    btn_orphans = QPushButton(tr("proton_bulk.btn_clean_orphans", count=len(orphans)))
-    btn_orphans.setVisible(bool(orphans))
     btn_close = QPushButton(tr("proton_bulk.btn_close"))
     lay.addLayout(dialog_footer(btn_update, left=(btn_select_all, btn_select_none)))
-    lay.addLayout(dialog_footer(btn_close, left=(btn_previous, btn_orphans)))
+    lay.addLayout(dialog_footer(btn_close, left=(btn_previous,)))
     actions = (
         cmb_target,
         btn_update,
         btn_previous,
-        btn_orphans,
         btn_select_all,
         btn_select_none,
         btn_close,
@@ -508,15 +493,13 @@ def _show(
         win._track_worker(loader)
 
         def _ready(res: object) -> None:
-            if dlg_alive() and isinstance(res, tuple) and len(res) == 4:
-                fresh_rows, fresh_orphans, fresh_newest, fresh_targets = res
+            if dlg_alive() and isinstance(res, tuple) and len(res) == 3:
+                fresh_rows, fresh_newest, fresh_targets = res
                 state_ctx["newest"] = fresh_newest
                 _populate_targets(
                     fresh_targets[0], fresh_targets[1], fresh_targets[2], preserve_id=prev_target
                 )
                 _fill(fresh_rows)
-                btn_orphans.setText(tr("proton_bulk.btn_clean_orphans", count=len(fresh_orphans)))
-                btn_orphans.setVisible(bool(fresh_orphans))
             _finish_reload(extra)
 
         def _fail(err: str) -> None:
@@ -527,7 +510,6 @@ def _show(
         loader.start()
 
     def _steam_write(
-        job_name: str,
         appids: list[int],
         tool: str,
         lines: list[str],
@@ -541,13 +523,13 @@ def _show(
             return
         display_tool = tool or tr("proton.steam_default_label")
         if win.should_queue_vdf_edits():
-            if job_name == "remove":
-                edit = QueuedVdfEdit(f"remove_compat:{','.join(map(str, appids))}", "remove_compat", 0,
-                                     tr("proton_bulk.queue_label_orphans"), {"appids": appids})
-            else:
-                edit = QueuedVdfEdit(f"bulk_migrate_compat:{tool}:{','.join(map(str, appids))}",
-                                     "bulk_migrate_compat", 0, tr("proton_bulk.queue_label", tool=display_tool),
-                                     {"appids": appids, "target_tool": tool})
+            edit = QueuedVdfEdit(
+                f"bulk_migrate_compat:{tool}:{','.join(map(str, appids))}",
+                "bulk_migrate_compat",
+                0,
+                tr("proton_bulk.queue_label", tool=display_tool),
+                {"appids": appids, "target_tool": tool},
+            )
             if win.enqueue_vdf_edit(edit):
                 _reload([*lines, tr("proton_bulk.queued", count=len(appids))])
             else:
@@ -555,8 +537,6 @@ def _show(
             return
 
         def _write() -> int:
-            if job_name == "remove":
-                return remove_orphan_shortcut_mappings(paths, appids)
             for appid in appids:
                 win._auto_snapshot_if_enabled(
                     paths.compatdata_dir / str(appid) / "pfx", str(appid), "proton-bulk-migrate", "proton",
@@ -577,10 +557,7 @@ def _show(
 
             def _ok(count: object) -> None:
                 win._end_busy()
-                if job_name == "remove":
-                    _reload([*lines, tr("proton_bulk.orphans_removed", count=count)])
-                else:
-                    _reload([*lines, tr("proton_bulk.migrated", count=count, tool=display_tool)])
+                _reload([*lines, tr("proton_bulk.migrated", count=count, tool=display_tool)])
 
             def _err(err: str) -> None:
                 win._end_busy()
@@ -653,7 +630,7 @@ def _show(
                 label_name = resolved if resolved != STEAM_DEFAULT_PROTON_ID else tr("proton.steam_default_label")
                 steam_tool = "" if target_id == STEAM_DEFAULT_PROTON_ID else resolved
                 lines = [tr("proton_bulk.games_updated", count=changed, name=label_name)] if dirs else []
-                _steam_write("migrate", appids, steam_tool, lines + errors, skip_confirm=confirmed_steam)
+                _steam_write(appids, steam_tool, lines + errors, skip_confirm=confirmed_steam)
 
             def _fail(err: str) -> None:
                 _set_status(tr("status.ready"))
@@ -736,32 +713,9 @@ def _show(
         else:
             _go()
 
-    def _clean_orphans() -> None:
-        paths = win.paths
-        if paths is None:
-            return
-        _busy(True)
-        worker = SteamOpWorker(lambda: orphan_shortcut_mappings(paths))
-        win._track_worker(worker)
-
-        def _ready(fresh: object) -> None:
-            if not dlg_alive() or win._closing_pending:
-                return
-            if isinstance(fresh, list) and fresh and ask_yes_no(
-                dlg, tr("proton_bulk.confirm_orphans", count=len(fresh))
-            ):
-                _steam_write("remove", fresh, "", [])
-            else:
-                _busy(False)
-
-        worker.finished_ok.connect(_ready)
-        worker.failed.connect(lambda err: _finish_reload([tr("proton.error", err=err)]))
-        worker.start()
-
     btn_select_all.clicked.connect(lambda: _set_all(Qt.CheckState.Checked))
     btn_select_none.clicked.connect(lambda: _set_all(Qt.CheckState.Unchecked))
     btn_update.clicked.connect(lambda: _update(_checked()))
     btn_previous.clicked.connect(_previous)
-    btn_orphans.clicked.connect(_clean_orphans)
     dlg.exec()
     dlg.deleteLater()
