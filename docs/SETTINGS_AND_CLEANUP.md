@@ -56,6 +56,10 @@ Hover over the hardware summary for CPU, GPU and driver details. Use **About** f
 
 Inspection-only rows cannot be selected for deletion. **1-Click Safe Clean** skips prefixes with unverified saves. If you explicitly select one of those prefixes and click **Delete Selected**, you can back up its saves first with **Backup saves (.zip) & Delete**, choose **Delete anyway**, or cancel. DeckInstall rechecks candidates under the cleanup and Steam transaction locks before deleting them.
 
+After you confirm, DeckInstall moves each eligible item to a hidden discard folder on the same filesystem, then deletes it. On the next launch, it finishes deleting items already in discard. Items that cannot be moved are deleted directly after the same safety checks and marked accordingly in the receipt. If a disk is unavailable, reconnect it and reopen DeckInstall to retry recovery.
+
+Click **History** in the Cleanup card to see the latest 100 installation, cleanup and uninstall receipts, newest first. Each receipt lists when the operation finished, the paths affected and their sizes. The history is stored locally in `$XDG_DATA_HOME/DeckInstall/receipts.json` (by default `~/.local/share/DeckInstall/receipts.json`).
+
 ## Game streaming
 
 For Steam-to-Steam streaming, enable **Remote Play** in Steam on the host. Open Steam on the other device, select the game in the library and start streaming from the host. Steam Link is another way to connect to that host.

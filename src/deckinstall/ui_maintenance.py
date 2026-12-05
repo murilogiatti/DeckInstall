@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from . import __app_name__
 from .cleanup import GROUP_ORDER, CleanupCandidate
 from .i18n import tr
+from .operations import read_receipts
 from .ui_cards import (
     FlowLayout,
     _BusyGuardedDialog,
@@ -39,6 +40,7 @@ from .ui_cards import (
     format_size_bytes,
     section_card,
     section_page,
+    show_text_dialog,
 )
 from .ui_runtimes import show_runtime_health
 from .ui_workers_maint import (
@@ -76,6 +78,10 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
     win.btn_maint_scan.clicked.connect(lambda: scan_maintenance_cleanup(win))
     clean_top.addWidget(clean_lbl)
     clean_top.addStretch()
+    history = QPushButton(tr("maint.history"))
+    history.setObjectName("maintenanceHistory")
+    history.clicked.connect(lambda: _show_maintenance_history(win))
+    clean_top.addWidget(history)
     clean_top.addWidget(win.btn_maint_scan)
     clean_layout.addLayout(clean_top)
     clean_hint = QLabel(tr("maint.cleanup_hint"))
@@ -175,6 +181,39 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
     return page
 
 
+
+
+def _show_maintenance_history(win: MainWindow) -> None:
+    kinds = {
+        "install": tr("maint.history_install"),
+        "cleanup": tr("maint.history_cleanup"),
+        "uninstall": tr("maint.history_uninstall"),
+    }
+    actions = {
+        "moved": tr("maint.history_moved"),
+        "registered": tr("maint.history_registered"),
+        "removed": tr("maint.history_removed"),
+        "removed_directly": tr("maint.history_removed_directly"),
+        "source_not_removed": tr("maint.history_source_not_removed"),
+    }
+    sections = []
+    try:
+        receipts, corrupt = read_receipts()
+        for receipt in receipts:
+            kind = kinds[receipt["type"]]
+            title = receipt["title"] if receipt["type"] != "cleanup" else kind
+            label = title if receipt["type"] == "cleanup" else tr("maint.history_game", kind=kind, title=title)
+            lines = [tr("maint.history_entry", label=label, date=receipt["date"],
+                        size=format_size_bytes(receipt["total_bytes"], small_units=True))]
+            lines.extend(tr(
+                "maint.history_item", path=item["path"], action=actions[item["action"]],
+                size=format_size_bytes(item["bytes"], small_units=True),
+            ) for item in receipt["items"])
+            sections.append("\n".join(lines))
+        details = tr("maint.history_corrupt") if corrupt else "\n\n".join(sections) or tr("maint.history_empty")
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        details = tr("maint.history_error", err=str(exc))
+    show_text_dialog(win, tr("maint.history"), tr("maint.history_summary"), details)
 
 
 def refresh_maintenance_health(win: MainWindow) -> None:

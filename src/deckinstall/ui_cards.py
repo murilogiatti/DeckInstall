@@ -317,11 +317,16 @@ def _cleanup_candidate_auto_check(cand: CleanupCandidate) -> bool:
     return is_default_checked(cand)
 
 
-def format_size_bytes(num_bytes: int | float) -> str:
-    """Format byte count as MB (< 1024 MB) or GB (>= 1024 MB)."""
+def format_size_bytes(num_bytes: int | float, *, small_units: bool = False) -> str:
+    """Format byte counts in MB and GB, with optional units for small files."""
     size = max(0.0, float(num_bytes))
     if size >= 1024 * 1024 * 1024:
         return f"{size / (1024 ** 3):.2f} GB"
+    if small_units:
+        if size < 1024:
+            return f"{size:.0f} B"
+        if size < 1024 ** 2:
+            return f"{size / 1024:.1f} KB"
     return f"{size / (1024 ** 2):.1f} MB"
 
 

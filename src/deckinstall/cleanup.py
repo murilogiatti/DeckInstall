@@ -15,10 +15,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from .fsutil import _rmtree_force, desktop_exec_tokens, file_sha256
-from .manifest import find_manifest
+from .fsutil import desktop_exec_tokens, file_sha256, fsync_directory, remove_path_or_tree
+from .i18n import tr
+from .manifest import find_manifest, new_uid
+from .operations import ReceiptItem, journal_dir, journal_lock, path_identity, record_receipt, write_journal
 from .steam_compat import get_compat_tool_map
 from .steam_paths import SteamPaths, _read_compat_tool_id, dir_size_bytes
 from .steam_prefixes import (
@@ -1085,7 +1087,25 @@ def delete_cleanup_candidates_checked(
         if paths is not None
         else _file_lock(home / ".local" / "share" / "DeckInstall" / "cleanup.lock")
     )
-    with lock_ctx:
+    with journal_lock("cleanup"), lock_ctx:
+        journal = journal_dir("cleanup") / f"{new_uid()}.json"
+        state: dict[str, Any] = {"type": "cleanup", "items": []}
+        selected: dict[Path, CleanupCandidate] = {}
+        directories: set[Path] = set()
+        for item in candidates:
+            if not item.path.exists():
+                continue
+            try:
+                path = item.path.parent.resolve() / item.path.name
+                selected.setdefault(path, item)
+                if not path.is_symlink() and path.is_dir():
+                    directories.add(path)
+            except (OSError, RuntimeError) as exc:
+                errors.append(f"{item.label}: {exc}")
+        selected = {
+            path: item for path, item in selected.items()
+            if directories.isdisjoint(path.parents)
+        }
         fresh_by_path = {
             c.path.resolve(): c
             for c in find_cleanup_candidates(
@@ -1093,14 +1113,14 @@ def delete_cleanup_candidates_checked(
                 extra_external_roots=extra_external_roots,
                 include_system_caches=include_system_caches,
                 home_dir=home_dir,
-                selected_paths={item.path for item in candidates},
+                selected_paths={item.path for item in selected.values()},
             )
         }
-        for item in candidates:
-            if not item.path.exists():
+        for path, item in selected.items():
+            if not path.exists():
                 continue
             try:
-                resolved = item.path.resolve()
+                resolved = path.resolve()
             except OSError as exc:
                 errors.append(f"{item.label}: {exc}")
                 continue
@@ -1113,38 +1133,164 @@ def delete_cleanup_candidates_checked(
                 errors.append(f"{item.label}: skipped for safety (unvalidated saves).")
                 continue
             try:
-                if fresh.category == "Empty Game Folder":
-                    item.path.rmdir()
-                elif fresh.category == "Imported Save Backup":
-                    from .steam_prefixes import remove_imported_save_backup
-
-                    if not remove_imported_save_backup(paths, item.path):
-                        errors.append(f"{item.label}: backup or restore destinations changed.")
-                        continue
-                elif fresh.category == "Duplicate Save Snapshot":
-                    from .ludusavi import remove_import_duplicate
-
-                    if not remove_import_duplicate(item.path):
-                        errors.append(f"{item.label}: duplicate snapshot changed.")
-                        continue
-                elif fresh.category == "Runtime Residue":
-                    from .runtime_manager import remove_runtime_leftover
-
-                    if not remove_runtime_leftover(item.path):
-                        errors.append(f"{item.label}: runtime workspace changed.")
-                        continue
-                elif fresh.category == "Old Proton/Runtime":
-                    from .runtime_manager import remove_compat_tool
-
-                    remove_compat_tool(item.path, managed_only=True)
-                elif item.path.is_dir() and not item.path.is_symlink():
-                    _rmtree_force(item.path)
-                    if fresh.category == "Prefix Cache" and item.path.name.lower() == "temp":
-                        item.path.mkdir(parents=True, exist_ok=True)
-                else:
-                    item.path.unlink()
-                deleted += 1
-                freed += fresh.size_bytes
+                _stage_cleanup_item(journal, state, paths, replace(fresh, path=item.path), path)
             except (OSError, ValueError) as exc:
                 errors.append(f"{item.label}: {exc}")
+
+        if journal.exists():
+            for entry in state["items"]:
+                try:
+                    _finish_cleanup_item(journal, state, entry)
+                except (OSError, ValueError) as exc:
+                    errors.append(f"{entry['label']}: {exc}")
+                if entry["status"] == "removed":
+                    deleted += 1
+                    freed += entry["bytes"]
+            _complete_cleanup(journal, state)
     return deleted, freed, errors
+
+
+def _cleanup_trash(journal: Path, path: Path, index: int) -> Path:
+    return path.parent / f".deckinstall-trash-{journal.stem}-{index}"
+
+
+def _stage_cleanup_item(
+    journal: Path, state: dict[str, Any], paths: SteamPaths | None, item: CleanupCandidate, path: Path,
+) -> None:
+    def discard(remove: Callable[[Path], None]) -> None:
+        identity = path_identity(path)
+        if identity is None:
+            raise FileNotFoundError(path)
+        trash = _cleanup_trash(journal, path, len(state["items"]))
+        entry = {
+            "path": str(path), "identity": identity, "parent": path_identity(path.parent),
+            "trash": str(trash), "status": "staging", "bytes": item.size_bytes,
+            "label": item.label,
+            "recreate": item.category == "Prefix Cache" and path.name.lower() == "temp",
+            "empty": item.category == "Empty Game Folder", "action": "removed",
+        }
+        state["items"].append(entry)
+        write_journal(journal, state, "discarding")
+        try:
+            trash.mkdir(mode=0o700)
+            path.rename(trash / "item")
+        except OSError:
+            # A failed rename leaves the item at its original path. Keep the
+            # category-specific deletion and record that it ran in place.
+            entry.update(status="direct", action="removed_directly")
+            write_journal(journal, state, "discarding")
+            remove(path)
+        else:
+            fsync_directory(trash)
+            fsync_directory(path.parent)
+            entry["status"] = "staged"
+            write_journal(journal, state, "discarding")
+
+    if item.category == "Empty Game Folder":
+        if any(path.iterdir()):
+            raise ValueError(tr("maint.cleanup_folder_changed"))
+        discard(Path.rmdir)
+    elif item.category == "Imported Save Backup":
+        from .steam_prefixes import remove_imported_save_backup
+
+        if not remove_imported_save_backup(paths, item.path, discard=discard):
+            raise ValueError(tr("maint.cleanup_backup_changed"))
+    elif item.category == "Duplicate Save Snapshot":
+        from .ludusavi import remove_import_duplicate
+
+        if not remove_import_duplicate(item.path, discard=discard):
+            raise ValueError(tr("maint.cleanup_snapshot_changed"))
+    elif item.category == "Runtime Residue":
+        from .runtime_manager import remove_runtime_leftover
+
+        if not remove_runtime_leftover(item.path, discard=discard):
+            raise ValueError(tr("maint.cleanup_runtime_changed"))
+    elif item.category == "Old Proton/Runtime":
+        from .runtime_manager import remove_compat_tool
+
+        remove_compat_tool(item.path, managed_only=True, discard=discard)
+    else:
+        discard(lambda target: remove_path_or_tree(target, ignore_errors=False))
+
+
+def _finish_cleanup_item(journal: Path, state: dict[str, Any], entry: dict[str, Any]) -> None:
+    status = entry["status"]
+    if status in ("removed", "skipped"):
+        return
+    path, trash = Path(entry["path"]), Path(entry["trash"])
+    staged = trash / "item"
+    if trash.is_symlink():
+        raise OSError(f"Cleanup discard changed: {trash}")
+    parent = path_identity(path.parent)
+    if parent is None or parent != entry["parent"] or path.parent.resolve() != path.parent:
+        raise OSError(f"Cleanup filesystem unavailable: {path.parent}")
+    staged_id = path_identity(staged)
+    if staged_id is not None:
+        if staged_id != entry["identity"]:
+            raise OSError(f"Cleanup discard changed: {trash}")
+        if entry["empty"] and any(staged.iterdir()):
+            if path_identity(path) is not None:
+                raise FileExistsError(path)
+            entry["status"] = "restoring"
+            write_journal(journal, state, "discarding")
+            staged.rename(path)
+            status = "skipped"
+        else:
+            # The durable staged state lets recovery recognize a purge that
+            # finished just before the process stopped.
+            if status == "staging":
+                entry["status"] = "staged"
+                write_journal(journal, state, "discarding")
+            if entry["empty"]:
+                staged.rmdir()
+            else:
+                remove_path_or_tree(staged, ignore_errors=False)
+            status = "removed"
+    elif status == "staged" or (status == "direct" and path_identity(path) != entry["identity"]):
+        status = "removed"
+    else:
+        status = "skipped"
+    if trash.is_dir() and not trash.is_symlink():
+        trash.rmdir()
+    if status == "removed" and entry["recreate"]:
+        path.mkdir(exist_ok=True)
+    fsync_directory(path.parent)
+    entry["status"] = status
+    write_journal(journal, state, "discarding")
+
+
+def _complete_cleanup(journal: Path, state: dict[str, Any]) -> None:
+    if any(entry["status"] not in ("removed", "skipped") for entry in state["items"]):
+        return
+    items = [
+        ReceiptItem(path=entry["path"], action=entry["action"], bytes=entry["bytes"])
+        for entry in state["items"] if entry["status"] == "removed"
+    ]
+    if state["step"] != "completed":
+        if items:
+            try:
+                record_receipt(journal.stem, "cleanup", "cleanup", items)
+            except Exception as exc:
+                logging.warning("Could not record completed cleanup %s: %s", journal.stem, exc)
+        write_journal(journal, state, "completed")
+    journal.unlink(missing_ok=True)
+
+
+def reconcile_cleanup(journal: Path, state: dict[str, Any]) -> None:
+    for index, entry in enumerate(state["items"]):
+        path, trash = Path(entry["path"]), Path(entry["trash"])
+        if not path.is_absolute() or trash != _cleanup_trash(journal, path, index) or trash.is_symlink():
+            raise ValueError(f"Invalid cleanup discard path: {trash}")
+        if entry["status"] not in ("removed", "skipped"):
+            parent = path_identity(path.parent)
+            if parent is None or parent != entry["parent"] or path.parent.resolve() != path.parent:
+                raise OSError(f"Cleanup filesystem unavailable: {path.parent}")
+    errors = []
+    for entry in state["items"]:
+        try:
+            _finish_cleanup_item(journal, state, entry)
+        except OSError as exc:
+            errors.append(str(exc))
+    if errors:
+        raise OSError("\n".join(errors))
+    _complete_cleanup(journal, state)

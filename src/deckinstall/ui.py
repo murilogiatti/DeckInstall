@@ -2326,7 +2326,7 @@ class MainWindow(QMainWindow):
                 _dialog_parent(self), __app_name__,
                 tr("add.anticheat_warning", name=app_name, systems=", ".join(anticheat)),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.Yes,
+                QMessageBox.StandardButton.No,
             )
             if ans != QMessageBox.StandardButton.Yes:
                 return
@@ -2360,7 +2360,7 @@ class MainWindow(QMainWindow):
                     __app_name__,
                     tr("add.confirm_standalone_runtime"),
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.Yes,
+                    QMessageBox.StandardButton.No,
                 )
                 if ans != QMessageBox.StandardButton.Yes:
                     return
@@ -2975,7 +2975,28 @@ class MainWindow(QMainWindow):
 
     def _report_interrupted_moves(self) -> None:
         """A game move that did not finish (app closed, power lost): say where its files are."""
+        from .operations import journal_dir, reconcile_operations
         from .relocate import interrupted_moves
+
+        if any(any(journal_dir(kind).glob("*.json")) for kind in ("install", "cleanup", "extract")):
+            self._begin_busy()
+            worker = SteamOpWorker(reconcile_operations)
+            self._track_worker(worker)
+
+            def _recovered(result: object) -> None:
+                if self._closing_pending or self._closed or not isinstance(result, tuple):
+                    return
+                count, pending = result
+                if count:
+                    self.notify(tr("maint.recovered", count=count), "info")
+                    self._refresh_shortcuts()
+                for journal in pending:
+                    self.notify(tr("maint.recovery_pending", path=str(journal)), "warning")
+
+            worker.finished_ok.connect(_recovered)
+            worker.failed.connect(self._on_background_failed)
+            worker.finished.connect(lambda: self._end_busy())
+            worker.start()
 
         try:
             moves = interrupted_moves()

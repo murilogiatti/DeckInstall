@@ -13,7 +13,7 @@ import struct
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -21,11 +21,13 @@ from typing import Any
 from . import library as _lib
 from .extractor import check_disk_space
 from .fsutil import (
+    CopyCancelledError,
     atomic_copy_file,
     atomic_write_bytes,
     atomic_write_text,
     desktop_exec_quote,
     desktop_exec_tokens,
+    fsync_directory,
     is_within,
     move_dir_safely,
     move_file_safely,
@@ -65,6 +67,7 @@ from .manifest import (
     sanitize_uid,
     write_manifest_v2,
 )
+from .operations import ReceiptItem, journal_dir, journal_lock, path_identity, record_receipt, write_journal
 from .scanner import detect_steam_appid, detect_steam_emulator, gog_product_id
 from .steam_compat import set_shortcut_proton
 from .steam_paths import (
@@ -1321,10 +1324,13 @@ def change_standalone_exe(game_dir: Path, new_exe: Path) -> StandaloneGame:
     return game
 
 
-def _write_manifest(game: StandaloneGame) -> Path:
+def _write_manifest(game: StandaloneGame, *, include_menu: bool = False) -> Path:
     """Persist the game's manifest."""
     root = find_library_root(game.game_dir) or get_games_dir()
-    path, payload = write_manifest_v2(_game_fields(game), root)
+    fields = _game_fields(game)
+    if include_menu:
+        fields["desktop_file"] = game.desktop_file
+    path, payload = write_manifest_v2(fields, root)
     game.uid = str(payload["id"])
     game.meta["created_at"] = payload["created_at"]
     return path
@@ -1403,6 +1409,8 @@ def install_standalone_game(
     uid: str = "",
     progress_cb: Callable[[int, int], None] | None = None,
     cancel_cb: Callable[[], bool] | None = None,
+    *,
+    transactional: bool = True,
 ) -> StandaloneGame:
     """Standardize a game in ~/Games/<name>/ (or keep in place), create launch.sh + .desktop + manifest.
 
@@ -1442,163 +1450,362 @@ def install_standalone_game(
     if not is_within(src_exe, src_dir, strict=True):
         raise ValueError(f"Game executable must be inside the game directory: {exe_path}")
 
-    if keep_in_place:
+    if transactional and cancel_cb is not None and cancel_cb():
+        raise CopyCancelledError("Copy cancelled")
+    with journal_lock("install") if transactional else nullcontext():
         target_game_dir = game_dir
         target_exe_path = exe_path
-    else:
-        games_dir.mkdir(parents=True, exist_ok=True)
-        if is_within(src_dir, games_dir) and src_dir != games_dir.resolve():
-            target_game_dir = game_dir
-            target_exe_path = exe_path
-        else:
-            target_game_dir = games_dir / safe_dir_name
-            if target_game_dir.is_dir() and not target_game_dir.is_symlink() and not any(target_game_dir.iterdir()):
-                target_game_dir.rmdir()  # an empty leftover folder is not a reason for "(2)"
-            if target_game_dir.exists() and target_game_dir.resolve() != src_dir:
-                idx = 2
-                while (games_dir / f"{safe_dir_name} ({idx})").exists():
-                    idx += 1
-                target_game_dir = games_dir / f"{safe_dir_name} ({idx})"
-            if single_exe_only:
-                target_game_dir.mkdir(parents=True, exist_ok=True)
-                target_exe_path = target_game_dir / exe_path.name
-                if src_exe != target_exe_path.resolve():
-                    move_file_safely(
-                        exe_path,
-                        target_exe_path,
-                        progress_cb=progress_cb,
-                        cancel_cb=cancel_cb,
-                    )
-            elif target_game_dir.resolve() != src_dir:
-                if _is_protected_dir(src_dir):
-                    raise ValueError(
-                        f"Refusing to move protected or Syncthing directory: {src_dir}"
-                    )
-                try:
-                    rel_exe = src_exe.relative_to(src_dir)
-                except ValueError:
-                    rel_exe = Path(src_exe.name)
-                if src_dir.stat().st_dev != games_dir.stat().st_dev:
-                    check_disk_space(games_dir, estimate_dir_size(src_dir))
-                move_dir_safely(
-                    game_dir,
-                    target_game_dir,
-                    progress_cb=progress_cb,
-                    cancel_cb=cancel_cb,
+        move_source: Path | None = None
+        move_target: Path | None = None
+        empty_target = False
+        if not keep_in_place and not (is_within(src_dir, games_dir) and src_dir != games_dir.resolve()):
+            games_dir = games_dir.resolve()
+            games_dir.mkdir(parents=True, exist_ok=True)
+            target_game_dir = planned_game_dir(games_dir, clean_name, src_dir)
+            if target_game_dir.resolve() != src_dir:
+                empty_target = target_game_dir.is_dir() and not target_game_dir.is_symlink()
+                if single_exe_only:
+                    target_exe_path = target_game_dir / exe_path.name
+                    move_source, move_target = exe_path.parent.resolve() / exe_path.name, target_exe_path
+                else:
+                    if _is_protected_dir(src_dir):
+                        raise ValueError(f"Refusing to move protected or Syncthing directory: {src_dir}")
+                    target_exe_path = target_game_dir / src_exe.relative_to(src_dir)
+                    move_source, move_target = src_dir, target_game_dir
+
+        op_id = new_uid()
+        journal = journal_dir("install") / f"{op_id}.json" if transactional else None
+        state: dict[str, Any] = {}
+        if journal is not None:
+            target_exe_path = target_game_dir.resolve() / Path(os.path.abspath(target_exe_path)).relative_to(
+                Path(os.path.abspath(target_game_dir))
+            )
+            target_game_dir = target_game_dir.resolve()
+            item_path = move_source or target_game_dir
+            size = (
+                item_path.lstat().st_size if move_source is not None and single_exe_only
+                else dir_size_bytes(item_path)
+            )
+            state = {
+                "type": "install", "title": clean_name, "target": str(target_game_dir),
+                "target_parent": path_identity(target_game_dir.parent),
+                "target_before": path_identity(target_game_dir),
+                "source": str(move_source) if move_source is not None else "",
+                "source_id": path_identity(move_source) if move_source is not None else None,
+                "source_parent": path_identity(move_source.parent) if move_source is not None else None,
+                "destination": str(move_target) if move_target is not None else "",
+                "stage": str(target_game_dir.parent / f".deckinstall-move-{op_id}"),
+                "single_exe": single_exe_only, "empty_target": empty_target,
+                "items": [{"path": str(move_target or target_game_dir),
+                           "action": "moved" if move_source is not None else "registered", "bytes": size}],
+            }
+            write_journal(journal, state, "moving")
+
+        try:
+            if move_source is not None and move_target is not None:
+                def before_publish(staged: Path) -> None:
+                    if journal is not None:
+                        state["copy_id"] = path_identity(staged)
+                        write_journal(journal, state, "moving")
+
+                stage = Path(state["stage"]) if journal is not None else None
+                publish = before_publish if journal is not None else None
+                if single_exe_only:
+                    target_game_dir.mkdir(parents=True, exist_ok=True)
+                    move_file_safely(move_source, move_target, progress_cb=progress_cb, cancel_cb=cancel_cb,
+                                     stage_dir=stage, before_publish=publish)
+                else:
+                    if move_source.stat().st_dev != games_dir.stat().st_dev:
+                        check_disk_space(games_dir, dir_size_bytes(move_source))
+                    move_dir_safely(move_source, move_target, progress_cb=progress_cb, cancel_cb=cancel_cb,
+                                    stage_dir=stage, before_publish=publish)
+            if journal is not None:
+                if move_source is not None and move_target is not None:
+                    fsync_directory(move_source.parent)
+                    fsync_directory(move_target.parent)
+                    if single_exe_only:
+                        fsync_directory(target_game_dir.parent)
+                state["target_id"] = path_identity(target_game_dir)
+                write_journal(journal, state, "files_moved")
+            created_at = ""
+            launch_backup: Path | None = None
+            previous = find_manifest(target_game_dir)
+            if previous is not None:
+                prev_game = _load_manifest(previous)
+                if prev_game is not None:
+                    uid = prev_game.uid
+                    created_at = str(prev_game.meta.get("created_at") or "")
+                if prev_game is not None and isinstance(prev_game.meta.get("launch_script_backup"), Path):
+                    launch_backup = prev_game.meta["launch_script_backup"]
+            uid = uid or new_uid()
+            prefix_dir = _choose_prefix_dir(
+                target_game_dir, prefixes_dir, keep_in_place, uid=uid if library is not None else ""
+            )
+            launch_script = target_game_dir / "launch.sh"
+            cache_dir = caches_dir / uid if caches_dir is not None else get_game_cache_dir(target_game_dir)
+            if journal is not None:
+                foreign_backup = _foreign_launch_backup_path(launch_script) if previous is None else None
+                files = [
+                    launch_script, target_game_dir / MANIFEST_V2,
+                    target_game_dir / ".deckinstall_icon.ico", target_game_dir / ".deckinstall_icon.jpg",
+                ]
+                if icon_path is not None and icon_path.is_file():
+                    files.append(target_game_dir / f".deckinstall_icon{icon_path.suffix.lower()}")
+                if prefix_dir.is_symlink():
+                    files.append(prefix_dir)
+                new_dirs = [prefix_dir]
+                if not cache_dir.is_symlink():
+                    new_dirs = [cache_dir / "dxvk", cache_dir / "mesa", cache_dir, prefix_dir]
+                state.update(
+                    uid=uid, manifest_before=path_identity(target_game_dir / MANIFEST_V2),
+                    files=_save_install_files(journal, list(dict.fromkeys(files))),
+                    new_dirs=[str(p) for p in new_dirs if not p.exists() and not p.is_symlink()],
+                    foreign_backup=str(foreign_backup) if foreign_backup is not None else "",
                 )
-                target_exe_path = target_game_dir / rel_exe
+                write_journal(journal, state, "integrating")
+            prefixes_dir.mkdir(parents=True, exist_ok=True)
+            if prefix_dir.is_symlink():
+                prefix_dir.unlink()
+            prefix_dir.mkdir(parents=True, exist_ok=True)
+
+            if steam_appid is None:
+                steam_appid = detect_steam_appid(target_game_dir)
+            if previous is None:
+                launch_backup = preserve_foreign_launch_script(launch_script) or launch_backup
+            desktop_file = _resolve_desktop_file_path(clean_name, target_game_dir)
+            desktop_shortcut = (
+                _resolve_desktop_shortcut_path(safe_dir_name, target_game_dir)
+                if create_desktop_shortcut
+                else None
+            )
+            resolved_icon = resolve_game_icon(
+                target_exe_path,
+                target_game_dir,
+                steam_appid=steam_appid,
+                explicit_icon=icon_path,
+            )
+
+            source_meta = dict(source or {})
+            emulator, emu_overrides = detect_steam_emulator(target_exe_path, target_game_dir)
+            if emu_overrides:
+                winedlloverrides = merge_dll_overrides(winedlloverrides, emu_overrides)
+            gog_id = gog_product_id(target_game_dir)
+            if gog_id and not source_meta.get("store"):
+                source_meta["store"] = "gog"
+                source_meta["codename"] = gog_id
+            icons: list[Path] = []
+            if (
+                resolved_icon is not None
+                and resolved_icon.name.startswith(".deckinstall_icon")
+                and is_within(resolved_icon, target_game_dir, strict=True)
+            ):
+                icons.append(resolved_icon)
+            game = StandaloneGame(
+                name=clean_name,
+                game_dir=target_game_dir,
+                exe_path=target_exe_path,
+                prefix_dir=prefix_dir,
+                proton_name=proton_name.strip(),
+                steam_appid=steam_appid,
+                winedlloverrides=winedlloverrides.strip(),
+                launch_options=launch_options.strip(),
+                launch_script=launch_script,
+                desktop_file=desktop_file,
+                desktop_shortcut=desktop_shortcut,
+                cache_dir=cache_dir,
+                uid=uid,
+                schema=2,
+                meta={
+                    "created_at": created_at or now_iso(),
+                    "source": source_meta,
+                    "proton_mode": "pinned" if proton_name.strip() else "default",
+                    "prefix_location": prefix_location,
+                    "icons": icons,
+                    **({"emulator": emulator} if emulator else {}),
+                    **({"launch_script_backup": launch_backup} if launch_backup is not None else {}),
+                },
+            )
+
+            _write_game_launcher(game)
+            if journal is not None:
+                state.update(menu=create_menu_shortcut, desktop=create_desktop_shortcut,
+                             icon=str(resolved_icon) if resolved_icon is not None else "")
+                write_journal(journal, state, "writing_manifest")
+                # Atomic manifest publication is the commit point. Registration
+                # and requested launchers can be replayed from the journal.
+                manifest = _write_manifest(game, include_menu=create_menu_shortcut)
+                _commit_install(journal, state, game, manifest)
             else:
-                target_exe_path = exe_path
+                # Adoption owns the outer transaction and its rollback.
+                _write_install_desktops(game, create_menu_shortcut, create_desktop_shortcut, resolved_icon)
+                _register_install(game, _write_manifest(game))
+            return game
+        except Exception:
+            if journal is not None:
+                try:
+                    recovered = reconcile_install(journal, state)
+                except (OSError, ValueError, RuntimeError):
+                    logging.exception("Installation recovery is pending in %s", journal)
+                else:
+                    if recovered is not None:
+                        return recovered
+            raise
 
-    created_at = ""
-    launch_backup: Path | None = None
-    previous = find_manifest(target_game_dir)
-    if previous is not None:
-        prev_game = _load_manifest(previous)
-        if prev_game is not None:
-            uid = prev_game.uid
-            created_at = str(prev_game.meta.get("created_at") or "")
-        if prev_game is not None and isinstance(prev_game.meta.get("launch_script_backup"), Path):
-            launch_backup = prev_game.meta["launch_script_backup"]
-    uid = uid or new_uid()
-    prefix_dir = _choose_prefix_dir(
-        target_game_dir, prefixes_dir, keep_in_place, uid=uid if library is not None else ""
-    )
-    prefixes_dir.mkdir(parents=True, exist_ok=True)
-    if prefix_dir.is_symlink():
-        prefix_dir.unlink()
-    prefix_dir.mkdir(parents=True, exist_ok=True)
 
-    if steam_appid is None:
-        steam_appid = detect_steam_appid(target_game_dir)
+def _save_install_files(journal: Path, paths: list[Path]) -> list[dict[str, Any]]:
+    saved: list[dict[str, Any]] = []
+    for path in paths:
+        entry: dict[str, Any] = {"path": str(path)}
+        if path.is_symlink():
+            entry["link"] = os.readlink(path)
+        elif path.is_file():
+            backup = journal.with_suffix("") / str(len(saved))
+            atomic_copy_file(path, backup)
+            with backup.open("rb") as stream:
+                os.fsync(stream.fileno())
+            fsync_directory(backup.parent)
+            entry["backup"] = str(backup)
+        elif path.exists():
+            # A directory or special file cannot be replaced by these atomic writes.
+            continue
+        saved.append(entry)
+    return saved
 
-    launch_script = target_game_dir / "launch.sh"
-    if previous is None:
-        # A launch.sh the game shipped itself is kept (restored on uninstall), never overwritten.
-        launch_backup = preserve_foreign_launch_script(launch_script) or launch_backup
-    desktop_file = _resolve_desktop_file_path(clean_name, target_game_dir)
-    desktop_shortcut = (
-        _resolve_desktop_shortcut_path(safe_dir_name, target_game_dir)
-        if create_desktop_shortcut
-        else None
-    )
-    resolved_icon = resolve_game_icon(
-        target_exe_path,
-        target_game_dir,
-        steam_appid=steam_appid,
-        explicit_icon=icon_path,
-    )
 
-    cache_dir = caches_dir / uid if caches_dir is not None else get_game_cache_dir(target_game_dir)
-    source_meta = dict(source or {})
-    emulator, emu_overrides = detect_steam_emulator(target_exe_path, target_game_dir)
-    if emu_overrides:
-        winedlloverrides = merge_dll_overrides(winedlloverrides, emu_overrides)
-    gog_id = gog_product_id(target_game_dir)
-    if gog_id and not source_meta.get("store"):
-        source_meta["store"] = "gog"
-        source_meta["codename"] = gog_id
-    icons: list[Path] = []
-    if (
-        resolved_icon is not None
-        and resolved_icon.name.startswith(".deckinstall_icon")
-        and is_within(resolved_icon, target_game_dir, strict=True)
-    ):
-        icons.append(resolved_icon)
-    game = StandaloneGame(
-        name=clean_name,
-        game_dir=target_game_dir,
-        exe_path=target_exe_path,
-        prefix_dir=prefix_dir,
-        proton_name=proton_name.strip(),
-        steam_appid=steam_appid,
-        winedlloverrides=winedlloverrides.strip(),
-        launch_options=launch_options.strip(),
-        launch_script=launch_script,
-        desktop_file=desktop_file,
-        desktop_shortcut=desktop_shortcut,
-        cache_dir=cache_dir,
-        uid=uid,
-        schema=2,
-        meta={
-            "created_at": created_at or now_iso(),
-            "source": source_meta,
-            "proton_mode": "pinned" if proton_name.strip() else "default",
-            "prefix_location": prefix_location,
-            "icons": icons,
-            **({"emulator": emulator} if emulator else {}),
-            **({"launch_script_backup": launch_backup} if launch_backup is not None else {}),
-        },
-    )
-
-    _write_game_launcher(game)
+def _write_install_desktops(
+    game: StandaloneGame, menu: bool, desktop: bool, icon: Path | None,
+) -> None:
     startup_wm_class = _startup_wm_class(game)
+    if menu:
+        _write_desktop_file(
+            game.desktop_file, game.name, game.launch_script, game.game_dir,
+            icon_path=icon, startup_wm_class=startup_wm_class,
+        )
+    if desktop and game.desktop_shortcut is not None:
+        _write_desktop_file(
+            game.desktop_shortcut, game.name, game.launch_script, game.game_dir,
+            icon_path=icon, startup_wm_class=startup_wm_class, executable=True,
+        )
 
-    if create_menu_shortcut:
-        _write_desktop_file(
-            desktop_file,
-            game.name,
-            launch_script,
-            game.game_dir,
-            icon_path=resolved_icon,
-            startup_wm_class=startup_wm_class,
-        )
-    if desktop_shortcut is not None:
-        _write_desktop_file(
-            desktop_shortcut,
-            game.name,
-            launch_script,
-            game.game_dir,
-            icon_path=resolved_icon,
-            executable=True,
-            startup_wm_class=startup_wm_class,
-        )
-    manifest_path = _write_manifest(game)
-    _register_standalone_game(game, manifest_path)
+
+def _register_install(game: StandaloneGame, manifest: Path) -> None:
+    _register_standalone_game(game, manifest)
     lib_root = find_library_root(game.game_dir)
     if lib_root is not None:
         record_game(lib_root, game.uid, game.name, game.game_dir)
-    return game
+
+
+def _commit_install(journal: Path, state: dict[str, Any], game: StandaloneGame, manifest: Path) -> None:
+    if state["step"] not in ("registered", "completed"):
+        _register_install(game, manifest)
+        icon = Path(state["icon"]) if state["icon"] else None
+        _write_install_desktops(game, state["menu"], state["desktop"], icon)
+        write_journal(journal, state, "registered")
+    if state.get("copy_id") is not None:
+        source = Path(state["source"])
+        try:
+            if path_identity(source.parent) != state["source_parent"]:
+                raise OSError(f"Source filesystem unavailable: {source.parent}")
+            source_id = path_identity(source)
+            if source_id == state["source_id"]:
+                remove_path_or_tree(source, ignore_errors=False)
+                fsync_directory(source.parent)
+            elif source_id is not None:
+                raise OSError("Source directory entry changed")
+        except OSError as exc:
+            logging.warning("Install source could not be removed: %s (%s)", source, exc)
+            state["items"].append(ReceiptItem(path=str(source), action="source_not_removed", bytes=0))
+    remove_path_or_tree(Path(state["stage"]), ignore_errors=False)
+    if state["step"] != "completed":
+        try:
+            record_receipt(journal.stem, "install", state["title"], state["items"])
+        except Exception as exc:
+            logging.warning("Could not record completed installation %s: %s", journal.stem, exc)
+        write_journal(journal, state, "completed")
+    _forget_install_journal(journal)
+
+
+def _forget_install_journal(journal: Path) -> None:
+    remove_path_or_tree(journal.with_suffix(""), ignore_errors=False)
+    journal.unlink(missing_ok=True)
+
+
+def reconcile_install(journal: Path, state: dict[str, Any]) -> StandaloneGame | None:
+    step = state["step"]
+    if step == "completed":
+        _forget_install_journal(journal)
+        return None
+    target = Path(state["target"])
+    stage = Path(state["stage"])
+    if not target.is_absolute() or stage != target.parent / f".deckinstall-move-{journal.stem}" or stage.is_symlink():
+        raise ValueError(f"Invalid installation staging path: {stage}")
+    parent = path_identity(target.parent)
+    if parent is None or parent != state["target_parent"] or target.parent.resolve() != target.parent:
+        raise OSError(f"Install destination filesystem unavailable: {target.parent}")
+    if step in ("writing_manifest", "registered"):
+        manifest = target / MANIFEST_V2
+        if path_identity(manifest) != state["manifest_before"]:
+            game = _load_manifest(manifest)
+            if (
+                game is not None and game.uid == state["uid"] and game.game_dir.resolve() == target
+                and game.exe_path.is_file() and path_identity(target) == state["target_id"]
+            ):
+                _commit_install(journal, state, game, manifest)
+                return game
+        if step == "registered":
+            raise OSError(f"Committed install manifest unavailable: {manifest}")
+
+    if step in ("integrating", "writing_manifest", "rollback_artifacts"):
+        if path_identity(target) != state["target_id"]:
+            raise OSError(f"Install destination changed: {target}")
+        write_journal(journal, state, "rollback_artifacts")
+        for name in state["new_dirs"]:
+            path = Path(name)
+            if path.is_dir() and not path.is_symlink() and not any(path.iterdir()):
+                path.rmdir()
+        for entry in state["files"]:
+            path = Path(entry["path"])
+            if "link" in entry:
+                if path.is_dir() and not path.is_symlink():
+                    path.rmdir()
+                path.unlink(missing_ok=True)
+                path.symlink_to(entry["link"])
+            elif "backup" in entry:
+                atomic_copy_file(Path(entry["backup"]), path)
+            else:
+                path.unlink(missing_ok=True)
+        if state["foreign_backup"]:
+            Path(state["foreign_backup"]).unlink(missing_ok=True)
+        fsync_directory(target)
+    write_journal(journal, state, "rollback_files")
+
+    if state["source"]:
+        source, destination = Path(state["source"]), Path(state["destination"])
+        if path_identity(source.parent) != state["source_parent"]:
+            raise OSError(f"Install source filesystem unavailable: {source.parent}")
+        source_id, destination_id = path_identity(source), path_identity(destination)
+        if state.get("copy_id") is not None and destination_id == state["copy_id"]:
+            if source_id != state["source_id"]:
+                raise OSError(f"Install source changed: {source}")
+            remove_path_or_tree(destination, ignore_errors=False)
+        elif destination_id == state["source_id"]:
+            if source_id is not None:
+                raise FileExistsError(f"Install source occupied: {source}")
+            os.rename(destination, source)
+            fsync_directory(source.parent)
+            fsync_directory(destination.parent)
+        elif source_id != state["source_id"]:
+            raise OSError(f"Install files unavailable: {source}, {destination}")
+        if state["single_exe"] and state["target_before"] is None:
+            if target.is_dir() and not target.is_symlink() and not any(target.iterdir()):
+                target.rmdir()
+        elif state["empty_target"] and not target.exists():
+            target.mkdir()
+
+    remove_path_or_tree(stage, ignore_errors=False)
+    fsync_directory(target.parent)
+    _forget_install_journal(journal)
+    return None
 
 
 def _load_manifest(manifest_path: Path) -> StandaloneGame | None:
@@ -1846,14 +2053,16 @@ def planned_game_dir(games_dir: Path, game_name: str, source_dir: Path) -> Path:
     try:
         if target.is_dir() and not target.is_symlink() and not any(target.iterdir()):
             return target
-        if not target.exists() or target.resolve() == source_dir.resolve():
+        if (not target.exists() and not target.is_symlink()) or target.resolve() == source_dir.resolve():
             return target
     except OSError:
         return target
     idx = 2
-    while (games_dir / f"{safe} ({idx})").exists():
+    while True:
+        candidate = games_dir / f"{safe} ({idx})"
+        if not candidate.exists() and not candidate.is_symlink():
+            return candidate
         idx += 1
-    return games_dir / f"{safe} ({idx})"
 
 
 def list_standalone_games(games_dir: Path | None = None) -> list[StandaloneGame]:

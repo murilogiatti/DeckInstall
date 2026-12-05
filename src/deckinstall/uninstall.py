@@ -18,7 +18,8 @@ from . import save_sync
 from . import standalone as _sa
 from .fsutil import is_within, prune_empty_parents, remove_path_or_tree, symlink_points_to
 from .library import find_library_root
-from .manifest import decode_path
+from .manifest import decode_path, new_uid
+from .operations import ReceiptItem, record_receipt
 from .standalone import (
     StandaloneGame,
     _is_protected_dir,
@@ -297,6 +298,11 @@ def execute_uninstall(
     selected = set(selected_ids)
     chosen = {i.id for i in plan.items if not i.locked and i.id in selected}
     result = UninstallResult()
+    receipt_sizes = {
+        path: item.size_bytes if len(item.paths) == 1 else _file_size(path)
+        for item in plan.items if item.id != SAVES
+        for path in item.paths if not _gone([path])
+    }
     if plan.leftovers:
         from .i18n import tr
         from .manifest import find_manifest
@@ -452,4 +458,19 @@ def execute_uninstall(
 
     if not plan.leftovers:
         result.remaining = plan_uninstall_leftovers(game, result)
+
+    removed_paths = {
+        path for item in plan.items if item.id in result.removed and item.id != SAVES
+        for path in item.paths if path in receipt_sizes and _gone([path])
+    }
+    if removed_paths:
+        items = [
+            ReceiptItem(path=str(path), action="removed", bytes=receipt_sizes[path])
+            for path in sorted(removed_paths)
+            if not any(parent in removed_paths for parent in path.parents)
+        ]
+        try:
+            record_receipt(new_uid(), "uninstall", game.name, items)
+        except (OSError, ValueError, TypeError, KeyError):
+            logging.exception("Could not record uninstall of %s", game.name)
     return result

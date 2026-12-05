@@ -60,6 +60,12 @@ You can install `innoextract` from **Settings > Updates and Components** if it's
 
 DeckInstall also detects OnlineFix, Goldberg and CODEX and sets the DLL overrides that game needs.
 
+### Recovery after an interruption
+
+When DeckInstall starts again, it removes the temporary workspaces it created for an interrupted Windows installer. For a game that was being registered, DeckInstall checks for the new manifest in the destination. If the manifest was never written successfully, it restores moved files to their original location and removes the integration files it created. If the manifest is valid, it finishes the library registration and creates the requested application menu and desktop shortcuts. A pending recovery is retried the next time you open DeckInstall with the affected disks connected.
+
+Completed installations and adoptions appear under **Settings → Cleanup → History**.
+
 ### What a new install inherits
 
 To save you clicks, a new install starts with the general preferences you used last time:

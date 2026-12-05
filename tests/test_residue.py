@@ -13,7 +13,7 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import library, mode_switch, standalone
+from deckinstall import library, mode_switch, operations, standalone
 from deckinstall import uninstall as un
 from deckinstall.steam_paths import SteamPaths
 from deckinstall.steam_vdf import load_shortcuts, remove_shortcut
@@ -40,6 +40,9 @@ INTENTIONAL_RESIDUE = (
     "home/.local/share/applications",
     "home/.local/share/DeckInstall",
     "home/.local/share/DeckInstall/logs",
+    # Completed operations remain in the maintenance history.
+    "home/.local/share/DeckInstall/receipts.json",
+    "home/.local/share/DeckInstall/receipts.lock",
     "home/Desktop",
     # SAVES item: the saves snapshot taken before the prefix is deleted is kept on purpose.
     "home/Games",
@@ -140,6 +143,9 @@ def test_standalone_mode_leaves_no_residue(base: Path, tmp_path: Path) -> None:
     game = _install(tmp_path / "Downloads")
     assert _snapshot(base) - before, "the install wrote nothing?"
     _uninstall_everything(game)
+    receipts = operations.list_receipts()
+    assert [receipt["type"] for receipt in receipts] == ["uninstall", "install"]
+    assert any(item["path"] == str(game.game_dir) for item in receipts[0]["items"])
     leftovers = _unexpected(before, _snapshot(base))
     assert leftovers == [], "\n".join(leftovers)
 

@@ -51,6 +51,7 @@ from .fsutil import (
 )
 from .launcher_scan import ExternalLauncherGame, scan_external_launcher_games
 from .manifest import MANIFEST_V2, encode_path, find_manifest, new_uid
+from .operations import ReceiptItem, record_receipt
 from .scanner import _BIN_DIR_NAMES, clean_game_name, is_native_linux_exe, scan_game_folder
 from .standalone import (
     StandaloneGame,
@@ -1387,6 +1388,7 @@ def adopt(
             source=_source_meta(plan),
             library=lib,
             uid=plan.uid,
+            transactional=False,
         )
 
         if game.prefix_dir != plan.prefix_dir:
@@ -1499,6 +1501,13 @@ def adopt(
         raise AdoptionError(msg, rolled_back=not problems, problems=problems) from exc
 
     journal.unlink(missing_ok=True)
+    try:
+        items = [ReceiptItem(path=str(move.dst), action="moved", bytes=move.size_bytes) for move in plan.moves]
+        if game_move is None:
+            items.append(ReceiptItem(path=str(game.game_dir), action="registered", bytes=dir_size_bytes(game.game_dir)))
+        record_receipt(new_uid(), "install", game.name, items)
+    except (OSError, ValueError, TypeError, KeyError):
+        logging.exception("Could not record adoption of %s", game.name)
     progress(STEP_DONE)
     return AdoptionResult(
         game=game,

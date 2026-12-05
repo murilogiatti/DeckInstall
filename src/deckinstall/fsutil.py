@@ -154,13 +154,22 @@ def atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> N
         tmp.unlink(missing_ok=True)
         raise
     try:
-        dir_fd = os.open(str(path.parent), os.O_RDONLY)
+        fsync_directory(path.parent)
+    except OSError:
+        pass
+
+
+def fsync_directory(path: Path) -> None:
+    """Flush a directory entry change where directory fsync is supported."""
+    try:
+        dir_fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
         try:
             os.fsync(dir_fd)
         finally:
             os.close(dir_fd)
-    except OSError:
-        pass
+    except OSError as exc:
+        if exc.errno not in (errno.EACCES, errno.EPERM, errno.EINVAL, errno.ENOTSUP, errno.EROFS):
+            raise
 
 
 def atomic_write_text(path: Path, text: str, *, mode: int | None = None) -> None:
@@ -561,6 +570,8 @@ def move_dir_safely(
     progress_cb: Callable[[int, int], None] | None = None,
     cancel_cb: Callable[[], bool] | None = None,
     total_bytes: int | None = None,
+    stage_dir: Path | None = None,
+    before_publish: Callable[[Path], None] | None = None,
 ) -> None:
     """Move a directory without ever leaving the only full copy at risk.
 
@@ -568,7 +579,8 @@ def move_dir_safely(
     the destination, flush the target filesystem via syncfs(), and only then delete the
     source. A copy or flush failure leaves the source untouched. A failure while deleting
     the source is only logged: the destination is already complete, so leftovers are
-    preferable to data loss.
+    preferable to data loss. With before_publish, the caller records the staged copy
+    and owns removal of the cross-device source.
     """
     if cancel_cb is not None and cancel_cb():
         raise CopyCancelledError("Copy cancelled")
@@ -578,7 +590,10 @@ def move_dir_safely(
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
-    stage_dir = Path(tempfile.mkdtemp(prefix=".deckinstall-move-", dir=dst.parent))
+    if stage_dir is None:
+        stage_dir = Path(tempfile.mkdtemp(prefix=".deckinstall-move-", dir=dst.parent))
+    else:
+        stage_dir.mkdir(mode=0o700)
     try:
         staged = stage_dir / "tree"
         use_chunked = progress_cb is not None or cancel_cb is not None
@@ -609,11 +624,15 @@ def move_dir_safely(
             _copytree_portable(src, staged, copy_fn=copy_no_stat, cancel_cb=cancel_cb)
         if cancel_cb is not None and cancel_cb():
             raise CopyCancelledError("Copy cancelled")
+        if before_publish is not None:
+            before_publish(staged)
         # Point of no return: publishing dst commits the move; never cancel or leave src deleted after this.
         os.replace(staged, dst)
     finally:
         _rmtree_force(stage_dir, ignore_errors=True)
     sync_filesystem(dst.parent)
+    if before_publish is not None:
+        return  # The journal owns retirement of the original after commit.
     try:
         _rmtree_force(src)
     except OSError:
@@ -626,8 +645,10 @@ def move_file_safely(
     *,
     progress_cb: Callable[[int, int], None] | None = None,
     cancel_cb: Callable[[], bool] | None = None,
+    stage_dir: Path | None = None,
+    before_publish: Callable[[Path], None] | None = None,
 ) -> None:
-    """Move a single regular file safely with optional progress and cooperative cancellation."""
+    """Move a single regular file with the same staging semantics as move_dir_safely."""
     if cancel_cb is not None and cancel_cb():
         raise CopyCancelledError("Copy cancelled")
     try:
@@ -639,7 +660,9 @@ def move_file_safely(
     total_bytes = src.lstat().st_size
     if progress_cb is not None:
         progress_cb(0, total_bytes)
-    tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.", suffix=".tmp", dir=str(dst.parent))
+    if stage_dir is not None:
+        stage_dir.mkdir(mode=0o700)
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.", suffix=".tmp", dir=stage_dir or dst.parent)
     tmp_path = Path(tmp_name)
     copied = 0
     try:
@@ -659,6 +682,8 @@ def move_file_safely(
         _safe_copystat(src, tmp_path, follow_symlinks=True)
         if cancel_cb is not None and cancel_cb():
             raise CopyCancelledError("Copy cancelled")
+        if before_publish is not None:
+            before_publish(tmp_path)
         # Point of no return: once dst is replaced, finish without cancelling and unlink src.
         os.replace(tmp_path, dst)
     except BaseException:
@@ -666,7 +691,11 @@ def move_file_safely(
         raise
     finally:
         os.close(tmp_fd)
+        if stage_dir is not None:
+            stage_dir.rmdir()
     sync_filesystem(dst.parent)
+    if before_publish is not None:
+        return  # The journal owns retirement of the original after commit.
     try:
         src.unlink()
     except OSError:
