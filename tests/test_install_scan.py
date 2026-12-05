@@ -90,6 +90,7 @@ def test_migrates_legacy_search_once(install_window, tmp_path, monkeypatch) -> N
     monkeypatch.setattr(ui, "scan_legacy_games", legacy_scan)
     notices = []
     monkeypatch.setattr(win, "notify", lambda msg, kind: notices.append((msg, kind)))
+    win._first_run = False  # an update from 0.48: it had settings already
     win.settings.setValue("scan_folders/version", 1)
     win._refresh_games()
     win._refresh_games()
@@ -206,3 +207,35 @@ def test_disk_suggestion_adds_root_and_poll_notifies_once(install_window, tmp_pa
 
     monkeypatch.setattr(QDialog, "exec", covered_in_dialog)
     configure_game_dialog.open_scan_folders_dialog(win)
+
+
+def test_first_start_uses_the_defaults_without_migrating(install_window, monkeypatch) -> None:
+    app, win, home = install_window
+    _program(home / "Packs" / "Adventure", marker=True)
+    calls = []
+    monkeypatch.setattr(ui, "scan_legacy_games", lambda stop: calls.append(1) or [])
+    notices = []
+    monkeypatch.setattr(win, "notify", lambda msg, kind: notices.append(msg))
+    win._first_run = True
+    win._refresh_games()
+    assert ui._wait_for_workers(app, win, 5)
+    assert calls == [] and notices == []
+    assert win.settings.value("scan_folders/version", type=int) == 2
+    assert win._load_scan_folders()[1] == []
+
+
+def test_chosen_folder_with_a_loose_installer_still_lists_its_games(tmp_path) -> None:
+    from conftest import pe_exe_bytes as exe
+
+    downloads = tmp_path / "Downloads"
+    downloads.mkdir()
+    (downloads / "tool-installer.exe").write_bytes(exe())  # a loose program, not a game
+    _program(downloads / "Adventure", marker=True)
+    found = {g.name: g.looks_like_game for g in scanner.scan_all_games([downloads])}
+    assert found.get("Adventure") is True
+
+    game = _program(tmp_path / "Racing", marker=True)  # a chosen folder that is a game itself
+    (game / "Engine" / "Binaries").mkdir(parents=True)
+    (game / "Engine" / "Binaries" / "Racing-Win64.exe").write_bytes(exe())
+    found = [g.name for g in scanner.scan_all_games([game])]
+    assert found == ["Racing"]  # one game, not its parts

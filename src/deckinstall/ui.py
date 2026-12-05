@@ -1866,7 +1866,14 @@ class MainWindow(QMainWindow):
         should_stop: Callable[[], bool],
     ) -> list[dict[str, object]]:
         home = Path.home().resolve()
-        mounts = [mount for mount in mount_sources(scanner._read_mountinfo()) if home in mount.parents]
+        mounts = []
+        for mount in mount_sources(scanner._read_mountinfo()):
+            try:
+                resolved_mount = mount.resolve()  # /home may be a link (/var/home on image-based systems)
+            except (OSError, RuntimeError):
+                continue
+            if home in resolved_mount.parents:
+                mounts.append(resolved_mount)
         legacy = scan_legacy_games(should_stop)
         if should_stop():
             return []
@@ -1932,6 +1939,9 @@ class MainWindow(QMainWindow):
             worker = ScanWorker(roots=[], scan_fn=scan_all_games)
         else:
             defaults, custom = self._load_scan_folders()
+            # Only an update from 0.48 or older migrates; a first start begins with the defaults.
+            if self._first_run and _setting_int(self.settings, "scan_folders/version") < 2:
+                self.settings.setValue("scan_folders/version", 2)
             self._scan_migrating = _setting_int(self.settings, "scan_folders/version") < 2
             excluded = self._scan_folder_set("scan_folders/disabled_defaults")
             excluded |= self._scan_folder_set("scan_folders/removed_defaults")

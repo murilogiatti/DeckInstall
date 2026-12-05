@@ -10,6 +10,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -611,6 +612,35 @@ def _dir_has_game_exe(
     return False
 
 
+def _any_child_has_game_exe(
+    path: Path,
+    *,
+    should_stop: Callable[[], bool] | None = None,
+    deadline: float | None = None,
+) -> bool:
+    """True if a visible subfolder directly holds a game executable (the folder holds games)."""
+    try:
+        with os.scandir(path) as it:
+            for index, entry in enumerate(it):
+                if (index & 255) == 0 and (
+                    (should_stop is not None and should_stop())
+                    or (deadline is not None and time.monotonic() >= deadline)
+                ):
+                    return False
+                if entry.name.startswith(".") or entry.name.lower() in HOME_SCAN_SKIP:
+                    continue
+                try:
+                    if entry.is_dir(follow_symlinks=False) and _dir_has_game_exe(
+                        Path(entry.path), should_stop=should_stop, deadline=deadline
+                    ):
+                        return True
+                except OSError:
+                    continue
+    except OSError:
+        return False
+    return False
+
+
 def find_home_game_dirs(
     home: Path,
     max_depth: int = HOME_SCAN_MAX_DEPTH,
@@ -961,15 +991,26 @@ def scan_all_games(
                     root_candidates.append(child)
             if time.monotonic() >= root_deadline:
                 partial_event.set()
-        elif not _legacy and _dir_has_game_exe(root, should_stop=should_stop, deadline=root_deadline):
-            if resolved_root not in seen:
+        else:
+            # A chosen folder is one game when its own .exe is at the top and no subfolder has an .exe at
+            # its top (a game keeps its parts deeper, e.g. Engine/Binaries/Win64). Otherwise it holds
+            # games: a loose installer next to them (Downloads) must not hide them. Decided by the layout
+            # only: judging the folder as a game would read the games inside it.
+            if (
+                not _legacy and resolved_root not in seen
+                and _dir_has_game_exe(root, should_stop=should_stop, deadline=root_deadline)
+                and not _any_child_has_game_exe(root, should_stop=should_stop, deadline=root_deadline)
+            ):
                 seen.add(resolved_root)
                 root_candidates.append(root)
-        else:
+                containers_only = False
+            else:
+                containers_only = True
             raw_children: list[Path] = []
             seen_entries = 0
             try:
-                with os.scandir(root) as it:
+                # A game's own subfolders are its parts: only a folder that holds games is listed.
+                with os.scandir(root) if containers_only else nullcontext(iter(())) as it:
                     for entry in it:
                         if (seen_entries & 255) == 0:
                             if should_stop is not None and should_stop():
