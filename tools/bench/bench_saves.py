@@ -40,6 +40,14 @@ def tree_digest(base: Path) -> tuple[str, int, int]:
     return h.hexdigest(), count, total
 
 
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def make_prefix(p: Path) -> None:
     for d in ("drive_c/users/steamuser/AppData/Local", "drive_c/windows"):
         (p / d).mkdir(parents=True, exist_ok=True)
@@ -111,10 +119,11 @@ elif phase == "lan":
             out["result"] = f"{type(exc).__name__}: {str(exc)[:160]}"
     received = list(dest.rglob("revs/*.zip"))
     out["zips_received"] = len(received)
+    # peak RSS of the sync itself, before the check below reads anything
+    out["peak_rss_sync_mib"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
     src_revs = sorted(folder.rglob("revs/*.zip"))
     if received and src_revs:
-        out["zip_identical"] = hashlib.sha256(received[0].read_bytes()).digest() == hashlib.sha256(
-            src_revs[0].read_bytes()).digest()
+        out["zip_identical"] = file_sha256(received[0]) == file_sha256(src_revs[0])
 out["secs"] = round(time.perf_counter() - t0, 1)
 out["peak_rss_mib"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
 print(json.dumps(out), flush=True)
