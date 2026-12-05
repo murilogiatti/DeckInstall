@@ -389,6 +389,207 @@ def test_download_file_rejects_bad_redirect_and_allows_objects_cdn(
     assert good_dest.read_bytes() == b"hello world"
 
 
+def _make_streaming_response(
+    status_code: int,
+    headers: dict[str, str] | None = None,
+    chunks: list[bytes | Exception] | None = None,
+) -> MagicMock:
+    resp = _make_response(status_code, headers)
+
+    def _iter(chunk_size: int = 65536):
+        for item in chunks or []:
+            if isinstance(item, Exception):
+                raise item
+            yield item
+
+    resp.iter_content.side_effect = _iter
+    if status_code >= 400:
+        resp.raise_for_status.side_effect = rm.requests.HTTPError(f"HTTP {status_code}", response=resp)
+    return resp
+
+
+def test_download_file_resumes_with_206_after_mid_stream_drop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Mid-stream drop retries with Range header and 206 resumes into an identical file."""
+    payload = b"0123456789abcdef" * 100
+    split = 600
+    seen_headers: list[dict[str, str]] = []
+    sleeps: list[float] = []
+    progress: list[tuple[str, int]] = []
+
+    resp1 = _make_streaming_response(
+        200,
+        {"Content-Length": str(len(payload))},
+        [payload[:split], rm.requests.exceptions.ChunkedEncodingError("stream cut")],
+    )
+    resp2 = _make_streaming_response(
+        206,
+        {
+            "Content-Range": f"bytes {split}-{len(payload) - 1}/{len(payload)}",
+            "Content-Length": str(len(payload) - split),
+        },
+        [payload[split:]],
+    )
+    answers = iter([resp1, resp2])
+
+    def fake_get(_url: str, *, headers: dict[str, str], **_kw):
+        seen_headers.append(dict(headers))
+        return next(answers)
+
+    monkeypatch.setattr(rm.requests, "get", fake_get)
+    monkeypatch.setattr(rm.time, "sleep", sleeps.append)
+
+    dest = tmp_path / "umu-proton.tar.gz"
+    rm._download_file(
+        "https://github.com/owner/repo/releases/download/v1/umu.tar.gz",
+        dest,
+        "UMU-Proton",
+        progress_cb=lambda msg, pct: progress.append((msg, pct)),
+    )
+
+    assert dest.read_bytes() == payload
+    assert "Range" not in seen_headers[0]
+    assert seen_headers[1]["Range"] == f"bytes={split}-"
+    assert sleeps == [1.0]
+    assert progress[0][1] == 0
+    assert progress[-1][1] == 100
+
+
+def test_download_file_restarts_from_zero_when_server_ignores_range_with_200(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When server responds 200 instead of 206 to a Range request, restart file from byte 0."""
+    payload = b"ABCDEFGHIJ" * 50
+    resp1 = _make_streaming_response(
+        200,
+        {"Content-Length": str(len(payload))},
+        [payload[:120], rm.requests.ConnectionError("reset")],
+    )
+    resp2 = _make_streaming_response(
+        200,
+        {"Content-Length": str(len(payload))},
+        [payload],
+    )
+    answers = iter([resp1, resp2])
+
+    monkeypatch.setattr(rm.requests, "get", lambda *_a, **_kw: next(answers))
+    monkeypatch.setattr(rm.time, "sleep", lambda _s: None)
+
+    dest = tmp_path / "runtime.tar"
+    rm._download_file("https://github.com/owner/repo/releases/download/v1/runtime.tar", dest, "runtime")
+    assert dest.read_bytes() == payload
+
+
+def test_download_file_propagates_error_after_three_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three consecutive transient failures exhaust retries and propagate the error."""
+    calls = 0
+    sleeps: list[float] = []
+
+    def fake_get(*_a, **_kw):
+        nonlocal calls
+        calls += 1
+        raise rm.requests.ReadTimeout("timed out")
+
+    monkeypatch.setattr(rm.requests, "get", fake_get)
+    monkeypatch.setattr(rm.time, "sleep", sleeps.append)
+
+    dest = tmp_path / "fail.tar"
+    with pytest.raises(rm.requests.ReadTimeout):
+        rm._download_file("https://github.com/owner/repo/releases/download/v1/fail.tar", dest, "fail")
+    assert calls == 3
+    assert sleeps == [1.0, 3.0]
+
+
+def test_download_file_does_not_retry_404(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HTTP 404 is not transient and fails on the first attempt without sleeping."""
+    calls = 0
+    sleeps: list[float] = []
+
+    def fake_get(*_a, **_kw):
+        nonlocal calls
+        calls += 1
+        return _make_streaming_response(404)
+
+    monkeypatch.setattr(rm.requests, "get", fake_get)
+    monkeypatch.setattr(rm.time, "sleep", sleeps.append)
+
+    dest = tmp_path / "missing.tar"
+    with pytest.raises(rm.requests.HTTPError):
+        rm._download_file("https://github.com/owner/repo/releases/download/v1/missing.tar", dest, "missing")
+    assert calls == 1
+    assert sleeps == []
+
+
+def test_download_file_restarts_on_incoherent_content_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Incoherent 206 Content-Range discards partial file and restarts from zero."""
+    payload = b"XYZ" * 100
+    seen_ranges: list[str | None] = []
+    resp1 = _make_streaming_response(
+        200,
+        {"Content-Length": str(len(payload))},
+        [payload[:50], rm.requests.ConnectionError("drop")],
+    )
+    bad_206 = _make_streaming_response(
+        206,
+        {"Content-Range": f"bytes 0-{len(payload) - 1}/{len(payload)}"},
+        [payload],
+    )
+    resp3 = _make_streaming_response(
+        200,
+        {"Content-Length": str(len(payload))},
+        [payload],
+    )
+    answers = iter([resp1, bad_206, resp3])
+
+    def fake_get(_url: str, *, headers: dict[str, str], **_kw):
+        seen_ranges.append(headers.get("Range"))
+        return next(answers)
+
+    monkeypatch.setattr(rm.requests, "get", fake_get)
+    monkeypatch.setattr(rm.time, "sleep", lambda _s: None)
+
+    dest = tmp_path / "incoherent.tar"
+    rm._download_file("https://github.com/owner/repo/releases/download/v1/incoherent.tar", dest, "incoherent")
+    assert dest.read_bytes() == payload
+    assert seen_ranges == [None, "bytes=50-", None]
+
+
+def test_download_file_enforces_max_bytes_across_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """max_bytes is enforced on the combined total of partial + resumed bytes."""
+    resp1 = _make_streaming_response(
+        200,
+        {},
+        [b"123456", rm.requests.ConnectionError("drop")],
+    )
+    resp2 = _make_streaming_response(
+        206,
+        {"Content-Range": "bytes 6-11/*"},
+        [b"789012"],
+    )
+    answers = iter([resp1, resp2])
+
+    monkeypatch.setattr(rm.requests, "get", lambda *_a, **_kw: next(answers))
+    monkeypatch.setattr(rm.time, "sleep", lambda _s: None)
+
+    dest = tmp_path / "toobig.tar"
+    with pytest.raises(RuntimeError, match="maximum size limit"):
+        rm._download_file(
+            "https://github.com/owner/repo/releases/download/v1/toobig.tar",
+            dest,
+            "toobig",
+            max_bytes=10,
+        )
+
+
 # ---------------------------------------------------------------------------
 # 7. ensure_umu_run & ensure_optiscaler fail on digest/size mismatch before extracting
 # ---------------------------------------------------------------------------
@@ -1219,3 +1420,17 @@ def test_network_probe_lets_configured_https_proxy_handle_download(monkeypatch, 
     monkeypatch.setattr(rm.socket, "create_connection", connect)
     assert rm.is_network_available()
     connect.assert_not_called()
+
+
+def test_download_file_retries_a_server_error_then_succeeds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    sleeps: list[float] = []
+    answers = iter([
+        _make_streaming_response(503, {}),
+        _make_streaming_response(200, {"Content-Length": "5"}, [b"hello"]),
+    ])
+    monkeypatch.setattr(rm.requests, "get", lambda *_a, **_kw: next(answers))
+    monkeypatch.setattr(rm.time, "sleep", sleeps.append)
+    dest = tmp_path / "x.tar"
+    rm._download_file("https://github.com/owner/repo/releases/download/v1/x.tar", dest, "x")
+    assert dest.read_bytes() == b"hello"
+    assert sleeps == [1.0]
