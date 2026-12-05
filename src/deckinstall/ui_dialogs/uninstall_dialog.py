@@ -7,15 +7,17 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
+    QFrame,
     QGridLayout,
     QLabel,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
 from .. import uninstall as un
 from ..i18n import tr
-from ..ui_cards import format_size_bytes
+from ..ui_cards import clamp_dialog_size, format_size_bytes
 
 
 def _item_label(item_id: str) -> str:
@@ -65,7 +67,9 @@ class UninstallDialog(QDialog):
             note.setWordWrap(True)
             lay.addWidget(note)
 
-        grid = QGridLayout()
+        grid_host = QWidget()
+        grid = QGridLayout(grid_host)
+        grid.setContentsMargins(0, 0, 0, 0)
         self.boxes: dict[str, QCheckBox] = {}
         for row, item in enumerate(plan.items):
             box = QCheckBox(_item_label(item.id))
@@ -89,7 +93,11 @@ class UninstallDialog(QDialog):
                 why.setEnabled(False)
                 grid.addWidget(why, row, 2)
         grid.setColumnStretch(3 if plan.leftovers else 2, 1)
-        lay.addLayout(grid)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(grid_host)
+        lay.addWidget(scroll, 1)
 
         self.total_label = QLabel()
         lay.addWidget(self.total_label)
@@ -107,6 +115,7 @@ class UninstallDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
+        clamp_dialog_size(self, 680, 480, parent)
         self._refresh()
 
     def selected_ids(self) -> set[str]:

@@ -396,9 +396,14 @@ def check_app_update(
     )
 
 
+class AppUpdateCancelledError(InterruptedError):
+    """Raised when the user cancels an AppImage update download."""
+
+
 def download_and_replace_appimage(
     info: AppUpdateInfo,
     progress_cb: Callable[[int], None] | None = None,
+    cancel_cb: Callable[[], bool] | None = None,
 ) -> Path:
     """Download the new AppImage, verify its SHA-256, and atomically replace the current one."""
     if not info.can_self_update or not info.download_url or info.appimage_path is None:
@@ -413,16 +418,22 @@ def download_and_replace_appimage(
     if target_path != get_running_appimage():
         raise RuntimeError("The update target is not the running DeckInstall AppImage")
     with file_lock(target_path.with_name(f".{target_path.name}.update.lock")):
-        return _replace_appimage(info, target_path, download_url, progress_cb)
+        return _replace_appimage(info, target_path, download_url, progress_cb, cancel_cb)
 
 
 def _replace_appimage(
-    info: AppUpdateInfo, target_path: Path, download_url: str, progress_cb: Callable[[int], None] | None,
+    info: AppUpdateInfo,
+    target_path: Path,
+    download_url: str,
+    progress_cb: Callable[[int], None] | None,
+    cancel_cb: Callable[[], bool] | None = None,
 ) -> Path:
     original = target_path.lstat()
     tmp_path: Path | None = None
 
     try:
+        if cancel_cb is not None and cancel_cb():
+            raise AppUpdateCancelledError("Download cancelled")
         headers = {"User-Agent": f"DeckInstall/{info.current_version}"}
         with _request_github_with_validated_redirects(
             download_url, headers=headers, stream=True, timeout=60.0
@@ -442,6 +453,8 @@ def _replace_appimage(
             ) as tmp_file:
                 tmp_path = Path(tmp_file.name)
                 for chunk in resp.iter_content(chunk_size=_CHUNK_SIZE):
+                    if cancel_cb is not None and cancel_cb():
+                        raise AppUpdateCancelledError("Download cancelled")
                     if not chunk:
                         continue
                     downloaded += len(chunk)
@@ -457,6 +470,9 @@ def _replace_appimage(
 
                 tmp_file.flush()
                 os.fsync(tmp_file.fileno())
+
+        if cancel_cb is not None and cancel_cb():
+            raise AppUpdateCancelledError("Download cancelled")
 
         if progress_cb is not None and last_percent < 100:
             progress_cb(100)

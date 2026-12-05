@@ -74,15 +74,21 @@ class UiLifecycleTests(unittest.TestCase):
             mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
         ):
             win = ui.MainWindow(app)
-        try:
-            for _ in range(200):
+            try:
+                # Idle = no worker running AND the deferred Install scan already started (it starts from a
+                # queued signal after the Library's first load, so "no worker running" alone is not enough).
+                for _ in range(400):
+                    app.processEvents()
+                    if not win._initial_scan_pending and not any(w.isRunning() for w in win._active_workers):
+                        break
+                    for w in list(win._active_workers):
+                        w.wait(20)
                 app.processEvents()
-                if not any(w.isRunning() for w in win._active_workers):
-                    break
-                for w in list(win._active_workers):
-                    w.wait(20)
-            app.processEvents()
-
+                self.assertFalse(win._initial_scan_pending)
+            except BaseException:
+                win._vdf_queue.clear()
+                raise
+        try:
             win._vdf_queue.clear()
             win.paths = SimpleNamespace(shortcuts_vdf=Path("/nonexistent"))  # type: ignore[assignment]
             win._vdf_queue.enqueue(
@@ -212,8 +218,10 @@ class UiLifecycleTests(unittest.TestCase):
             app.processEvents()
 
             fake_w1 = mock.Mock()
+            fake_w1.read_only = True
             fake_w1.isRunning.return_value = True
-            fake_w2 = mock.Mock(spec=["isRunning", "requestInterruption"])
+            fake_w2 = mock.Mock(spec=["isRunning", "requestInterruption", "read_only"])
+            fake_w2.read_only = False
             fake_w2.isRunning.return_value = True
             win._active_workers.add(fake_w1)
             win._active_workers.add(fake_w2)
@@ -222,6 +230,10 @@ class UiLifecycleTests(unittest.TestCase):
             win.closeEvent(ev)
             self.assertFalse(ev.isAccepted())
             fake_w1.cancel.assert_called_once()
+            fake_w2.requestInterruption.assert_not_called()
+
+            with mock.patch.object(ui, "ask_yes_no", return_value=True):
+                win._on_close_force_timeout()
             fake_w2.requestInterruption.assert_called_once()
 
             if win._close_force_timer is not None:

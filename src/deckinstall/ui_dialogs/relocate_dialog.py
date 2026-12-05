@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from PySide6.QtWidgets import QInputDialog, QMessageBox
+from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtWidgets import QInputDialog, QMessageBox, QProgressDialog
 
 from .. import __app_name__
 from .. import relocate as rl
@@ -59,6 +60,10 @@ def plan_summary(plan: rl.RelocatePlan) -> str:
         note = _NOTES.get(code)
         lines.append("- " + (note() if note is not None else tr("relocate.unknown", code=code)))
     return "\n".join(lines)
+
+
+class _RelocateProgress(QObject):
+    progress = Signal(int)
 
 
 def move_game_to_disk(win: MainWindow, sa: StandaloneGame) -> None:
@@ -133,19 +138,73 @@ def move_game_to_disk(win: MainWindow, sa: StandaloneGame) -> None:
             return
         win.status_label.setText(tr("relocate.running", name=sa.name))
         snap = win._make_pre_snapshot_fn(force=True, game=sa)
+        steps_total = (
+            1  # snapshot
+            + 1  # game
+            + (1 if plan.new_prefix_dir is not None else 0)
+            + (1 if plan.new_cache_dir is not None and sa.cache_dir is not None else 0)
+            + 1  # integration
+        )
+        use_bytes = plan.cross_device_bytes > 0
+        prog_max = 100 if use_bytes else steps_total
+        prog_dlg = QProgressDialog(
+            tr("relocate.running", name=sa.name),
+            tr("install.btn_cancel"),
+            0,
+            prog_max,
+            _dialog_parent(win),
+        )
+        prog_dlg.setWindowTitle(__app_name__)
+        prog_dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        prog_dlg.setAutoClose(False)
+        prog_dlg.setAutoReset(False)
+        prog_dlg.setValue(0)
+        prog_dlg.show()
+
+        relay = _RelocateProgress(prog_dlg)
+        relay.progress.connect(prog_dlg.setValue)
+
+        step_count = 0
+        last_pct = -1
+
+        def _on_step(_step_name: str) -> None:
+            nonlocal step_count
+            if not use_bytes:
+                step_count += 1
+                relay.progress.emit(min(prog_max, step_count))
+
+        def _on_bytes(copied: int, total: int) -> None:
+            nonlocal last_pct
+            if total > 0:
+                pct = min(100, int(copied * 100 / total))
+                if pct != last_pct:
+                    last_pct = pct
+                    relay.progress.emit(pct)
 
         def _job() -> object:
             if _is_wine_game_running():
                 raise RuntimeError(tr("cleanup.wine_running"))
             try:
-                return rl.relocate_game(plan, snapshot_fn=snap)
+                return rl.relocate_game(
+                    plan,
+                    progress=_on_step,
+                    snapshot_fn=snap,
+                    byte_progress=_on_bytes if use_bytes else None,
+                    cancel_cb=worker.is_cancelled,
+                )
             except rl.RelocateError as exc:
                 return exc
 
-        worker = SteamOpWorker(_job)
+        worker = SteamOpWorker(_job, op_name=tr("relocate.running", name=sa.name))
+        prog_dlg.canceled.connect(worker.cancel)
         win._track_worker(worker)
 
+        def _close_prog() -> None:
+            prog_dlg.close()
+            prog_dlg.deleteLater()
+
         def _done(res: object) -> None:
+            _close_prog()
             refreshes_left = 2
 
             def _refreshed() -> None:
@@ -156,6 +215,12 @@ def move_game_to_disk(win: MainWindow, sa: StandaloneGame) -> None:
 
             win._refresh_games(on_done=_refreshed)
             win._refresh_shortcuts(on_done=_refreshed)
+            if isinstance(res, rl.RelocateCancelledError) and res.rolled_back:
+                msg = tr("install.cancelled")
+                win.status_label.setText(msg)
+                if not win._closing_pending:
+                    win.notify(msg, "info")
+                return
             if isinstance(res, rl.RelocateError):
                 problems = "\n".join(res.problems)
                 if res.rolled_back:
@@ -171,8 +236,12 @@ def move_game_to_disk(win: MainWindow, sa: StandaloneGame) -> None:
             if not win._closing_pending:
                 QMessageBox.information(_dialog_parent(win), __app_name__, msg)
 
+        def _run_fail(err: str) -> None:
+            _close_prog()
+            _fail(err)
+
         worker.finished_ok.connect(_done)
-        worker.failed.connect(_fail)
+        worker.failed.connect(_run_fail)
         worker.start()
 
     lister.finished_ok.connect(_on_libs)

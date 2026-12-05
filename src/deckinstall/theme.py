@@ -70,7 +70,7 @@ QLabel#SectionTitle {
     font-weight: 600;
     color: $section_fg;
 }
-QLineEdit, QComboBox, QListWidget, QListView, QTableWidget, QTextEdit {
+QLineEdit, QComboBox, QListWidget, QListView, QTableWidget, QTextEdit, QPlainTextEdit, QTreeWidget {
     background-color: $bg_input;
     border: 1px solid $input_border;
     border-radius: 8px;
@@ -81,7 +81,8 @@ QLineEdit, QComboBox, QListWidget, QListView, QTableWidget, QTextEdit {
 QLineEdit, QComboBox {
     min-height: 20px;
 }
-QLineEdit:focus, QComboBox:focus, QListWidget:focus, QListView:focus, QTableWidget:focus, QTextEdit:focus {
+QLineEdit:focus, QComboBox:focus, QListWidget:focus, QListView:focus, QTableWidget:focus, QTextEdit:focus,
+QPlainTextEdit:focus, QTreeWidget:focus {
     border: 2px solid $focus_border;
 }
 QListWidget::item, QListView::item, QTableWidget::item {
@@ -92,7 +93,7 @@ QListWidget::item:selected, QListView::item:selected, QTableWidget::item:selecte
     background-color: #1d6fa5;
     color: #ffffff;
 }
-QListWidget::item:focus, QListView::item:focus, QTableWidget::item:focus {
+QListWidget::item:focus, QListView::item:focus, QTableWidget::item:focus, QTreeWidget::item:focus {
     border: 1px solid $focus_border;
 }
 QHeaderView::section {
@@ -104,7 +105,7 @@ QHeaderView::section {
     padding: 6px 10px;
     font-weight: 600;
 }
-QCheckBox:focus {
+QCheckBox:focus, QRadioButton:focus {
     outline: 1px solid $focus_border;
     color: $checkbox_focus_fg;
 }
@@ -120,12 +121,12 @@ QPushButton {
     padding: 8px 15px;
     color: $fg_text;
     font-weight: 500;
-    min-height: 20px;
+    min-height: 36px;
 }
 QPushButton:hover {
     background-color: $btn_hover_bg;
 }
-QPushButton:focus {
+QPushButton:focus, QToolButton:focus {
     border: 2px solid $focus_border;
 }
 QPushButton:disabled {
@@ -169,7 +170,7 @@ QTabBar#NavTabs::tab {
 QPushButton#FilterPill {
     padding: 5px 12px;
     border-radius: 14px;
-    min-height: 16px;
+    min-height: 36px;
 }
 QPushButton#FilterPill:checked {
     background-color: #1d6fa5;
@@ -394,7 +395,7 @@ def indicator_qss(tokens: Mapping[str, str], check_png: str) -> str:
         image = ""
     return f"""
 QCheckBox::indicator, QAbstractItemView::indicator {{
-    width: 16px; height: 16px;
+    width: 20px; height: 20px;
     border: 1px solid {tokens["muted_fg"]};
     border-radius: 4px;
     background-color: {tokens["bg_input"]};

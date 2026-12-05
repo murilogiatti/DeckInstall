@@ -135,6 +135,8 @@ def test_library_buttons_fetch_art_and_the_cover_grid_shows_it(monkeypatch: pyte
             cover = ui_library_grid.cover_path("standalone", object(), None, "standalone:/g/Hades")
             assert cover is not None and cover.parent == library_art.covers_dir()
             win.btn_all_art.click()  # nothing missing any more
+            assert ui._wait_for_workers(app, win, 10.0)  # type: ignore[arg-type]
+            app.processEvents()
             assert win.message_bar.text() == tr("art.nothing_missing")
             with mock.patch.object(ui_library_art, "ask_yes_no", return_value=False) as q:
                 win.act_game_art.trigger()  # it has art: asks before swapping

@@ -345,6 +345,9 @@ def grid_mode(win: MainWindow) -> bool:
 def set_view(win: MainWindow, view: str) -> None:
     win.settings.setValue(VIEW_KEY, view)
     win._filter_library_list()
+    target = win.library_grid if view == "grid" else win.shortcuts_list
+    if target.isVisible() and target.isEnabled():
+        target.setFocus()
 
 
 def sync_views(win: MainWindow, empty: bool, *, skip_grid: bool = False) -> None:
