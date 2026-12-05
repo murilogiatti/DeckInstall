@@ -17,6 +17,7 @@ from typing import Any
 from .fsutil import atomic_write_text, file_lock
 
 KIND_APPARMOR = "apparmor_profile"
+KIND_NTSYNC = "ntsync"
 KIND_FLATPAK_ACCESS = "flatpak_filesystem"
 
 

@@ -138,7 +138,9 @@ The **Settings** tab is one scrolling page with Updates, Components, Preferences
 
 In **Cleanup**, select an item and use the visible **Open folder** button to look at it, or **Backup saves (.zip)** to keep its saves before you remove anything.
 
-`--doctor` checks your OS, FUSE, GPU, `bwrap` user namespaces, Steam installs (native and Flatpak), runtimes and libraries. Add `--json` for machine-readable output or `--share` to mask personal data before posting it in an issue.
+`--doctor` checks your OS, NTSync, FUSE, GPU, `bwrap` user namespaces, Steam installs (native and Flatpak), runtimes and libraries. Add `--json` for machine-readable output or `--share` to mask personal data before posting it in an issue.
+
+When the system supports NTSync, **Settings > System** shows its status and offers activation where needed on mutable systems. Proton uses it automatically when it can access `/dev/ntsync`. Use **Disable NTSync** in a game's launch presets to turn it off for that game.
 
 **Settings > Remove DeckInstall from this PC…** removes runtimes, caches and recorded system changes. Your games and saves stay where they are.
 
