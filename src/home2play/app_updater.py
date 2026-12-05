@@ -77,7 +77,7 @@ def _validate_release_asset_url(url: str) -> str:
         or parsed.password is not None
         or parsed.port is not None
         or not cleaned.startswith(GITHUB_RELEASE_DOWNLOAD_PREFIX)
-        or ".." in parsed.path.split("/")
+        or ".." in urllib.parse.unquote(parsed.path).split("/")
     ):
         raise ValueError(f"Disallowed asset download URL (must belong to {GITHUB_REPO}): {url!r}")
     return cleaned
@@ -172,7 +172,7 @@ def _normalize_arch(machine: str | None = None) -> str:
 def _select_appimage_asset(assets: list[dict], arch: str) -> dict | None:
     """Pick the architecture-matching AppImage asset, or None if unavailable."""
     normalized_arch = _normalize_arch(arch)
-    arch_prefix = "DeckInstall-"
+    arch_prefix = "home2play-"
     arch_suffix = f"-{normalized_arch}.AppImage"
 
     for asset in assets:

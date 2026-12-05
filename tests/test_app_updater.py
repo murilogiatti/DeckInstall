@@ -420,3 +420,23 @@ def test_release_signature_accepts_any_trusted_key_during_rotation(tmp_path, mon
     assert app_updater._verify_release_signature(b"{}", old_sig) == ""
     assert app_updater._verify_release_signature(b"{}", new_sig) == ""
     assert app_updater._verify_release_signature(b"{}", stranger_sig) == "bad_signature"
+
+
+def test_release_files_only_come_from_this_repository() -> None:
+    url = "https://github.com/murilogiatti/home2play/releases/download/v0.52.0/home2play-0.52.0-x86_64.AppImage"
+    assert app_updater._validate_release_asset_url(url) == url
+    for bad in (
+        "https://github.com/someone/home2play/releases/download/v0.52.0/x-x86_64.AppImage",
+        "https://github.com/murilogiatti/home2play-evil/releases/download/v1/x-x86_64.AppImage",
+        "https://github.com/murilogiatti/home2play/releases/download/%2e%2e/%2E%2E/other/x-x86_64.AppImage",
+        "https://user@github.com/murilogiatti/home2play/releases/download/v1/x-x86_64.AppImage",
+        "https://github.com:8443/murilogiatti/home2play/releases/download/v1/x-x86_64.AppImage",
+        "http://github.com/murilogiatti/home2play/releases/download/v1/x-x86_64.AppImage",
+    ):
+        with pytest.raises(ValueError):
+            app_updater._validate_release_asset_url(bad)
+
+
+def test_the_home2play_release_file_is_picked() -> None:
+    assets = [{"name": "SHA256SUMS"}, {"name": "home2play-0.52.0-x86_64.AppImage"}, {"name": "release.json"}]
+    assert app_updater._select_appimage_asset(assets, "x86_64") == {"name": "home2play-0.52.0-x86_64.AppImage"}
