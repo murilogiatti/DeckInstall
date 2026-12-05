@@ -3795,7 +3795,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, _dialog_parent(self),
             )
             box.button(QMessageBox.StandardButton.Yes).setText(tr("play.stale_close_and_play"))
-            box.setDefaultButton(QMessageBox.StandardButton.Yes)
+            box.setDefaultButton(QMessageBox.StandardButton.Cancel)  # it kills processes
             answer = box.exec()
             box.deleteLater()
             if answer != QMessageBox.StandardButton.Yes:
@@ -4805,6 +4805,12 @@ def main() -> int:
         app.setWindowIcon(QIcon(str(icon_file)))
     install_touch_scroll(app)
     smoke = "--smoke-test" in args
+    if smoke:
+        from .app_updater import verifier_self_test
+
+        if not verifier_self_test():
+            print("Smoke test: release signature verification does not work here", file=sys.stderr)
+            return 1
     guard = None
     if not smoke:
         from .single_instance import SingleInstanceGuard

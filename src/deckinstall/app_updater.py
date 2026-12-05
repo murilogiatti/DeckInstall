@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import ctypes
+import ctypes.util
 import hashlib
 import json
 import os
 import platform
 import re
-import shutil
+import ssl  # noqa: F401  # loads libcrypto, which _verify_release_signature uses
 import stat
 import subprocess
 import sys
@@ -32,9 +35,7 @@ GITHUB_RELEASE_DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/dow
 RELEASE_SIGNING_PUBLIC_KEY = (
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICzxaLnAqYnH2TJe2bgkF3G5f4dcXa/Vv1W4XvGGmIrF deckinstall-release"
 )
-_SIGNER_IDENTITY = "release"
 _SIGNER_NAMESPACE = "deckinstall-release"
-_VERIFY_TIMEOUT_SECONDS = 15
 
 _CHUNK_SIZE = 65536
 _MAX_RELEASE_MANIFEST_BYTES = 512 * 1024
@@ -222,59 +223,161 @@ def _download_small_asset(
         return None
 
 
-def _write_private_file(path: Path, data: bytes) -> None:
-    """Create or overwrite a file with 0600 permissions."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+_SSHSIG_MAGIC = b"SSHSIG"
+_NID_ED25519 = 1087  # OpenSSL's EVP_PKEY_ED25519, stable since OpenSSL 1.1.1
+
+
+def _ssh_string(data: bytes, pos: int) -> tuple[bytes, int]:
+    """Read one SSH wire-format string (uint32 length + bytes) at pos."""
+    if pos + 4 > len(data):
+        raise ValueError("truncated")
+    size = int.from_bytes(data[pos : pos + 4], "big")
+    end = pos + 4 + size
+    if end > len(data):
+        raise ValueError("truncated")
+    return data[pos + 4 : end], end
+
+
+def _ssh_fields(blob: bytes, count: int) -> list[bytes]:
+    """Split blob into exactly count SSH strings; trailing bytes are an error."""
+    fields, pos = [], 0
+    for _ in range(count):
+        field, pos = _ssh_string(blob, pos)
+        fields.append(field)
+    if pos != len(blob):
+        raise ValueError("trailing data")
+    return fields
+
+
+def _libcrypto() -> ctypes.CDLL | None:
+    """The libcrypto with Ed25519 that this process already loaded for ssl (the AppImage's pinned OpenSSL).
+
+    Every mapped libcrypto is tried (the map is in address order, not load order), then the
+    OpenSSL 3 and 1.1.1 sonames, which dlopen resolves to an already loaded library first.
+    """
+    candidates: list[str] = []
     try:
-        os.write(fd, data)
+        with open("/proc/self/maps", encoding="utf-8", errors="replace") as maps:
+            for line in maps:
+                fields = line.rstrip("\n").split(maxsplit=5)  # the path, the 6th field, may hold spaces
+                if len(fields) == 6 and "/libcrypto.so" in fields[5] and fields[5] not in candidates:
+                    candidates.append(fields[5])
+    except OSError:
+        pass
+    candidates.sort(key=lambda path: not path.endswith("libcrypto.so.3"))
+    for name in (*candidates, "libcrypto.so.3", "libcrypto.so.1.1"):
+        try:
+            lib = ctypes.CDLL(name)
+        except OSError:
+            continue
+        if hasattr(lib, "EVP_PKEY_new_raw_public_key") and hasattr(lib, "EVP_DigestVerify"):
+            return lib
+    return None
+
+
+def _ed25519_verify(lib: ctypes.CDLL, public_key: bytes, signature: bytes, message: bytes) -> bool:
+    """One-shot Ed25519 verification through OpenSSL's EVP interface; OSError if OpenSSL itself fails."""
+    new_key = lib.EVP_PKEY_new_raw_public_key
+    new_key.restype = ctypes.c_void_p
+    new_key.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
+    lib.EVP_PKEY_free.restype = None
+    lib.EVP_PKEY_free.argtypes = [ctypes.c_void_p]
+    lib.EVP_MD_CTX_new.restype = ctypes.c_void_p
+    lib.EVP_MD_CTX_new.argtypes = []
+    lib.EVP_MD_CTX_free.restype = None
+    lib.EVP_MD_CTX_free.argtypes = [ctypes.c_void_p]
+    lib.EVP_DigestVerifyInit.restype = ctypes.c_int
+    lib.EVP_DigestVerifyInit.argtypes = [ctypes.c_void_p] * 5
+    lib.EVP_DigestVerify.restype = ctypes.c_int
+    lib.EVP_DigestVerify.argtypes = [
+        ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t,
+    ]
+    pkey = new_key(_NID_ED25519, None, public_key, len(public_key))
+    ctx = lib.EVP_MD_CTX_new()
+    try:
+        if not pkey or not ctx or lib.EVP_DigestVerifyInit(ctx, None, None, None, pkey) != 1:
+            raise OSError("OpenSSL could not set up Ed25519 verification")
+        result = lib.EVP_DigestVerify(ctx, signature, len(signature), message, len(message))
+        if result < 0:
+            raise OSError("OpenSSL failed while verifying")
+        return result == 1
     finally:
-        os.close(fd)
+        if ctx:
+            lib.EVP_MD_CTX_free(ctx)
+        if pkey:
+            lib.EVP_PKEY_free(pkey)
+
+
+def _verify_sshsig(payload: bytes, sig_bytes: bytes, signer_public_key: str) -> str:
+    """Verify an `ssh-keygen -Y sign` signature (SSHSIG, PROTOCOL.sshsig) of payload.
+
+    Same checks as `ssh-keygen -Y verify` with an allowed_signers file holding only
+    signer_public_key: the embedded key must be exactly that key and the namespace must match.
+    Ed25519 itself is OpenSSL's. Returns "" on success, or "no_verifier" or "bad_signature".
+    """
+    try:
+        lines = sig_bytes.decode("ascii").strip().splitlines()
+        if len(lines) < 3 or lines[0] != "-----BEGIN SSH SIGNATURE-----" or lines[-1] != "-----END SSH SIGNATURE-----":
+            return "bad_signature"
+        blob = base64.b64decode("".join(line.strip() for line in lines[1:-1]), validate=True)
+        if blob[:6] != _SSHSIG_MAGIC or int.from_bytes(blob[6:10], "big") != 1:
+            return "bad_signature"
+        key_blob, namespace, reserved, hash_name, sig_blob = _ssh_fields(blob[10:], 5)
+        expected_key = base64.b64decode(signer_public_key.split()[1], validate=True)
+        key_type, public_key = _ssh_fields(expected_key, 2)
+        sig_type, raw_sig = _ssh_fields(sig_blob, 2)
+    except (UnicodeDecodeError, ValueError, IndexError):
+        return "bad_signature"
+    if (
+        key_blob != expected_key
+        or key_type != b"ssh-ed25519"
+        or len(public_key) != 32
+        or namespace != _SIGNER_NAMESPACE.encode()
+        or hash_name not in (b"sha256", b"sha512")
+        or sig_type != b"ssh-ed25519"
+        or len(raw_sig) != 64
+    ):
+        return "bad_signature"
+
+    def ssh_str(value: bytes) -> bytes:
+        return len(value).to_bytes(4, "big") + value
+
+    signed = (
+        _SSHSIG_MAGIC + ssh_str(namespace) + ssh_str(reserved) + ssh_str(hash_name)
+        + ssh_str(hashlib.new(hash_name.decode(), payload).digest())
+    )
+    lib = _libcrypto()
+    if lib is None:
+        return "no_verifier"
+    try:
+        return "" if _ed25519_verify(lib, public_key, raw_sig, signed) else "bad_signature"
+    except (OSError, AttributeError):
+        return "no_verifier"
 
 
 def _verify_release_signature(payload: bytes, sig_bytes: bytes) -> str:
-    """Verify signed release metadata using ssh-keygen -Y verify.
+    """Verify signed release metadata with the release key; "" on success, else a cannot_update_reason."""
+    return _verify_sshsig(payload, sig_bytes, RELEASE_SIGNING_PUBLIC_KEY)
 
-    Returns "" on success, or a cannot_update_reason ("no_verifier" or "bad_signature").
-    """
-    ssh_keygen = shutil.which("ssh-keygen")
-    if not ssh_keygen:
-        return "no_verifier"
 
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        tmp_path = Path(tmp_dir)
-        allowed_path = tmp_path / "allowed_signers"
-        sig_path = tmp_path / "release.sig"
-        _write_private_file(
-            allowed_path,
-            f"{_SIGNER_IDENTITY} {RELEASE_SIGNING_PUBLIC_KEY}\n".encode(),
-        )
-        _write_private_file(sig_path, sig_bytes)
-        try:
-            proc = subprocess.run(
-                [
-                    ssh_keygen,
-                    "-Y",
-                    "verify",
-                    "-f",
-                    str(allowed_path),
-                    "-I",
-                    _SIGNER_IDENTITY,
-                    "-n",
-                    _SIGNER_NAMESPACE,
-                    "-s",
-                    str(sig_path),
-                ],
-                input=payload,
-                capture_output=True,
-                timeout=_VERIFY_TIMEOUT_SECONDS,
-                check=False,
-                env=clean_child_env(),
-            )
-        except FileNotFoundError:
-            return "no_verifier"
-        except (subprocess.TimeoutExpired, OSError):
-            return "bad_signature"
-    return "" if proc.returncode == 0 else "bad_signature"
+# Made once with `ssh-keygen -Y sign -n deckinstall-release` and a throwaway key (not the release key).
+_SELF_TEST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDsn1N+7MWK7zagJuksVmSlFElgvluKdJGHWMJa3UEBt selftest"
+_SELF_TEST_PAYLOAD = b"deckinstall verifier self-test\n"
+_SELF_TEST_SIGNATURE = b"""-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgOyfU37sxYrvNqAm6SxWZKUUSWC
++W4p0kYdYwlrdQQG0AAAATZGVja2luc3RhbGwtcmVsZWFzZQAAAAAAAAAGc2hhNTEyAAAA
+UwAAAAtzc2gtZWQyNTUxOQAAAEBYu0wSqHJ3NiZe3y6hcCxcUnLWggCOiG9E5oxJHtA9pr
+DbaZw3W4+t00eJn6Ivryfl1EOrMubk58VFJO+Bf4ED
+-----END SSH SIGNATURE-----
+"""
+
+
+def verifier_self_test() -> bool:
+    """The whole release check (SSHSIG + OpenSSL Ed25519) on a fixed signature; `--smoke-test` runs it."""
+    return (
+        _verify_sshsig(_SELF_TEST_PAYLOAD, _SELF_TEST_SIGNATURE, _SELF_TEST_KEY) == ""
+        and _verify_sshsig(_SELF_TEST_PAYLOAD + b"x", _SELF_TEST_SIGNATURE, _SELF_TEST_KEY) == "bad_signature"
+    )
 
 
 def _verify_release_manifest(info: AppUpdateInfo, payload: bytes, signature: bytes, actual_sha256: str) -> None:

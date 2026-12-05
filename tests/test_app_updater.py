@@ -330,13 +330,83 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_release_signature_without_ssh_keygen_reports_no_verifier(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(app_updater.shutil, "which", lambda _name: None)
-    assert app_updater._verify_release_signature(b"{}", b"sig") == "no_verifier"
+def _sign(tmp_path: Path, payload: bytes, *, namespace: str = "deckinstall-release", extra: tuple[str, ...] = ()):
+    if not shutil.which("ssh-keygen"):
+        pytest.skip("ssh-keygen signs the test fixtures")
+    key = tmp_path / f"key-{len(list(tmp_path.iterdir()))}"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+    msg = tmp_path / "msg"
+    msg.write_bytes(payload)
+    subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(key), "-n", namespace, *extra, str(msg)], check=True)
+    sig = (tmp_path / "msg.sig").read_bytes()
+    (tmp_path / "msg.sig").unlink()
+    return key.with_suffix(".pub").read_text(encoding="utf-8").strip(), sig
 
-    def vanished(*_args, **_kwargs):  # found on PATH, gone when run
-        raise FileNotFoundError
 
-    monkeypatch.setattr(app_updater.shutil, "which", lambda _name: "/usr/bin/ssh-keygen")
-    monkeypatch.setattr(app_updater.subprocess, "run", vanished)
-    assert app_updater._verify_release_signature(b"{}", b"sig") == "no_verifier"
+@pytest.mark.parametrize("extra", [(), ("-O", "hashalg=sha256")])
+def test_release_signature_verified_without_ssh_keygen(tmp_path, monkeypatch, extra) -> None:
+    pub, sig = _sign(tmp_path, b'{"version": "9.9.9"}', extra=extra)
+    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEY", pub)
+    monkeypatch.setenv("PATH", "")  # nothing external is run
+    assert app_updater._verify_release_signature(b'{"version": "9.9.9"}', sig) == ""
+    assert app_updater._verify_release_signature(b'{"version": "9.9.8"}', sig) == "bad_signature"
+
+
+def test_release_signature_rejects_other_key_namespace_and_garbage(tmp_path, monkeypatch) -> None:
+    payload = b"{}"
+    pub, _sig = _sign(tmp_path, payload)
+    _other_pub, other_key_sig = _sign(tmp_path, payload)
+    _pub3, wrong_ns_sig = _sign(tmp_path, payload, namespace="other")
+    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEY", pub)
+    assert app_updater._verify_release_signature(payload, other_key_sig) == "bad_signature"
+    # A signature of the right key in another namespace: re-sign with the release key itself.
+    pub_ns, ns_sig = _sign(tmp_path, payload, namespace="other")
+    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEY", pub_ns)
+    assert app_updater._verify_release_signature(payload, ns_sig) == "bad_signature"
+    for garbage in (b"", b"sig", wrong_ns_sig.replace(b"SSH SIGNATURE", b"SSH SIGNATUR"), b"\xff" * 10):
+        assert app_updater._verify_release_signature(payload, garbage) == "bad_signature"
+
+
+def test_release_signature_without_libcrypto_reports_no_verifier(tmp_path, monkeypatch) -> None:
+    pub, sig = _sign(tmp_path, b"{}")
+    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEY", pub)
+    monkeypatch.setattr(app_updater, "_libcrypto", lambda: None)
+    assert app_updater._verify_release_signature(b"{}", sig) == "no_verifier"
+
+
+def test_verifier_self_test_uses_the_loaded_openssl(monkeypatch) -> None:
+    assert app_updater.verifier_self_test()
+    monkeypatch.setattr(app_updater, "_libcrypto", lambda: None)
+    assert not app_updater.verifier_self_test()
+
+
+def test_release_signature_rejects_text_after_the_armor_and_openssl_errors(tmp_path, monkeypatch) -> None:
+    pub, sig = _sign(tmp_path, b"{}")
+    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEY", pub)
+    assert app_updater._verify_release_signature(b"{}", sig + b"extra line\n") == "bad_signature"
+
+    def openssl_fails(*_args):
+        raise OSError("internal error")
+
+    monkeypatch.setattr(app_updater, "_ed25519_verify", openssl_fails)
+    assert app_updater._verify_release_signature(b"{}", sig) == "no_verifier"
+
+
+def test_libcrypto_skips_a_mapped_library_without_ed25519(monkeypatch) -> None:
+    real = app_updater._libcrypto()
+    assert real is not None
+
+    class Old:  # an OpenSSL 1.0 libcrypto: no raw Ed25519 keys
+        pass
+
+    tried: list[str] = []
+
+    def fake_cdll(name):
+        tried.append(name)
+        return Old() if name == "/old dir/libcrypto.so.1.0.0" else real
+
+    maps = "7f00-7f01 r-xp 0 08:01 1 /old dir/libcrypto.so.1.0.0\n"
+    monkeypatch.setattr(app_updater.ctypes, "CDLL", fake_cdll)
+    monkeypatch.setattr("builtins.open", lambda *a, **k: __import__("io").StringIO(maps))
+    assert app_updater._libcrypto() is real
+    assert tried[0] == "/old dir/libcrypto.so.1.0.0"

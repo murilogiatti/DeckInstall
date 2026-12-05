@@ -456,8 +456,8 @@ def maint_delete_selected(win: MainWindow) -> None:
         btn_del_anyway = box.addButton(
             tr("maint.btn_delete_anyway"), QMessageBox.ButtonRole.DestructiveRole
         )
-        box.addButton(QMessageBox.StandardButton.Cancel)
-        box.setDefaultButton(btn_backup_del)
+        btn_cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(btn_cancel)  # both other buttons delete
         box.exec()
         clicked = box.clickedButton()
         if clicked is btn_backup_del:
