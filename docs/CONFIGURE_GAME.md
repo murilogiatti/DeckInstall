@@ -17,11 +17,11 @@ Your game files, prefix and saves stay in place when you switch modes. In Standa
 
 For a managed game, pick another detected `.exe` from **Executable**. DeckInstall saves the choice immediately and automatically queues a shortcut repair when you change the executable from the game's managed Steam shortcut. Close Steam to let DeckInstall apply the queued change. To inspect the game folder, open **More options** and use **Open folder** in **Game files**.
 
-## Proton and GPU
+## Proton
 
 Choose **Default** or pin an installed Proton build. In Steam mode, Default uses Steam's Proton. In Standalone mode, Default follows the newest UMU-Proton. If an update causes trouble, click **Use previous version** under the prefix details when a previous build is available.
 
-On a PC with integrated and dedicated graphics, use the GPU setting to run the game on the dedicated card. DeckInstall sets `__NV_PRIME_RENDER_OFFLOAD` or `DRI_PRIME=1` for PRIME offload.
+There is no GPU setting. On a laptop with integrated and dedicated graphics, DirectX games run on the dedicated card on their own: DXVK and VKD3D-Proton pick it. Since 0.48.1, the old PRIME offload variables are removed from existing games the next time their launcher is updated.
 
 ## Fixes, OptiScaler and launch options
 
@@ -67,7 +67,7 @@ Before/after launch commands (pre/post launch hooks) are no longer supported: th
 
 ### Preferences for the next install
 
-When DeckInstall saves launch preferences, it remembers only the general settings for the next install: MangoHud and its display settings, the local shader cache and GPU offload. Compatibility workarounds, custom launch text and DLL overrides are excluded from the saved preferences.
+When DeckInstall saves launch preferences, it remembers only the general settings for the next install: MangoHud and its display settings and the local shader cache. Compatibility workarounds, custom launch text and DLL overrides are excluded from the saved preferences.
 
 ## Wine prefix and tools
 

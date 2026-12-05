@@ -47,7 +47,7 @@ Open the **Install game** tab. It has three steps.
 2. Check the game. Make sure the name and executable are right. If DeckInstall picked the wrong `.exe`, click **Pick an executable…**.
 3. Choose where and how it runs. Pick the mode and the disk: your internal library (`~/DeckInstall`) or a mounted microSD card or USB disk (`<disk>/DeckInstall`). Then click **Install**.
    - On `exFAT` or `NTFS` disks, game files go on the external disk and the Wine prefix stays on internal Linux storage.
-   - From your second install on, DeckInstall reuses your general preferences from last time (MangoHud, GPU/PRIME and shader cache). It never copies one game's compatibility fixes or DLL overrides to another.
+   - From your second install on, DeckInstall reuses your general preferences from last time (MangoHud and shader cache). It never copies one game's compatibility fixes or DLL overrides to another.
    - If DeckInstall already has a save snapshot or Ludusavi backup for the game, it asks whether to restore it. *No* is the default.
 
 ![Step 3: where and how the game runs](screenshots/install_step3.png)
@@ -75,7 +75,7 @@ If you installed games with Heroic, Lutris, Bottles, Hydra, UMU, old Steam short
 - Press `Ctrl+F` to search by name. The filter buttons (`All`, `Steam`, `Standalone`, `External`, `★ Favorites`) narrow the list.
 - The **List** and **Covers** buttons at the top right switch between the sortable list and Steam-style covers.
 - **Play** and **Stop** work like Steam. Closing DeckInstall never stops a running game.
-- **Configure** opens with the game's **Mode** and **Executable** at the top. Below them you can change Proton, GPU/PRIME offload, shader cache, OptiScaler, Winetricks and helper `.exe` tools. **View Last Execution Log…** is there too.
+- **Configure** opens with the game's **Mode** and **Executable** at the top. Below them you can change Proton, shader cache, OptiScaler, Winetricks and helper `.exe` tools. **View Last Execution Log…** is there too.
 - **Move to another disk…** sends a game, with its prefix and cache, to a microSD or USB library whenever you like.
 
 More in [Library and bulk actions](LIBRARY.md).

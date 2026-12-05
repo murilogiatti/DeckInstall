@@ -56,7 +56,7 @@ Run `--doctor` and look at the `sandbox / userns` check. If DeckInstall detects 
 
 1. Select the game in **Library**, click **Configure**, then click **View Last Execution Log...**. Managed games keep up to five runs under `~/.local/share/DeckInstall/logs/<game id>/`. `run.log` is the most recent and includes the start time and exit code. A Steam shortcut can also show the older `<game name>.log` file when available.
 2. If the problem started after a Proton update, try **Use previous version** in **Configure Game**.
-3. On a laptop with two GPUs, check the GPU/PRIME setting in **Configure Game**.
+3. On a laptop with two GPUs, open MangoHud (in **Configure Game**) to see which GPU the game runs on. DirectX games use the dedicated GPU on their own.
 
 ## LAN or Tailscale Save Sync cannot connect
 

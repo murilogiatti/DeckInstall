@@ -63,7 +63,6 @@ DeckInstall also detects OnlineFix, Goldberg and CODEX and sets the DLL override
 To save you clicks, a new install starts with the general preferences you used last time:
 
 - MangoHud (FPS and hardware overlay)
-- GPU/PRIME offload
 - shader cache
 
 Per-game compatibility workarounds, such as NVAPI, fsync or OpenGL switches, and DLL overrides are never carried over. They fix one specific game and could break the next one. The step 3 summary shows which options will be applied, and you can change any of them later in **Configure**.
