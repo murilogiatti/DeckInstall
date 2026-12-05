@@ -29,7 +29,7 @@ from .extractor import (
     run_windows_installer,
     sanitize_folder_name,
 )
-from .fsutil import CopyCancelledError
+from .fsutil import CopyCancelledError, folder_keys
 from .i18n import tr
 from .library import Library
 from .runtime_manager import (
@@ -301,17 +301,22 @@ class ScanWorker(QThread):
         scan_fn: Callable[..., list[DetectedGame]] | None = None,
         *,
         roots_fn: Callable[[Callable[[], bool], float], list[Path]] | None = None,
+        prepare: Callable[[Callable[[], bool]], None] | None = None,
     ) -> None:
         super().__init__()
         self.roots = roots
         self._scan_fn = scan_fn
         self._roots_fn = roots_fn
+        self._prepare = prepare
         self.partial = False
         self.scanned_root_count: int | None = None
+        self.game_keys: dict[Path, str] = {}
 
     def run(self) -> None:
         try:
             fn = self._scan_fn or scan_all_games
+            if self._prepare is not None and not self.isInterruptionRequested():
+                self._prepare(self.isInterruptionRequested)
             deadline = time.monotonic() + DEFAULT_TOTAL_SCAN_TIMEOUT_S
             roots = (
                 self._roots_fn(self.isInterruptionRequested, deadline)
@@ -335,6 +340,10 @@ class ScanWorker(QThread):
                 )
             else:
                 games = fn(roots=roots, should_stop=self.isInterruptionRequested)
+            if self.isInterruptionRequested():
+                games = []
+            if games:
+                self.game_keys = folder_keys(game.root_dir for game in games)
             self.finished_scan.emit(games)
         except Exception:
             logging.exception("ScanWorker failed")

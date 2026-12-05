@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFormLayout,
     QFrame,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -32,6 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __app_name__
+from ..fsutil import is_within
 from ..i18n import tr
 from ..launch_presets import parse_presets, proton_kind
 from ..launcher_scan import ExternalLauncherGame
@@ -49,7 +52,7 @@ from ..runtime_manager import (
     list_installed_compat_tools,
     resolve_game_prefix,
 )
-from ..scanner import scan_game_folder
+from ..scanner import mounted_disks, scan_game_folder
 from ..standalone import (
     StandaloneGame,
     change_standalone_exe,
@@ -120,6 +123,7 @@ def open_scan_folders_dialog(win: MainWindow) -> None:
     removed_defaults = set(win._scan_folder_set("scan_folders/removed_defaults"))
 
     def _add_entry(kind: str, path_str: str, enabled: bool) -> QTableWidgetItem:
+        signals_blocked = folder_list.blockSignals(True)
         was_sorting = folder_list.isSortingEnabled()
         folder_list.setSortingEnabled(False)
         row = folder_list.rowCount()
@@ -136,6 +140,7 @@ def open_scan_folders_dialog(win: MainWindow) -> None:
         item.setData(Qt.ItemDataRole.UserRole, (kind, path_str))
         folder_list.setItem(row, 0, item)
         folder_list.setSortingEnabled(was_sorting)
+        folder_list.blockSignals(signals_blocked)
         return item
 
     def _populate() -> None:
@@ -143,9 +148,7 @@ def open_scan_folders_dialog(win: MainWindow) -> None:
         folder_list.setRowCount(0)
         default_entries, custom_entries = win._load_scan_folders()
         for path, enabled in default_entries:
-            item = _add_entry("default", str(path), enabled)
-            if path == Path.home():
-                item.setText(tr("scan_folders.home_entry", path=str(path)))
+            _add_entry("default", str(path), enabled)
         for entry in custom_entries:
             _add_entry("custom", str(entry["path"]), bool(entry.get("enabled", True)))
         folder_list.blockSignals(False)
@@ -173,24 +176,24 @@ def open_scan_folders_dialog(win: MainWindow) -> None:
 
     folder_list.currentCellChanged.connect(lambda *_args: _update_remove_state())
 
+    def _add_folder(chosen: Path) -> None:
+        for row in range(folder_list.rowCount()):
+            item = folder_list.item(row, 0)
+            if item is None:
+                continue
+            _, path = item.data(Qt.ItemDataRole.UserRole)
+            if is_within(chosen, Path(path).expanduser()) and is_within(Path(path).expanduser(), chosen):
+                item.setCheckState(Qt.CheckState.Checked)
+                folder_list.selectRow(folder_list.row(item))
+                return
+        item = _add_entry("custom", str(chosen), True)
+        folder_list.selectRow(folder_list.row(item))
+        _apply()
+
     def _on_add_folder() -> None:
         def _picked(chosen: str) -> None:
-            if not chosen or not dlg_alive_sf():
-                return
-            chosen_str = str(Path(chosen))
-            for i in range(folder_list.rowCount()):
-                existing = folder_list.item(i, 0)
-                if existing is None:
-                    continue
-                data = existing.data(Qt.ItemDataRole.UserRole)
-                if isinstance(data, tuple) and data[1] == chosen_str:
-                    folder_list.selectRow(i)
-                    return
-            item = _add_entry("custom", chosen_str, True)
-            found_row = folder_list.row(item)
-            if found_row >= 0:
-                folder_list.selectRow(found_row)
-            _apply()
+            if chosen and dlg_alive_sf():
+                _add_folder(Path(chosen))
 
         _pick_dir_async(dlg, tr("scan_folders.pick_title"), Path.home(), _picked)
 
@@ -209,7 +212,7 @@ def open_scan_folders_dialog(win: MainWindow) -> None:
             _apply()
             _update_remove_state()
 
-    # Changes are saved right away but the (slow) library rescan runs once, on close.
+    # Save edits as they happen and rescan once on close.
     dirty = [False]
 
     def _on_restore_defaults() -> None:
@@ -219,6 +222,7 @@ def open_scan_folders_dialog(win: MainWindow) -> None:
         win._save_scan_folders([], win._load_scan_folders()[1], [])
         _populate()
         _update_remove_state()
+        _populate_disks()
         dirty[0] = True
 
     btn_add.clicked.connect(_on_add_folder)
@@ -245,8 +249,76 @@ def open_scan_folders_dialog(win: MainWindow) -> None:
             elif kind == "custom":
                 new_custom.append({"path": str(p_str), "enabled": checked})
         win._save_scan_folders(new_disabled, new_custom, sorted(removed_defaults))
+        _populate_disks()
         dirty[0] = True
 
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    sections = QWidget()
+    sections_layout = QVBoxLayout(sections)
+    disks_group = QGroupBox(tr("scan_folders.connected_disks"))
+    decisions_group = QGroupBox(tr("scan_folders.decisions"))
+    disks_layout = QVBoxLayout(disks_group)
+    decisions_layout = QVBoxLayout(decisions_group)
+    sections_layout.addWidget(disks_group)
+    sections_layout.addWidget(decisions_group)
+    sections_layout.addStretch()
+    scroll.setWidget(sections)
+    lay.addWidget(scroll, 1)
+
+    disks = mounted_disks()
+
+    def _clear_rows(layout: QVBoxLayout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            if item is not None and (widget := item.widget()) is not None:
+                widget.hide()
+                widget.deleteLater()
+
+    def _action_row(layout: QVBoxLayout, text: str, action: str, callback: Callable[[], None]) -> None:
+        row = QWidget()
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        label = QLabel(text)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        btn = QPushButton(action)
+        btn.setAccessibleName(f"{action} · {text}")
+        btn.clicked.connect(callback)
+        row_layout.addWidget(label, 1)
+        row_layout.addWidget(btn)
+        layout.addWidget(row)
+
+    def _populate_disks() -> None:
+        _clear_rows(disks_layout)
+        roots = win._enabled_scan_roots()
+        for disk in disks:
+            if not any(is_within(disk, root) for root in roots):
+                _action_row(disks_layout, str(disk), tr("scan_folders.add_disk"), partial(_add_folder, disk))
+        disks_group.setVisible(disks_layout.count() > 0)
+        scroll.setVisible(disks_layout.count() + decisions_layout.count() > 0)
+
+    def _undo(key: str) -> None:
+        win._set_scan_decision(key, None)
+        _populate_decisions()
+
+    def _populate_decisions() -> None:
+        _clear_rows(decisions_layout)
+        decisions, paths = win._load_scan_decisions()
+        labels = {
+            "game": tr("scan_folders.decision_game"),
+            "not_game": tr("scan_folders.decision_not_game"),
+            "ignore": tr("scan_folders.decision_ignore"),
+        }
+        for key in sorted(decisions, key=lambda k: (paths.get(k) or k).casefold()):
+            decision = labels[decisions[key]]
+            text = f"{paths.get(key, key)} · {decision}"
+            _action_row(decisions_layout, text, tr("scan_folders.undo"), partial(_undo, key))
+        decisions_group.setVisible(decisions_layout.count() > 0)
+        scroll.setVisible(disks_layout.count() + decisions_layout.count() > 0)
+
+    _populate_disks()
+    _populate_decisions()
     folder_list.itemChanged.connect(lambda _item: _apply())
     buttons.rejected.connect(dlg.accept)
     lay.addWidget(buttons)

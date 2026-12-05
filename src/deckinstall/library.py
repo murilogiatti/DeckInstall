@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .fsutil import atomic_write_text, file_lock, is_within
+from .fsutil import atomic_write_text, file_lock, is_within, unescape_mount
 from .manifest import new_uid, now_iso
 
 LIBRARY_DIRNAME = "DeckInstall"
@@ -78,19 +78,6 @@ def registry_path() -> Path:
     return base / "DeckInstall" / "libraries.json"
 
 
-def _unescape_mount(field: str) -> str:
-    out: list[str] = []
-    i = 0
-    while i < len(field):
-        if field[i] == "\\" and i + 3 < len(field) and field[i + 1 : i + 4].isdigit():
-            out.append(chr(int(field[i + 1 : i + 4], 8)))
-            i += 4
-        else:
-            out.append(field[i])
-            i += 1
-    return "".join(out)
-
-
 def read_mount_table(mounts_file: Path = Path("/proc/self/mounts")) -> list[tuple[Path, str]]:
     """Return (mount point, fs type) pairs from the kernel mount table."""
     try:
@@ -101,7 +88,7 @@ def read_mount_table(mounts_file: Path = Path("/proc/self/mounts")) -> list[tupl
     for line in text.splitlines():
         parts = line.split()
         if len(parts) >= 3:
-            table.append((Path(_unescape_mount(parts[1])), parts[2]))
+            table.append((Path(unescape_mount(parts[1])), parts[2]))
     return table
 
 

@@ -923,7 +923,7 @@ class CoreTests(unittest.TestCase):
         import tarfile
 
         from deckinstall.artwork import _is_valid_image_bytes, _validate_appid, fetch_header_preview
-        from deckinstall.scanner import default_scan_roots
+        from deckinstall.scanner import legacy_scan_roots
         from deckinstall.steam_paths import _proton_version_key
         from deckinstall.steam_vdf import (
             _iter_prefix_save_pairs,
@@ -961,7 +961,7 @@ class CoreTests(unittest.TestCase):
             (media_mnt / "Games").mkdir(parents=True)
             mountinfo = f"40 30 179:1 / {media_mnt} rw - exfat /dev/mmcblk0p1 rw\n"
             with mock.patch("deckinstall.scanner._read_mountinfo", return_value=mountinfo):
-                roots = default_scan_roots()
+                roots = legacy_scan_roots()
             self.assertIn(media_mnt / "Games", roots)
             self.assertNotIn(media_mnt / "steamapps", roots)
 

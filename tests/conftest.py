@@ -51,7 +51,7 @@ def _isolated_libraries(tmp_path_factory: pytest.TempPathFactory, monkeypatch: p
     monkeypatch.setattr(library, "INTERNAL_ROOT", base / "DeckInstall")
     monkeypatch.setattr(library, "registry_path", lambda: base / "data" / "libraries.json")
     monkeypatch.setattr(library, "default_mount_search_roots", lambda: [])
-    # Never see the real mounted disks (default_scan_roots reads mountinfo through this seam).
+    # Never see the real mounted disks (legacy_scan_roots reads mountinfo through this seam).
     monkeypatch.setattr(scanner, "_read_mountinfo", lambda: "")
     legacy_games = base / "home" / "Games"
     for attr, value in (

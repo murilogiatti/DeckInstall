@@ -64,7 +64,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import __app_name__, __version__, classify, library_extras, vdf_queue
+from . import __app_name__, __version__, classify, library_extras, scanner, vdf_queue
 from .app_updater import (
     AppUpdateInfo,
     relaunch_appimage,
@@ -77,6 +77,7 @@ from .external_actions import (
     create_steam_shortcut_from_external,
     load_external_launch_presets,
 )
+from .fsutil import folder_keys, is_within, mount_sources
 from .i18n import LOCALES_DIR, set_language, tr
 from .launch_presets import active_flags, apply_presets, parse_presets, turned_off_defaults
 from .launcher_scan import ExternalLauncherGame, scan_external_launcher_games
@@ -116,11 +117,13 @@ from .runtime_manager import (
 from .save_sync import auto_snapshot
 from .scanner import (
     DetectedGame,
-    default_scan_roots,
+    default_scan_folders,
     is_native_linux_exe,
     is_proton_exe,
+    mounted_disks,
     scan_all_games,
     scan_game_folder,
+    scan_legacy_games,
 )
 from .standalone import (
     StandaloneGame,
@@ -322,6 +325,8 @@ class MainWindow(QMainWindow):
     extract_log: QTextEdit
     extract_progress: QProgressBar
     extract_src: QLineEdit
+    btn_scan_classify: QPushButton
+    btn_scan_ignore: QPushButton
     games_list: QTableWidget
     lang_combo: QComboBox
     lbl_add_presets: QLabel
@@ -464,6 +469,8 @@ class MainWindow(QMainWindow):
         self._extract_worker: ExtractWorker | None = None
         self._scan_worker: ScanWorker | None = None
         self._initial_scan_pending = True
+        self._scan_migrating = False
+        self._scan_game_keys: dict[Path, str] = {}
         self._library_size_worker: SteamOpWorker | None = None
         self._play = PlayMonitor(self)
         self._play.changed.connect(self._on_play_changed)
@@ -1049,6 +1056,7 @@ class MainWindow(QMainWindow):
         """Poll removable disks without waiting on their filesystems in the UI."""
         self._mount_poll_worker: SteamOpWorker | None = None
         self._known_mounted_disks: frozenset[Path] | None = None
+        self._known_scan_disks: set[str] = set()
         self._known_external_libraries: frozenset[tuple[Path, str]] | None = None
         self._mount_poll_timer = QTimer(self)
         self._mount_poll_timer.setInterval(5000)
@@ -1084,15 +1092,25 @@ class MainWindow(QMainWindow):
                     libraries.add((root, str(data["id"])))
             current_disks = frozenset(mounts)
             current_libs = frozenset(libraries)
+            scan_disks: dict[str, Path] = {}
+            if not self._smoke:
+                mountinfo = scanner._read_mountinfo()
+                disks = mounted_disks(mountinfo)
+                if disks:
+                    scan_disks = {key: disk for disk, key in folder_keys(disks, mountinfo).items()}
             if (current_disks, current_libs) == (previous_disks, previous_libs):
-                return None
+                return scan_disks, None
             libs = discover_libraries(roots, mount_points=mounts)
-            return current_disks, current_libs, libs, empty_disks, list_unavailable_games(libs)
+            return scan_disks, (current_disks, current_libs, libs, empty_disks, list_unavailable_games(libs))
 
         def _apply(result: Any) -> None:
             if result is None or self._closing_pending or self._closed or self._steam_busy:
                 return
-            disks, libraries, libs, empty_disks, unavailable = result
+            scan_disks, library_snapshot = result
+            self._notify_new_scan_disks(scan_disks)
+            if library_snapshot is None:
+                return
+            disks, libraries, libs, empty_disks, unavailable = library_snapshot
             self._known_mounted_disks = disks
             self._known_external_libraries = libraries
             self._show_libraries(libs, empty_disks, unavailable)
@@ -1120,6 +1138,34 @@ class MainWindow(QMainWindow):
         worker.finished_ok.connect(_apply)
         worker.finished.connect(_finished)
         worker.start()
+
+    def _notify_new_scan_disks(self, disks: dict[str, Path]) -> None:
+        if self._smoke:
+            return
+        connected = disks.keys() - self._known_scan_disks
+        self._known_scan_disks = set(disks)
+        if not connected:
+            return
+        key = "scan_folders/notified_disks"
+        notified = self._scan_folder_set(key)
+        roots = self._enabled_scan_roots()
+        new = {
+            disk_key: disks[disk_key] for disk_key in sorted(connected - notified)
+            if not any(is_within(disks[disk_key], root) for root in roots)
+        }
+        if new:
+            self.settings.setValue(key, json.dumps(sorted(notified | new.keys())))
+            self.settings.sync()
+            notices = [tr("scan_folders.disk_notice", name=disk.name) for disk in new.values()]
+            self._notify_scan_folders("\n".join(notices))
+
+    def _notify_scan_folders(self, text: str) -> None:
+        if self._closing_pending or self._closed:
+            return
+        if _dialog_parent(self) is not self:
+            QTimer.singleShot(250, self, lambda: self._notify_scan_folders(text))
+            return
+        self.notify(text, "info")
 
     def _check_standalone_runtime_online(self, *, require_umu: bool = True) -> bool:
         """Ask whether to proceed when a required runtime is missing and connectivity is unknown."""
@@ -1751,44 +1797,35 @@ class MainWindow(QMainWindow):
         self._probe_install_source(lambda: scan_game_folder(target), _ready)
 
     def _load_scan_folders(self) -> tuple[list[tuple[Path, bool]], list[dict[str, object]]]:
-        """Return (default_entries, custom_entries) from QSettings."""
-        raw_custom = self.settings.value("scan_folders/custom", "[]")
-        if isinstance(raw_custom, str):
-            try:
-                custom_parsed = json.loads(raw_custom)
-            except Exception:
-                custom_parsed = []
-        elif isinstance(raw_custom, (list, tuple)):
-            custom_parsed = list(raw_custom)
-        else:
-            custom_parsed = []
-
-        custom_entries: list[dict[str, object]] = []
-        seen_custom: set[str] = set()
-        for item in custom_parsed:
-            if isinstance(item, dict) and item.get("path"):
-                p_str = str(item["path"])
-                if p_str not in seen_custom:
-                    seen_custom.add(p_str)
-                    custom_entries.append(
-                        {"path": p_str, "enabled": bool(item.get("enabled", True))}
-                    )
-
+        """Return the current default and custom scan folders."""
         disabled = self._scan_folder_set("scan_folders/disabled_defaults")
         removed = self._scan_folder_set("scan_folders/removed_defaults")
-        # Defaults (recomputed on every load): the home folder and every mounted card/disk.
-        defaults = [
-            (p, str(p) not in disabled) for p in (Path.home(), *default_scan_roots()) if str(p) not in removed
-        ]
-        return defaults, custom_entries
+        defaults = [(p, str(p) not in disabled) for p in default_scan_folders() if str(p) not in removed]
+
+        custom = self._scan_folder_json("scan_folders/custom", [])
+        entries: list[dict[str, object]] = []
+        seen: set[str] = set()
+        if isinstance(custom, (list, tuple)):
+            for item in custom:
+                if isinstance(item, dict) and item.get("path"):
+                    path = str(item["path"])
+                    if path not in seen:
+                        seen.add(path)
+                        entries.append({"path": path, "enabled": bool(item.get("enabled", True))})
+        return defaults, entries
+
+    def _scan_folder_json(self, key: str, default: Any) -> Any:
+        raw = self.settings.value(key)
+        if isinstance(raw, str):
+            try:
+                return json.loads(raw)
+            except ValueError:
+                return default
+        return raw if raw is not None else default
 
     def _scan_folder_set(self, key: str) -> set[str]:
-        raw = self.settings.value(key, "[]")
-        try:
-            data = json.loads(raw) if isinstance(raw, str) else []
-        except Exception:
-            data = []
-        return {str(x) for x in data} if isinstance(data, list) else set()
+        data = self._scan_folder_json(key, [])
+        return {str(x) for x in data} if isinstance(data, (list, tuple)) else set()
 
     def _save_scan_folders(
         self,
@@ -1807,38 +1844,68 @@ class MainWindow(QMainWindow):
     def _enabled_scan_roots(
         self,
         *,
-        should_stop: Callable[[], bool] | None = None,
-        deadline: float | None = None,
-        disabled: set[str] | None = None,
-        removed: set[str] | None = None,
-        custom_entries: list[dict[str, object]] | None = None,
+        folders: tuple[list[tuple[Path, bool]], list[dict[str, object]]] | None = None,
     ) -> list[Path]:
-        """Return deduplicated list of enabled scan root Paths."""
-        if disabled is None or removed is None or custom_entries is None:
-            defaults, custom_entries = self._load_scan_folders()
-        else:
-            defaults = [
-                (p, str(p) not in disabled)
-                for p in (Path.home(), *default_scan_roots(should_stop=should_stop, deadline=deadline))
-                if str(p) not in removed
-            ]
-        roots: list[Path] = []
-        seen: set[Path] = set()
-        candidates: list[Path] = [p for p, enabled in defaults if enabled]
-        for entry in custom_entries:
-            if entry.get("enabled", True):
-                p = Path(str(entry["path"])).expanduser()
-                if p.is_dir():
-                    candidates.append(p)
-        for p in candidates:
+        """Return deduplicated enabled directories."""
+        defaults, custom = self._load_scan_folders() if folders is None else folders
+        candidates = [p for p, enabled in defaults if enabled]
+        candidates.extend(Path(str(e["path"])).expanduser() for e in custom if e.get("enabled", True))
+        roots: dict[Path, Path] = {}
+        for path in candidates:
             try:
-                res = p.resolve()
-            except OSError:
-                res = p
-            if res not in seen:
-                seen.add(res)
-                roots.append(p)
-        return roots
+                if path.is_dir():
+                    roots.setdefault(path.resolve(), path)
+            except (OSError, RuntimeError):
+                continue
+        return list(roots.values())
+
+    def _migrated_scan_folders(
+        self,
+        custom: list[dict[str, object]],
+        excluded: set[str],
+        should_stop: Callable[[], bool],
+    ) -> list[dict[str, object]]:
+        home = Path.home().resolve()
+        mounts = [mount for mount in mount_sources(scanner._read_mountinfo()) if home in mount.parents]
+        legacy = scan_legacy_games(should_stop)
+        if should_stop():
+            return []
+        origins = [entry.root_dir for entry in legacy if entry.looks_like_game]
+        for game in list_standalone_games():
+            if should_stop():
+                return []
+            source = game.meta.get("source")
+            origin = source.get("origin") if isinstance(source, dict) else None
+            if isinstance(origin, str):
+                try:
+                    origin_path = Path(origin).expanduser()
+                except RuntimeError:
+                    continue
+                if origin_path.is_absolute():
+                    origins.append(origin_path)
+        seen = {p.resolve() for p in default_scan_folders()}
+        for raw in excluded | {str(entry["path"]) for entry in custom}:
+            try:
+                seen.add(Path(raw).expanduser().resolve())
+            except (OSError, RuntimeError):
+                continue
+        added: list[dict[str, object]] = []
+        for origin in sorted(set(origins)):
+            if should_stop():
+                return []
+            try:
+                resolved = origin.resolve()
+                parent = resolved.parent
+                if (
+                    home not in parent.parents or parent in seen or not parent.is_dir()
+                    or any(resolved.is_relative_to(mount) for mount in mounts)
+                ):
+                    continue
+            except (OSError, RuntimeError):
+                continue
+            seen.add(parent)
+            added.append({"path": str(parent), "enabled": True})
+        return added
 
     def _update_scan_folders_label(self, *, count: int | None = None, partial: bool = False) -> None:
         """Update the muted active scan folder count label."""
@@ -1855,38 +1922,48 @@ class MainWindow(QMainWindow):
 
     def _refresh_games(self, *, on_done: Callable[[], None] | None = None) -> None:
         self._initial_scan_pending = False
+        if self._scan_migrating and self._scan_worker is not None:
+            if on_done is not None:
+                self._scan_worker.finished.connect(on_done)
+            return
         self.btn_scan_folders.setEnabled(False)
+        migrated: list[dict[str, object]] | None = None
         if self._smoke:
             worker = ScanWorker(roots=[], scan_fn=scan_all_games)
         else:
-            raw_custom = self.settings.value("scan_folders/custom", "[]")
-            try:
-                parsed_custom = json.loads(raw_custom) if isinstance(raw_custom, str) else []
-            except Exception:
-                parsed_custom = []
-            custom_entries: list[dict[str, object]] = [
-                {"path": str(item["path"]), "enabled": bool(item.get("enabled", True))}
-                for item in parsed_custom
-                if isinstance(item, dict) and item.get("path")
-            ] if isinstance(parsed_custom, list) else []
-            disabled = self._scan_folder_set("scan_folders/disabled_defaults")
-            removed = self._scan_folder_set("scan_folders/removed_defaults")
+            defaults, custom = self._load_scan_folders()
+            self._scan_migrating = _setting_int(self.settings, "scan_folders/version") < 2
+            excluded = self._scan_folder_set("scan_folders/disabled_defaults")
+            excluded |= self._scan_folder_set("scan_folders/removed_defaults")
+
+            def _prepare(stop: Callable[[], bool]) -> None:
+                nonlocal migrated
+                added = self._migrated_scan_folders(custom, excluded, stop)
+                if not stop():
+                    migrated = [*custom, *added]
+
             worker = ScanWorker(
-                roots=None,
                 scan_fn=scan_all_games,
-                roots_fn=lambda stop, deadline: self._enabled_scan_roots(
-                    should_stop=stop,
-                    deadline=deadline,
-                    disabled=disabled,
-                    removed=removed,
-                    custom_entries=custom_entries,
+                prepare=_prepare if self._scan_migrating else None,
+                roots_fn=lambda _stop, _deadline: self._enabled_scan_roots(
+                    folders=(defaults, custom if migrated is None else migrated),
                 ),
             )
         self._scan_worker = worker
         self._track_worker(worker)
-        worker.finished_scan.connect(
-            lambda games, w=worker: self._on_games_scanned(w, games)
-        )
+
+        def _finished_scan(games: list[DetectedGame]) -> None:
+            if worker is not self._scan_worker or self._closing_pending or self._closed:
+                return
+            self._scan_migrating = False
+            if migrated is not None:
+                self.settings.setValue("scan_folders/custom", json.dumps(migrated))
+                self.settings.setValue("scan_folders/version", 2)
+                self.settings.sync()
+                self._notify_scan_folders(tr("scan_folders.migrated"))
+            self._on_games_scanned(worker, games)
+
+        worker.finished_scan.connect(_finished_scan)
         if on_done is not None:
             worker.finished.connect(on_done)
         worker.start(QThread.Priority.LowestPriority)
@@ -1898,44 +1975,111 @@ class MainWindow(QMainWindow):
         if worker.scanned_root_count is not None:
             self._update_scan_folders_label(count=worker.scanned_root_count, partial=worker.partial)
         self._all_detected_games = games
+        self._scan_game_keys = worker.game_keys
+        decisions, paths = self._load_scan_decisions()
+        seen = {key: str(path) for path, key in self._scan_game_keys.items() if key in decisions}
+        if any(paths.get(key) != path for key, path in seen.items()):
+            self.settings.setValue("scan_folders/decision_paths", json.dumps(paths | seen))
+            self.settings.sync()
+        self._show_detected_games()
+
+    def _load_scan_decisions(self) -> tuple[dict[str, str], dict[str, str]]:
+        decisions = self._scan_folder_json("scan_folders/decisions", {})
+        paths = self._scan_folder_json("scan_folders/decision_paths", {})
+        return (
+            {
+                key: value for key, value in decisions.items()
+                if value in ("game", "not_game", "ignore")
+            } if isinstance(decisions, dict) else {},
+            {key: str(value) for key, value in paths.items()} if isinstance(paths, dict) else {},
+        )
+
+    def _set_scan_decision(self, key: str, decision: str | None, path: Path | None = None) -> None:
+        decisions, paths = self._load_scan_decisions()
+        if decision is None:
+            decisions.pop(key, None)
+            paths.pop(key, None)
+        else:
+            decisions[key] = decision
+            if path is not None:
+                paths[key] = str(path)
+        self.settings.setValue("scan_folders/decisions", json.dumps(decisions))
+        self.settings.setValue("scan_folders/decision_paths", json.dumps(paths))
+        self.settings.sync()
+        self._show_detected_games()
+
+    def _decide_selected_game(self, *, ignore: bool = False) -> None:
+        game = self._selected_detected_game(self.games_list.currentRow())
+        if game is not None:
+            decision = "ignore" if ignore else ("not_game" if game.looks_like_game else "game")
+            self._set_scan_decision(self._scan_game_keys[game.root_dir], decision, game.root_dir)
+
+    def _show_detected_games(self) -> None:
+        """Display scan results with the user's current folder decisions."""
+        selected = self._selected_detected_game(self.games_list.currentRow())
+        decisions, _ = self._load_scan_decisions()
+        games: list[DetectedGame] = []
+        for game in getattr(self, "_all_detected_games", []):
+            decision = decisions.get(self._scan_game_keys[game.root_dir])
+            if decision == "ignore":
+                continue
+            if decision in ("game", "not_game"):
+                game = replace(game, looks_like_game=decision == "game", reason=tr("add.marked_by_you"))
+            games.append(game)
         others = sum(1 for g in games if not g.looks_like_game)
         self.chk_show_other_programs.setText(tr("add.show_other_programs", count=others))
         self.chk_show_other_programs.setVisible(others > 0)
-        self._show_detected_games()
-
-    def _show_detected_games(self) -> None:
-        """The detected games, plus the other programs found when their box is ticked."""
         show_all = self.chk_show_other_programs.isChecked()
-        self._detected_games = [
-            g for g in getattr(self, "_all_detected_games", []) if show_all or g.looks_like_game
-        ]
+        self._detected_games = [g for g in games if show_all or g.looks_like_game]
+        self.games_list.blockSignals(True)
         self.games_list.setSortingEnabled(False)
         self.games_list.clearSpans()
         self.games_list.setRowCount(0)
-        if not self._detected_games:
-            self.games_list.setRowCount(1)
-            self.games_list.setSpan(0, 0, 1, 2)
-            empty_item = QTableWidgetItem(tr("add.no_games_detected"))
-            empty_item.setFlags(Qt.ItemFlag.NoItemFlags)
-            self.games_list.setItem(0, 0, empty_item)
-            return
+        selected_item = None
         for row, g in enumerate(self._detected_games):
             tag = f" [AppID {g.steam_appid}]" if g.steam_appid else ""
             self.games_list.insertRow(row)
             name_item = QTableWidgetItem(f"{g.name}{tag}")
             name_item.setData(Qt.ItemDataRole.UserRole, row)
-            folder_item = QTableWidgetItem(str(g.primary_exe.parent))
             self.games_list.setItem(row, 0, name_item)
-            self.games_list.setItem(row, 1, folder_item)
-        self.games_list.setSortingEnabled(True)
+            self.games_list.setItem(row, 1, QTableWidgetItem(str(g.primary_exe.parent)))
+            self.games_list.setItem(row, 2, QTableWidgetItem(g.reason))
+            if selected is not None and g.root_dir == selected.root_dir:
+                selected_item = name_item
+        if self._detected_games:
+            self.games_list.setSortingEnabled(True)
+            if selected_item is not None:
+                self.games_list.setCurrentItem(selected_item)
+        else:
+            self.games_list.setRowCount(1)
+            self.games_list.setSpan(0, 0, 1, self.games_list.columnCount())
+            empty_item = QTableWidgetItem(tr("add.no_games_detected"))
+            empty_item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.games_list.setItem(0, 0, empty_item)
+        self.games_list.blockSignals(False)
+        self._update_scan_decision_buttons(self._selected_detected_game(self.games_list.currentRow()))
 
-    def _on_game_selected(self, row: int) -> None:
-        if row < 0:
-            return
-        item = self.games_list.item(row, 0)
+    def _selected_detected_game(self, row: int) -> DetectedGame | None:
+        item = self.games_list.item(row, 0) if row >= 0 else None
         game_index = item.data(Qt.ItemDataRole.UserRole) if item else None
         if isinstance(game_index, int) and 0 <= game_index < len(self._detected_games):
-            self._populate_game_form(self._detected_games[game_index])
+            return self._detected_games[game_index]
+        return None
+
+    def _update_scan_decision_buttons(self, game: DetectedGame | None) -> None:
+        self.btn_scan_classify.setEnabled(game is not None)
+        self.btn_scan_ignore.setEnabled(game is not None)
+        if game is not None and not game.looks_like_game:
+            label = tr("scan_folders.game")
+        else:
+            label = tr("scan_folders.not_game")
+        self.btn_scan_classify.setText(label)
+
+    def _on_game_selected(self, row: int) -> None:
+        game = self._selected_detected_game(row)
+        self._update_scan_decision_buttons(game)
+        if game is not None:
+            self._populate_game_form(game)
 
     _INHERITED_LAUNCH_KEYS = frozenset({
         "mangohud",

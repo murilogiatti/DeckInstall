@@ -123,8 +123,8 @@ def test_detect_game_tech_respects_entry_budget(tmp_path: Path, monkeypatch) -> 
     assert counts["entries"] <= 50 + 50 // 4 + 5
 
 
-def test_mounted_steam_library_game_is_found(tmp_path: Path, monkeypatch) -> None:
-    """A mounted disk with SteamLibrary/steamapps/common/Jogo/Jogo.exe is discovered."""
+def test_legacy_scan_finds_mounted_steam_library_game(tmp_path: Path, monkeypatch) -> None:
+    """Migration can find a game in a mounted Steam library."""
     from deckinstall import scanner
 
     disk = tmp_path / "ext_disk"
@@ -134,10 +134,10 @@ def test_mounted_steam_library_game_is_found(tmp_path: Path, monkeypatch) -> Non
     (game_dir / "UnityPlayer.dll").write_bytes(b"MZ")
 
     monkeypatch.setattr(scanner, "mounted_disks", lambda: [disk])
-    roots = scanner.default_scan_roots()
+    roots = scanner.legacy_scan_roots()
     assert (disk / "SteamLibrary" / "steamapps" / "common") in roots
 
-    games = scanner.scan_all_games(roots=roots, root_timeout_s=5.0, total_timeout_s=5.0)
+    games = scanner.scan_legacy_games(lambda: False)
     assert any(g.name == "Jogo" and g.looks_like_game for g in games)
 
 

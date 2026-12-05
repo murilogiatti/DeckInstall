@@ -170,18 +170,18 @@ def build_add_page(win: MainWindow) -> QWidget:
     scan_row.addWidget(win.btn_adopt_games)
     list_layout.addLayout(scan_row)
 
-    win.games_list = QTableWidget(1, 2)
+    win.games_list = QTableWidget(1, 3)
     win.games_list.setAccessibleName(tr("install.detected_title"))
     win.games_list.setAccessibleDescription(tr("install.detected_desc"))
     win.games_list.setHorizontalHeaderLabels(
-        [tr("add.detected_name_column"), tr("add.detected_folder_column")]
+        [tr("add.detected_name_column"), tr("add.detected_folder_column"), tr("add.detected_reason_column")]
     )
     win.games_list.verticalHeader().setVisible(False)
     win.games_list.setMinimumHeight(120)
     win.games_list.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
     win.games_list.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     win.games_list.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-    win.games_list.setSpan(0, 0, 1, 2)
+    win.games_list.setSpan(0, 0, 1, 3)
     games_loading = QTableWidgetItem(tr("library.loading"))
     games_loading.setFlags(Qt.ItemFlag.ItemIsEnabled)
     win.games_list.setItem(0, 0, games_loading)
@@ -192,7 +192,9 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.games_list.horizontalHeader().setSectionResizeMode(
         1, QHeaderView.ResizeMode.Stretch
     )
-    win.games_list.horizontalHeader().setStretchLastSection(True)
+    win.games_list.horizontalHeader().setSectionResizeMode(
+        2, QHeaderView.ResizeMode.ResizeToContents
+    )
     win.games_list.horizontalHeader().setSectionsClickable(True)
     win.games_list.currentCellChanged.connect(
         lambda row, _column, _previous_row, _previous_column: win._on_game_selected(row)
@@ -202,7 +204,18 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.chk_show_other_programs = QCheckBox()
     win.chk_show_other_programs.setVisible(False)
     win.chk_show_other_programs.toggled.connect(lambda _on: win._show_detected_games())
-    list_layout.addWidget(win.chk_show_other_programs)
+    decisions_row = QHBoxLayout()
+    decisions_row.addWidget(win.chk_show_other_programs)
+    decisions_row.addStretch()
+    win.btn_scan_classify = QPushButton(tr("scan_folders.not_game"))
+    win.btn_scan_classify.setEnabled(False)
+    win.btn_scan_classify.clicked.connect(lambda: win._decide_selected_game())
+    decisions_row.addWidget(win.btn_scan_classify)
+    win.btn_scan_ignore = QPushButton(tr("scan_folders.ignore"))
+    win.btn_scan_ignore.setEnabled(False)
+    win.btn_scan_ignore.clicked.connect(lambda: win._decide_selected_game(ignore=True))
+    decisions_row.addWidget(win.btn_scan_ignore)
+    list_layout.addLayout(decisions_row)
 
     # Step 2 (Game): which folder and exe, its name, the Steam match and the cover preview.
     cfg_split = QSplitter(Qt.Orientation.Horizontal)

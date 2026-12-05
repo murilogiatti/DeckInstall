@@ -1,4 +1,4 @@
-"""The default game search walks the home folder down to each game folder, skipping heavy folders."""
+"""Explicit and legacy home searches walk down to game folders, skipping heavy folders."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ def _exe(path: Path) -> None:
 
 
 def test_home_walk_finds_games_at_any_depth_and_skips_heavy_folders(tmp_path: Path) -> None:
-    home = tmp_path / "deck"
-    _exe(home / "games" / "takeover" / "Game.exe")  # the example from the request
+    home = tmp_path / "alex"
+    _exe(home / "games" / "Adventure" / "Game.exe")
     _exe(home / "Downloads" / "setup_tool.exe")  # a loose installer in a container is not a game
     _exe(home / "Downloads" / "Hades" / "Hades.exe")
     _exe(home / "Solo" / "Solo.exe")  # one level down
@@ -37,23 +37,28 @@ def test_home_walk_finds_games_at_any_depth_and_skips_heavy_folders(tmp_path: Pa
 
     found = scanner.find_home_game_dirs(home)
     assert set(found) == {
-        home / "games" / "takeover",
+        home / "games" / "Adventure",
         home / "Downloads" / "Hades",
         home / "Solo",
         home / "Games" / "Bin Game",
         home / "a" / "b" / "c" / "d" / "Deep",
     }
-    with mock.patch.object(scanner.Path, "home", return_value=home), mock.patch.object(
-        scanner, "default_scan_roots", return_value=[]
-    ):
-        names = {g.name for g in scanner.scan_all_games()}
-    assert names == {"takeover", "Hades", "Solo", "Bin Game", "Deep"}
+    with mock.patch.object(scanner.Path, "home", return_value=home):
+        names = {g.name for g in scanner.scan_all_games([home])}
+        assert {g.name for g in scanner.scan_all_games()} == {"Hades", "Bin Game"}
+    assert names == {"Adventure", "Hades", "Solo", "Bin Game", "Deep"}
 
 
 def test_custom_roots_keep_container_behaviour(tmp_path: Path) -> None:
     root = tmp_path / "MyGames"
     _exe(root / "A" / "deep" / "deeper" / "A.exe")
     assert [g.name for g in scanner.scan_all_games([root])] == ["A"]
+    single = root / "B"
+    _exe(single / "B.exe")
+    (single / "goggame-1.info").write_text("{}", encoding="utf-8")
+    found = scanner.scan_all_games([single])
+    assert [game.root_dir for game in found] == [single]
+    assert found[0].looks_like_game and found[0].reason == "GOG"
 
 
 def test_home_walk_is_fast_on_a_big_home(tmp_path: Path) -> None:
@@ -76,7 +81,7 @@ def test_home_walk_is_fast_on_a_big_home(tmp_path: Path) -> None:
 
 
 def test_home_walk_skips_repack_side_folders(tmp_path: Path) -> None:
-    home = tmp_path / "deck"
+    home = tmp_path / "alex"
     _exe(home / "Downloads" / "Game [Repack]" / "MD5" / "QuickSFV.EXE")
     _exe(home / "Jogos" / "Tropical" / "_Redist" / "dxwebsetup.exe")
     _exe(home / "Jogos" / "Tropical" / "Windows" / "Tropical.exe")
@@ -148,8 +153,8 @@ def test_only_games_are_listed_other_programs_flagged(tmp_path, monkeypatch) -> 
     _pe(console / "Game.exe", subsystem=3)  # draws, but runs in a terminal
     (console / "notes.txt").write_text("x")
     tax = tmp_path / "Tax"
-    _pe(tax / "irpf.exe")
-    (tax / "irpf.jar").write_bytes(b"x")
+    _pe(tax / "TaxTool.exe")
+    (tax / "TaxTool.jar").write_bytes(b"x")
     loose = tmp_path / "exe"
     for name in ("Game.exe", "setup.exe"):
         _pe(loose / name)
@@ -159,16 +164,18 @@ def test_only_games_are_listed_other_programs_flagged(tmp_path, monkeypatch) -> 
         assert detected is not None
         verdict[folder.name] = scanner.looks_like_game(detected)
     assert verdict == {"Game": True, "Novel": True, "Exercises": False, "Tax": False, "exe": False}
+    reasons = {game.name: game.reason for game in scanner.scan_all_games([tmp_path])}
+    assert reasons == {"Game": "DirectX 11", "Novel": "Ren'Py 8", "Exercises": "", "Tax": "", "exe": ""}
 
 
 def test_java_programs_are_not_games_but_lwjgl_games_are(tmp_path) -> None:
     """A program bundled with its own JRE (e.g. a tax return program) is not a game; LWJGL games still are."""
     from deckinstall import scanner
 
-    tax = tmp_path / "irpf2023"
-    _pe(tax / "irpf2023.exe")
-    (tax / "lib" / "irpf.jar").parent.mkdir(parents=True)
-    (tax / "lib" / "irpf.jar").write_bytes(b"x")
+    tax = tmp_path / "TaxTool"
+    _pe(tax / "TaxTool.exe")
+    (tax / "lib" / "TaxTool.jar").parent.mkdir(parents=True)
+    (tax / "lib" / "TaxTool.jar").write_bytes(b"x")
     (tax / "jre" / "bin").mkdir(parents=True)
     game = tmp_path / "BlockGame"
     _pe(game / "BlockGame.exe")
@@ -179,7 +186,7 @@ def test_java_programs_are_not_games_but_lwjgl_games_are(tmp_path) -> None:
         detected = scanner.scan_game_folder(folder)
         assert detected is not None
         verdict[folder.name] = scanner.looks_like_game(detected)
-    assert verdict == {"irpf2023": False, "BlockGame": True}
+    assert verdict == {"TaxTool": False, "BlockGame": True}
 
 
 def test_java_game_with_its_library_inside_a_jar_is_a_game(tmp_path) -> None:
@@ -195,3 +202,41 @@ def test_java_game_with_its_library_inside_a_jar_is_a_game(tmp_path) -> None:
         zf.writestr("com/badlogic/gdx/Game.class", b"x")
     detected = scanner.scan_game_folder(game)
     assert detected is not None and scanner.looks_like_game(detected)
+
+
+def test_document_programs_and_store_markers(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "Documents"
+    tax = root / "TaxTool"
+    _pe(tax / "TaxTool.exe")
+    (tax / "jre" / "bin").mkdir(parents=True)
+    (tax / "desktop.jar").write_bytes(b"")
+    _pe(root / "Python" / "python.exe", subsystem=3)
+    _pe(root / "Installer" / "setup.exe")
+    original = scanner.detect_game_tech
+    markers = {
+        "Adventure": ("data/metadata/goggame-1.info", "GOG"),
+        "Racing": (".egstore", "Epic"),
+        "Puzzle": ("bin/steam_appid.txt", "Steam"),
+        "Novel": (".itch", "itch"),
+    }
+    for name, (marker, _) in markers.items():
+        folder = root / name
+        _pe(folder / "Game.exe")
+        path = folder / marker
+        if path.name.startswith("."):
+            path.mkdir()
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("", encoding="utf-8")
+
+    calls = []
+
+    def detect(exe, folder, **kwargs):
+        calls.append(folder.name)
+        return original(exe, folder, **kwargs)
+
+    monkeypatch.setattr(scanner, "detect_game_tech", detect)
+    found = {g.name: (g.looks_like_game, g.reason) for g in scanner.scan_all_games([root])}
+    expected = {name: (True, reason) for name, (_, reason) in markers.items()}
+    assert found == {**expected, "TaxTool": (False, ""), "Python": (False, "")}
+    assert calls == ["TaxTool"]

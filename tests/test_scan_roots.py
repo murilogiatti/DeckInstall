@@ -1,4 +1,4 @@
-"""Default scan folders: only really mounted disks, removable/restorable defaults, caches tied to libraries."""
+"""Scan folders, mounted disk suggestions and independent library discovery."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from unittest import mock
 import pytest
 
 from deckinstall import library, scanner, standalone
-from deckinstall.scanner import default_scan_roots, scan_all_games
+from deckinstall.scanner import legacy_scan_roots, scan_all_games
 
 MOUNTINFO = "\n".join(
     [
@@ -60,7 +60,7 @@ def test_unreadable_mount_point_is_skipped(tmp_path: Path) -> None:
     locked.chmod(0o000)
     try:
         with mock.patch.object(scanner, "_read_mountinfo", return_value=info):
-            roots = scanner.default_scan_roots()
+            roots = scanner.legacy_scan_roots()
     finally:
         locked.chmod(0o700)
     assert ok in roots and ok / "Games" in roots
@@ -87,7 +87,7 @@ def test_library_game_cache_is_not_orphan_without_scan_roots(tmp_path: Path, mon
     stray = library.internal_library_root() / "Caches" / "stray"
     stray.mkdir(parents=True)
     # The user's scan folders never decide what is an orphan.
-    with mock.patch.object(scanner, "default_scan_roots", side_effect=AssertionError("scan folders used")):
+    with mock.patch.object(scanner, "legacy_scan_roots", side_effect=AssertionError("scan folders used")):
         orphans = {entry.path for entry in standalone.find_orphan_shader_caches()}
     assert stray in orphans
     assert game.cache_dir not in orphans
@@ -103,7 +103,11 @@ class _FakeSettingsWin:
 
         self.settings = QSettings(str(ini), QSettings.Format.IniFormat)
         self.refreshed = 0
-        for name in ("_load_scan_folders", "_scan_folder_set", "_save_scan_folders"):
+        self._smoke = False
+        for name in (
+            "_load_scan_folders", "_scan_folder_json", "_scan_folder_set", "_save_scan_folders",
+            "_enabled_scan_roots", "_load_scan_decisions",
+        ):
             setattr(self, name, getattr(ui.MainWindow, name).__get__(self))
 
     def _update_scan_folders_label(self) -> None:
@@ -122,12 +126,16 @@ def test_scan_folder_defaults_can_be_removed_and_restored(tmp_path: Path) -> Non
     from deckinstall.ui_dialogs import configure_game_dialog
 
     app = QApplication.instance() or QApplication([])
-    home = tmp_path / "home"
-    disk = tmp_path / "SD"
-    home.mkdir()
+    home = tmp_path / "alex"
+    downloads, games = home / "Downloads", home / "Games"
+    downloads.mkdir(parents=True)
+    games.mkdir()
+    disk = tmp_path / "Disk"
     disk.mkdir()
     win = _FakeSettingsWin(tmp_path / "settings.ini")
     seen: dict[str, list[str]] = {}
+    win.settings.setValue("scan_folders/disabled_defaults", f'["{home}", "{games}"]')
+    win.settings.setValue("scan_folders/removed_defaults", f'["{disk}"]')
 
     def paths(tbl: QTableWidget) -> list[str]:
         out = []
@@ -143,14 +151,14 @@ def test_scan_folder_defaults_can_be_removed_and_restored(tmp_path: Path) -> Non
         assert tbl is not None
         buttons = {b.text(): b for b in dlg.findChildren(QPushButton)}
         seen["fresh"] = paths(tbl)
-        home_row = next(r for r in range(tbl.rowCount()) if tbl.item(r, 0).data(Qt.ItemDataRole.UserRole)[1] == str(home))  # type: ignore[union-attr]
-        tbl.setCurrentCell(home_row, 0)
+        rows = {tbl.item(row, 0).text(): row for row in range(tbl.rowCount())}
+        downloads_row = rows[str(downloads)]
+        games_row = rows[str(games)]
+        assert tbl.item(games_row, 0).checkState() == Qt.CheckState.Unchecked
+        tbl.setCurrentCell(downloads_row, 0)
         assert buttons[tr("scan_folders.btn_remove")].isEnabled()
         buttons[tr("scan_folders.btn_remove")].click()
         seen["removed"] = paths(tbl)
-        disk_item = tbl.item(0, 0)
-        assert disk_item is not None
-        disk_item.setCheckState(Qt.CheckState.Unchecked)
         seen["after_remove"] = [str(p) for p, _ in win._load_scan_folders()[0]]
         buttons[tr("scan_folders.btn_restore")].click()
         seen["restored"] = paths(tbl)
@@ -158,7 +166,8 @@ def test_scan_folder_defaults_can_be_removed_and_restored(tmp_path: Path) -> Non
 
     with (
         mock.patch.object(Path, "home", return_value=home),
-        mock.patch.object(ui, "default_scan_roots", return_value=[disk]),
+        mock.patch.object(ui, "default_scan_folders", return_value=[downloads, games]),
+        mock.patch.object(configure_game_dialog, "mounted_disks", return_value=[]),
         mock.patch.object(configure_game_dialog, "_dialog_parent", return_value=None),
         mock.patch.object(configure_game_dialog, "ask_yes_no", return_value=True),
         mock.patch.object(QDialog, "exec", fake_exec),
@@ -168,11 +177,11 @@ def test_scan_folder_defaults_can_be_removed_and_restored(tmp_path: Path) -> Non
     app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()
 
-    assert seen["fresh"] == sorted([str(home), str(disk)])  # no keys yet: home + disks
-    assert seen["removed"] == [str(disk)]
-    assert seen["after_remove"] == [str(disk)]
-    assert seen["restored"] == sorted([str(home), str(disk)])
-    assert defaults_now == [(home, True), (disk, True)]  # restore clears removed and disabled
+    assert seen["fresh"] == sorted([str(downloads), str(games)])
+    assert seen["removed"] == [str(games)]
+    assert seen["after_remove"] == [str(games)]
+    assert seen["restored"] == sorted([str(downloads), str(games)])
+    assert defaults_now == [(downloads, True), (games, True)]
     assert win.settings.value("scan_folders/removed_defaults") == "[]"
     assert win.settings.value("scan_folders/disabled_defaults") == "[]"
     assert win.refreshed == 1  # debounced: rescans once when the dialog closes
@@ -190,7 +199,7 @@ def _make_dummy_pe(path: Path) -> None:
 
 
 class TestScannerRegressions(unittest.TestCase):
-    def test_scan_all_games_empty_roots_and_run_media_discovery(self) -> None:
+    def test_scan_all_games_only_searches_a_disk_when_explicitly_selected(self) -> None:
         self.assertEqual(scan_all_games(roots=[]), [])
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -207,8 +216,38 @@ class TestScannerRegressions(unittest.TestCase):
                 mock.patch("deckinstall.scanner._read_mountinfo", return_value=mountinfo),
                 mock.patch("deckinstall.scanner.Path.home", return_value=fake_home),
             ):
-                roots = default_scan_roots()
-                self.assertIn(device_dir, roots)
-                found = scan_all_games()
+                self.assertIn(device_dir, legacy_scan_roots())
+                self.assertEqual(scan_all_games(), [])
+                found = scan_all_games([device_dir])
             self.assertEqual(len(found), 1)
             self.assertEqual(found[0].root_dir.resolve(), game_dir.resolve())
+
+
+@pytest.mark.parametrize(
+    ("xdg", "download"),
+    [
+        ('XDG_DOWNLOAD_DIR="$HOME/Transferências"', "Transferências"),
+        ('XDG_DOWNLOAD_DIR="{home}/Incoming"', "Incoming"),
+        ("# No downloads configured", "Downloads"),
+        ('XDG_DOWNLOAD_DIR="$HOME/"', None),
+        ('XDG_DOWNLOAD_DIR="{home}"', None),
+        ('XDG_DOWNLOAD_DIR="$HOME/Missing"', None),
+    ],
+)
+def test_default_scan_folders(tmp_path: Path, xdg: str, download: str | None) -> None:
+    home = tmp_path / "alex"
+    for name in ("Downloads", "Transferências", "Incoming", "Games"):
+        (home / name).mkdir(parents=True)
+    expected = [home / download] if download else []
+    assert scanner.default_scan_folders(home, xdg.format(home=home)) == [*expected, home / "Games"]
+
+
+def test_default_scan_folders_reads_xdg_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "alex"
+    incoming = home / "Transferências"
+    incoming.mkdir(parents=True)
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "user-dirs.dirs").write_text('XDG_DOWNLOAD_DIR="$HOME/Transferências"\n', encoding="utf-8")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
+    assert scanner.default_scan_folders(home) == [incoming]
