@@ -420,3 +420,43 @@ def test_removed_hooks_warning_is_nonmodal_and_plain_text(tmp_path: Path, monkey
         box.close()
     finally:
         win.close()
+
+
+def test_mount_poll_waits_for_the_librarys_first_load(tmp_path: Path, monkeypatch) -> None:
+    # A full library discovery alongside the first Library load slowed 3,000 games by ~1 s.
+    app = QApplication.instance() or QApplication([])
+    polls: list[int] = []
+    monkeypatch.setattr(ui.MainWindow, "_poll_mounted_disks", lambda self: polls.append(1))
+    win = _make_offscreen_window(tmp_path, monkeypatch)
+    try:
+        assert not win._mount_poll_timer.isActive() and polls == []
+        win._start_mount_poll()  # what the end of the first load (success or failure) calls
+        assert win._mount_poll_timer.isActive() and polls == [1]
+        win._start_mount_poll()  # a later load does not start a second poll
+        assert polls == [1]
+    finally:
+        win._mount_poll_timer.stop()
+        win._closing_pending = True
+        win.close()
+        app.processEvents()
+
+
+def test_tech_walk_does_not_stat_code_folder_names_per_game(tmp_path: Path, monkeypatch) -> None:
+    # Probing every conventional code-folder name (15 names x 3 spellings) for each game cost ~1 s at 3,000 games.
+    from deckinstall import gameinfo
+
+    game = tmp_path / "game"
+    (game / "Binaries" / "Win64").mkdir(parents=True)
+    exe = game / "Binaries" / "Win64" / "Game.exe"
+    exe.write_bytes(b"MZ")
+    probed: list[str] = []
+    real_is_dir = Path.is_dir
+
+    def spy(self: Path, *a, **kw) -> bool:
+        probed.append(self.name)
+        return real_is_dir(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "is_dir", spy)
+    gameinfo._cache.clear()
+    gameinfo.detect_game_tech(exe, game)
+    assert not {"bin64", "BIN64", "Bin64", "wingdk", "WINGDK"} & set(probed)

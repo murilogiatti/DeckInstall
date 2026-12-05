@@ -1048,6 +1048,12 @@ class MainWindow(QMainWindow):
         self._mount_poll_timer = QTimer(self)
         self._mount_poll_timer.setInterval(5000)
         self._mount_poll_timer.timeout.connect(self._poll_mounted_disks)
+        # The first poll (it also fills the install-target libraries) starts after the Library's first load:
+        # running it alongside that load slowed big libraries by ~1 s.
+
+    def _start_mount_poll(self) -> None:
+        if self._closing_pending or self._closed or self._mount_poll_timer.isActive():
+            return
         self._mount_poll_timer.start()
         self._poll_mounted_disks()
 
@@ -2445,6 +2451,7 @@ class MainWindow(QMainWindow):
     ) -> None:
         if not self._library_loaded:
             QTimer.singleShot(0, self, self._report_interrupted_moves)
+            QTimer.singleShot(0, self, self._start_mount_poll)
         self._library_loaded = True
         if self._library_size_worker is not None:
             self._library_size_worker.requestInterruption()
@@ -2676,6 +2683,7 @@ class MainWindow(QMainWindow):
         worker.start()
 
     def _maybe_start_initial_scan(self) -> None:
+        self._start_mount_poll()  # also when the first load failed: the target libraries must still show
         if self._initial_scan_pending and not self._closed and not self._closing_pending:
             self._refresh_games()
 

@@ -262,21 +262,7 @@ class _Tree:
         code_queue: deque[tuple[Path, int]] = deque()
         if must_list is not None and must_list != root:
             code_queue.append((must_list, len(must_list.resolve().relative_to(root.resolve()).parts)))
-        # Probe conventional names before enumerating a root that can itself exhaust the budget.
-        if max_depth > 0:
-            for name in sorted(_CODE_DIRS):
-                if ((should_stop is not None and should_stop())
-                        or (deadline is not None and time.monotonic() >= deadline)):
-                    self.truncated = True
-                    break
-                for spelling in dict.fromkeys((name, name.capitalize(), name.upper())):
-                    path = root / spelling
-                    try:
-                        if not path.is_symlink() and path.is_dir():
-                            self.dirs.setdefault(name, path)
-                            code_queue.append((path, 1))
-                    except OSError:
-                        continue
+        # Code folders found while listing go to code_queue, which is always drained first.
         listed: set[Path] = set()
         while code_queue or queue:
             cur, depth = (code_queue or queue).popleft()
