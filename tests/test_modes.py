@@ -118,22 +118,26 @@ def test_system_proton_and_runtime_handling(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setattr(runtime_manager.shutil, "which", lambda name: str(sys_umu) if name == "umu-run" else None)
     assert runtime_manager.ensure_umu_run() == sys_umu
 
-    from deckinstall import standalone
+    from deckinstall import game_runner, standalone
 
     game_dir = tmp_path / "Game"
     game_dir.mkdir()
     exe_path = game_dir / "Game.exe"
     exe_path.write_bytes(b"MZ")
-    launch_sh = tmp_path / "launch.sh"
-    standalone._write_launch_script(
-        script_path=launch_sh,
+    game = standalone.StandaloneGame(
+        name="Game",
+        game_dir=game_dir,
         exe_path=exe_path,
         prefix_dir=tmp_path / "pfx",
         proton_name=str(cachy_dir),
+        steam_appid=None,
         winedlloverrides="",
         launch_options="",
+        launch_script=tmp_path / "launch.sh",
+        desktop_file=tmp_path / "game.desktop",
     )
-    assert str(sys_umu) in launch_sh.read_text(encoding="utf-8")
+    cmd, _, _ = game_runner.build_run_plan(game)
+    assert cmd[0] == str(sys_umu)
 
 
 def test_stale_default_launcher_is_retargeted(tmp_path: Path, monkeypatch) -> None:

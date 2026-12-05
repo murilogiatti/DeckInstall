@@ -118,6 +118,13 @@ def run(argv: list[str] | None = None) -> NoReturn:
         from .doctor import main as doctor_main
 
         raise SystemExit(doctor_main(args))
+    if args and args[0] == "run":
+        if len(args) < 2 or not args[1].strip():
+            print("Usage: deckinstall run <uid> [args...]", file=sys.stderr)
+            raise SystemExit(2)
+        from .game_runner import run_game
+
+        raise SystemExit(run_game(args[1], args[2:]))
 
     configure_logging()
     from .steam_paths import configure_qt_environment

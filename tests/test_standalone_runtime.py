@@ -392,9 +392,11 @@ class StandaloneAndVdfTests(unittest.TestCase):
                 self.assertEqual(updated.winedlloverrides, "winmm=n,b")
                 self.assertEqual(updated.launch_options, "gamemoderun %command%")
                 self.assertEqual(updated.proton_name, "GE-Proton12-1")
-                launch_sh = installed.launch_script.read_text(encoding="utf-8")
-                self.assertIn("winmm=n,b", launch_sh)
-                self.assertIn("GE-Proton12-1", launch_sh)
+                from deckinstall import game_runner
+
+                _, run_env, _ = game_runner.build_run_plan(updated)
+                self.assertEqual(run_env["WINEDLLOVERRIDES"], "winmm=n,b")
+                self.assertIn("GE-Proton12-1", run_env["PROTONPATH"])
 
                 # Remove integration files only (keep game & prefix dirs)
                 standalone.remove_standalone_game(updated, delete_files=False)
@@ -604,8 +606,11 @@ class StandaloneAndVdfTests(unittest.TestCase):
                 self.assertEqual(game.exe_path.read_bytes(), PE)
                 self.assertFalse(exe.exists())
                 self.assertTrue(unrelated.is_file())
-                result = subprocess.run(["bash", str(game.launch_script)], capture_output=True, timeout=30)
-                self.assertEqual(result.returncode, 0)
+                from deckinstall import game_runner
+
+                with fake_umu_run(root, 'echo "launched $1"\n'):
+                    rc = game_runner.run_game(game.uid)
+                self.assertEqual(rc, 0)
                 run_log = standalone.game_run_logs(game)[0].read_text(encoding="utf-8")
                 self.assertIn(f"launched {game.exe_path}", run_log)
                 self.assertIn("exit code 0", run_log)
@@ -719,20 +724,30 @@ def test_winetricks_runs_only_through_umu_run(tmp_path, monkeypatch) -> None:
 
 
 def test_launch_script_round_trips_quoted_arguments_and_merges_dll_overrides(tmp_path: Path) -> None:
-    launch = tmp_path / "launch.sh"
+    from deckinstall import game_runner
+
     options = "DXVK_CONFIG='custom config' WINEDLLOVERRIDES='dxgi,d3d11=n,b' %command% 'some arg' ';'"
-    standalone._write_launch_script(
-        launch, tmp_path / "Game.exe", tmp_path / "prefix", "", "dxgi=b", options,
+    game = standalone.StandaloneGame(
+        name="G",
+        game_dir=tmp_path,
+        exe_path=tmp_path / "Game.exe",
+        prefix_dir=tmp_path / "prefix",
+        proton_name="",
+        steam_appid=None,
+        winedlloverrides="dxgi=b",
+        launch_options=options,
+        launch_script=tmp_path / "launch.sh",
+        desktop_file=tmp_path / "game.desktop",
     )
-    script = launch.read_text(encoding="utf-8").splitlines()
-    assert "export DXVK_CONFIG='custom config'" in script
-    assert "export WINEDLLOVERRIDES='dxgi=b;d3d11=n,b'" in script
-    runs = [line for line in script if line.strip().endswith("|| rc=$?")]
-    assert len(runs) == 3  # under systemd-inhibit, its fallback, and without it
-    for line in runs:
-        assert shlex.split(line.strip().removesuffix("|| rc=$?"))[-2:] == ["some arg", ";"]
-    assert script[-1] == 'exit "$rc"'
-    assert os.access(launch, os.X_OK)
+    cmd, env, _ = game_runner.build_run_plan(game)
+    assert env["DXVK_CONFIG"] == "custom config"
+    assert env["WINEDLLOVERRIDES"] == "dxgi=b;d3d11=n,b"
+    assert cmd[-2:] == ["some arg", ";"]
+
+    standalone._write_launch_script(
+        game.launch_script, game.exe_path, game.prefix_dir, "", "dxgi=b", options, uid="g-test",
+    )
+    assert os.access(game.launch_script, os.X_OK)
 
 
 def test_refresh_launcher_ignores_valid_subfolder_exe_and_rewrites_stale(tmp_path: Path) -> None:
@@ -747,7 +762,7 @@ def test_refresh_launcher_ignores_valid_subfolder_exe_and_rewrites_stale(tmp_pat
     # Valid launcher for subfolder exe must NOT be treated as stale
     script.write_text(
         f"#!/usr/bin/env bash\n{standalone.LAUNCHER_MARKER}\n{standalone._LAUNCHER_FORMAT_LINE}\n"
-        f"{standalone._LOG_DIR_CHMOD_LINE}\ncd {sub}\nexport WINEPREFIX={pdir}\n",
+        f"cd {sub}\nexport WINEPREFIX={pdir}\n",
         encoding="utf-8",
     )
     os.chmod(script, 0o700)
@@ -769,7 +784,6 @@ def test_refresh_launcher_ignores_valid_subfolder_exe_and_rewrites_stale(tmp_pat
     # Stale mountpoint path MUST trigger rewrite
     script.write_text(
         f"#!/usr/bin/env bash\n{standalone.LAUNCHER_MARKER}\n{standalone._LAUNCHER_FORMAT_LINE}\n"
-        f"{standalone._LOG_DIR_CHMOD_LINE}\n"
         "cd /run/media/deck/OLD/Games/G/Binaries/Win64\nexport WINEPREFIX=/run/media/deck/OLD/Prefixes/G\n",
         encoding="utf-8",
     )
@@ -804,11 +818,25 @@ def test_standalone_quote_game_arg_quotes_shell_operators() -> None:
         assert shlex.split(quoted) == [op]
 
 
-def test_single_run_lines_uses_private_mktemp_dir() -> None:
-    lines = standalone._single_run_lines("echo hi", "Test Game is running")
-    script = "\n".join(lines)
-    assert "mktemp -d " in script
-    assert "$0.rc" not in script
+def test_game_runner_module_has_no_pyside6_import() -> None:
+    import os
+    import subprocess
+    import sys
+
+    src = str(Path(__file__).resolve().parent.parent / "src")
+    env = {**os.environ, "PYTHONPATH": src}
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from deckinstall import game_runner; assert 'PySide6' not in sys.modules",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
 
 
 def test_import_standalone_to_steam_drops_the_old_prime_variables(tmp_path: Path) -> None:

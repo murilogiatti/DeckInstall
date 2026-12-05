@@ -11,7 +11,7 @@ from unittest import mock
 import pytest
 from launcher_fixtures import PE, fake_umu_run
 
-from deckinstall import standalone
+from deckinstall import game_runner, standalone
 from deckinstall.i18n import tr
 from deckinstall.manifest import MANIFEST_V2, decode_path
 
@@ -33,11 +33,12 @@ def _install(
 def test_windows_runs_are_logged_rotated_and_recorded(tmp_path: Path) -> None:
     game = _install(tmp_path, "Windows Game", 'echo "hello from $1"\necho oops >&2\nexit 3\n')
     script = game.launch_script.read_text(encoding="utf-8")
-    assert "LOG_DIR=" in script and "exec " not in script.split("exec >", 1)[0]
+    assert f"exec \"$PY\" -m deckinstall run {game.uid}" in script or f"exec \"$BIN\" run {game.uid}" in script
 
-    for _ in range(7):
-        done = subprocess.run(["bash", str(game.launch_script)], capture_output=True, timeout=30)
-        assert done.returncode == 3  # the game's exit code is passed through
+    with fake_umu_run(tmp_path, 'echo "hello from $1"\necho oops >&2\nexit 3\n'):
+        for _ in range(7):
+            rc = game_runner.run_game(game.uid)
+            assert rc == 3  # the game's exit code is passed through
     logs = standalone.game_run_logs(game)
     assert [p.name for p in logs] == ["run.log", "run.1.log", "run.2.log", "run.3.log", "run.4.log"]
     text = logs[0].read_text(encoding="utf-8")
@@ -53,24 +54,25 @@ def test_windows_runs_are_logged_rotated_and_recorded(tmp_path: Path) -> None:
 def test_windows_launcher_logs_and_keeps_args(tmp_path: Path) -> None:
     game = _install(tmp_path, "Win Game")
     with fake_umu_run(tmp_path, "exit 0\n"):
-        standalone.update_standalone_launch_options(game.game_dir, launch_options="%command% -dx11")
-    script = game.launch_script.read_text(encoding="utf-8")
-    assert subprocess.run(["bash", "-n", str(game.launch_script)]).returncode == 0
-    run_lines = [line for line in script.splitlines() if "umu-run" in line and "|| rc=" in line]
-    assert run_lines and all(not line.lstrip().startswith("exec ") for line in run_lines)
-    assert all("-dx11" in line for line in run_lines)
-    # The run log starts with the exact command and the environment umu-run gets.
-    assert "== DeckInstall: command: " in script and "-dx11" in script.split("command: ", 1)[1].splitlines()[0]
-    assert "export STEAM_COMPAT_LIBRARY_PATHS=" in script
-    assert f"export PROTON_LOG_DIR={standalone.game_log_dir(game)}" in script
-    assert "export PROTON_LOCAL_SHADER_CACHE=1" in script  # on by default
-    off = _install(tmp_path, "Off Game")
-    standalone.update_standalone_launch_options(off.game_dir, launch_options="PROTON_LOCAL_SHADER_CACHE=0 %command%")
-    off_script = off.launch_script.read_text(encoding="utf-8")
-    assert "export PROTON_LOCAL_SHADER_CACHE=0" in off_script and "PROTON_LOCAL_SHADER_CACHE=1" not in off_script
-    assert "export UMU_RUNTIME_UPDATE=0" in script  # only once the weekly check stamp is fresh
-    assert "systemd-inhibit --what=idle --mode=block --who=DeckInstall" in script
-    assert script.rstrip().endswith('exit "$rc"')
+        updated = standalone.update_standalone_launch_options(game.game_dir, launch_options="%command% -dx11")
+        assert subprocess.run(["bash", "-n", str(updated.launch_script)]).returncode == 0
+        cmd, env, header = game_runner.build_run_plan(updated, log_dir=standalone.game_log_dir(updated))
+        assert Path(cmd[0]).name == "umu-run"
+        assert "-dx11" in cmd
+        assert any(line.startswith("== DeckInstall: command: ") and "-dx11" in line for line in header)
+        assert "STEAM_COMPAT_LIBRARY_PATHS" in env
+        assert env["PROTON_LOG_DIR"] == str(standalone.game_log_dir(updated))
+        assert env["PROTON_LOCAL_SHADER_CACHE"] == "1"  # on by default
+        # second run with fresh stamp sets UMU_RUNTIME_UPDATE=0
+        _, env2, _ = game_runner.build_run_plan(updated, log_dir=standalone.game_log_dir(updated))
+        assert env2["UMU_RUNTIME_UPDATE"] == "0"
+
+        off = _install(tmp_path, "Off Game")
+        off_updated = standalone.update_standalone_launch_options(
+            off.game_dir, launch_options="PROTON_LOCAL_SHADER_CACHE=0 %command%",
+        )
+        _, off_env, _ = game_runner.build_run_plan(off_updated, log_dir=standalone.game_log_dir(off_updated))
+        assert off_env["PROTON_LOCAL_SHADER_CACHE"] == "0"
 
 
 def test_old_launcher_is_rewritten_once_and_foreign_one_kept(tmp_path: Path) -> None:
@@ -109,27 +111,32 @@ def test_current_launcher_tries_chmod_without_rewriting(tmp_path: Path, monkeypa
 def test_current_launcher_with_old_log_permissions_is_regenerated(tmp_path: Path) -> None:
     game = _install(tmp_path, "Old Log Permissions")
     script = game.launch_script
-    text = script.read_text().replace('  chmod 700 -- "$LOG_DIR" || true', '  chmod 700 -- "$LOG_DIR"')
+    text = script.read_text().replace(standalone._LAUNCHER_FORMAT_LINE, "# DeckInstall launcher format 9")
     script.write_text(text)
     script.chmod(0o700)
     assert standalone.refresh_launcher_if_outdated(game)
     assert not standalone.refresh_launcher_if_outdated(game)
 
 
-@pytest.mark.parametrize("failing_mode", ["700", "600"])
-def test_launcher_runs_when_log_chmod_fails(tmp_path: Path, monkeypatch, failing_mode: str) -> None:
+@pytest.mark.parametrize("failing_mode", [0o700, 0o600])
+def test_launcher_runs_when_log_chmod_fails(tmp_path: Path, monkeypatch, failing_mode: int) -> None:
     import os
 
     game = _install(tmp_path, "Non-Unix Logs", 'echo "the game ran"\nexit 17\n')
     log_dir = standalone.game_log_dir(game)
     log_dir.mkdir(parents=True, exist_ok=True)
     (log_dir / "run.log").write_text("previous run")
-    shim = tmp_path / "chmod"
-    shim.write_text(f'#!/bin/sh\n[ "$1" != {failing_mode} ]\n')
-    shim.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
-    done = subprocess.run(["bash", str(game.launch_script)], capture_output=True, timeout=30)
-    assert done.returncode == 17
+    real_chmod = os.chmod
+
+    def _failing_chmod(path, mode, *a, **kw):
+        if mode == failing_mode and str(log_dir) in str(path):
+            raise PermissionError("Operation not permitted")
+        return real_chmod(path, mode, *a, **kw)
+
+    monkeypatch.setattr(game_runner.os, "chmod", _failing_chmod)
+    with fake_umu_run(tmp_path, 'echo "the game ran"\nexit 17\n'):
+        rc = game_runner.run_game(game.uid)
+    assert rc == 17
     assert "the game ran" in (log_dir / "run.log").read_text()
 
 
@@ -176,7 +183,8 @@ def test_windows_launcher_makes_existing_logs_private_before_rotation(tmp_path: 
         path.write_text(name)
         path.chmod(0o644)
 
-    subprocess.run(["bash", str(game.launch_script)], check=True, timeout=30)
+    with fake_umu_run(tmp_path, "exit 0\n"):
+        assert game_runner.run_game(game.uid) == 0
 
     assert stat.S_IMODE(game.launch_script.stat().st_mode) == 0o700
     assert stat.S_IMODE(log_dir.stat().st_mode) == 0o700
@@ -189,15 +197,14 @@ def test_windows_launcher_makes_existing_logs_private_before_rotation(tmp_path: 
 
 def test_windows_launcher_ignores_whitespace_only_dll_overrides(tmp_path: Path) -> None:
     game = _install(tmp_path, "Whitespace Overrides")
-    standalone._write_launch_script(
-        game.launch_script, game.exe_path, game.prefix_dir, game.proton_name, "   ", "",
-        log_dir=standalone.game_log_dir(game),
-    )
-    script = game.launch_script.read_text()
-    assert "WINEDLLOVERRIDES=" not in script
+    game.winedlloverrides = "   "
+    _, env, _ = game_runner.build_run_plan(game, log_dir=standalone.game_log_dir(game))
+    assert "WINEDLLOVERRIDES" not in env
 
 
 def test_windows_run_log_is_private_and_masks_launch_environment(tmp_path: Path) -> None:
+    import os
+
     body = """[ "$MY_TOKEN" = 'a log secret' ] &&
 [ "$PROTON_LOCAL_SHADER_CACHE" = 'custom-cache-value' ] &&
 [ "$WINEDLLOVERRIDES" = 'special-dll=n' ] || exit 9
@@ -210,9 +217,11 @@ echo 'game received launch options'
             launch_options="MY_TOKEN='a log secret' PROTON_LOCAL_SHADER_CACHE=custom-cache-value "
                            "WINEDLLOVERRIDES=special-dll=n %command% -dx11",
         )
-    subprocess.run(
-        ["bash", "-c", 'umask 000; exec bash "$1"', "bash", str(game.launch_script)], check=True, timeout=30,
-    )
+        old_umask = os.umask(0)
+        try:
+            assert game_runner.run_game(game.uid) == 0
+        finally:
+            os.umask(old_umask)
     log = standalone.game_log_dir(game) / "run.log"
     assert stat.S_IMODE(log.stat().st_mode) == 0o600
     text = log.read_text()
