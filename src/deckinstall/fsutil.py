@@ -566,7 +566,7 @@ def move_file_safely(
     tmp_path = Path(tmp_name)
     copied = 0
     try:
-        with open(src, "rb") as fin, os.fdopen(tmp_fd, "wb") as fout:
+        with os.fdopen(tmp_fd, "wb", closefd=False) as fout, open(src, "rb") as fin:
             while True:
                 if cancel_cb is not None and cancel_cb():
                     raise CopyCancelledError("Copy cancelled")
@@ -587,6 +587,8 @@ def move_file_safely(
     except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
+    finally:
+        os.close(tmp_fd)
     sync_filesystem(dst.parent)
     try:
         src.unlink()

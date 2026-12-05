@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -17,6 +18,7 @@ from .fsutil import clean_child_env, sleep_inhibit_problem_cached
 from .gameinfo import detect_game_tech
 from .i18n import tr
 from .launcher_scan import ExternalLauncherGame, scan_external_launcher_games
+from .manifest import find_manifest, read_manifest_fields
 from .optiscaler import inspect_optiscaler_state
 from .runtime_manager import (
     build_umu_env,
@@ -30,6 +32,7 @@ from .runtime_manager import (
 )
 from .standalone import (
     StandaloneGame,
+    _write_manifest,
     list_standalone_games,
     match_owned_shortcuts,
     refresh_launcher_if_outdated,
@@ -88,13 +91,36 @@ def restart_steam_after_edit(
     return ok
 
 
-def _refresh_outdated_launchers(games: list[StandaloneGame]) -> None:
-    """Regenerate managed launch.sh scripts written in an older format, off the UI thread."""
+_hooks_notice_lock = threading.Lock()
+
+
+def _refresh_outdated_launchers(games: list[StandaloneGame]) -> list[str]:
+    """Regenerate launchers and record which games need the legacy hooks notice."""
+    notices: list[str] = []
     for game in games:
         try:
-            refresh_launcher_if_outdated(game)
+            hooks = game.meta.get("hooks")
+            has_hooks = isinstance(hooks, dict) and any(
+                isinstance(value, str) and value.strip() for value in (hooks.get("pre"), hooks.get("post"))
+            )
+            if not has_hooks or game.meta.get("read_only_future"):
+                refresh_launcher_if_outdated(game)
+                continue
+            with _hooks_notice_lock:
+                path = find_manifest(game.game_dir)
+                fields = read_manifest_fields(path) if path is not None else None
+                if fields is None or fields["meta"].get("read_only_future"):
+                    continue
+                meta = dict(fields["meta"].get("manifest_meta") or {})
+                game.meta["manifest_meta"] = meta
+                refresh_launcher_if_outdated(game)
+                if not meta.get("hooks_notice_shown"):
+                    meta["hooks_notice_shown"] = True
+                    _write_manifest(game)
+                    notices.append(game.name)
         except Exception as exc:
             logging.warning("Could not refresh the launcher of %s: %s", game.name, exc)
+    return notices
 
 
 def compute_library_runner_labels(
@@ -218,6 +244,7 @@ class SteamDetectWorker(QThread):
 
     read_only = True  # only reads: closing the window never waits for it on screen
 
+    hooks_removed = Signal(list)
     ready = Signal(int, int, object, bool, list, list, list, str, object)
     failed = Signal(str)
 
@@ -264,7 +291,8 @@ class SteamDetectWorker(QThread):
             except Exception as exc:
                 vdf_err = str(exc)
         standalone_games = self._list_standalone_games()
-        _refresh_outdated_launchers(standalone_games)
+        if notices := _refresh_outdated_launchers(standalone_games):
+            self.hooks_removed.emit(notices)
         external_games = self._scan_external_launcher_games()
         runner_labels = compute_library_runner_labels(
             paths, entries, standalone_games, external_games
@@ -286,6 +314,7 @@ class ShortcutsRefreshWorker(QThread):
     """Reload Steam shortcuts, standalone games, and external launcher games."""
 
     read_only = True
+    hooks_removed = Signal(list)
     ready = Signal(int, list, list, list, str, object)
     failed = Signal(str)
 
@@ -326,7 +355,8 @@ class ShortcutsRefreshWorker(QThread):
             except Exception as exc:
                 vdf_err = str(exc)
         standalone_games = self._list_standalone_games()
-        _refresh_outdated_launchers(standalone_games)
+        if notices := _refresh_outdated_launchers(standalone_games):
+            self.hooks_removed.emit(notices)
         external_games = self._scan_external_launcher_games()
         runner_labels = compute_library_runner_labels(
             self._paths, entries, standalone_games, external_games
@@ -355,6 +385,7 @@ class ShortcutsRefreshWorker(QThread):
 class LaunchPrepWorker(QThread):
     """Prepare launch command, working directory, and environment for a game."""
 
+    hooks_removed = Signal(list)
     ready = Signal(str, str, list, object, object)
     # The game starts anyway; this says why the PC may sleep or dim while it runs.
     inhibit_unavailable = Signal(str)
@@ -389,10 +420,8 @@ class LaunchPrepWorker(QThread):
                 obj = self._obj
                 assert isinstance(obj, StandaloneGame)
                 fallback_name = ""
-                try:
-                    refresh_launcher_if_outdated(obj)
-                except Exception as exc:  # the old launcher still works
-                    logging.warning("Could not refresh the launcher of %s: %s", obj.name, exc)
+                if notices := _refresh_outdated_launchers([obj]):
+                    self.hooks_removed.emit(notices)
                 if is_win32_prefix(obj.prefix_dir):
                     self.ready.emit("win32", "", [], None, None)
                     return

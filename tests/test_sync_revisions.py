@@ -1076,3 +1076,25 @@ def test_push_game_saves_rejects_single_file_over_limit_with_filename(
     with pytest.raises(RuntimeError, match="world_3\\.sav") as err:
         save_sync.push_game_saves("BigFileGame", pfx, sync_root)
     assert "50 B" in str(err.value)
+
+
+@pytest.mark.parametrize("action", ["IN_SYNC", "PUSH", "NO_SAVES"])
+def test_damaged_revision_warning_is_translated_with_plan_reason(two: dict[str, Path], action: str) -> None:
+    from deckinstall.i18n import set_language, tr
+
+    prefix, root = two["a"], two["a_root"]
+    if action != "NO_SAVES":
+        _save(prefix, b"my save")
+    if action == "IN_SYNC":
+        assert push_game_saves(GAME, prefix, root) is not None
+    _, folder, _ = save_sync._game_sync_folder(root, GAME, prefix, None)
+    revisions = folder / repo.REVS_DIR
+    revisions.mkdir(parents=True, exist_ok=True)
+    (revisions / "truncated.zip").write_bytes(b"partial revision")
+    item = _action(prefix, root)
+    assert item.action == action and item.waiting == 1
+    set_language("pt_BR")
+    note = tr("save_sync.reason_waiting_note", count=1)
+    reason = ssd._localize_sync_reason(item)
+    assert reason.endswith(note) and reason.count(note) == 1
+    assert ssd._localize_sync_reason(item.reason, item.reason_code, item.reason_params) == reason

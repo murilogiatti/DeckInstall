@@ -648,7 +648,12 @@ def build_library_page(win: MainWindow) -> QWidget:
         lambda *_args: QTimer.singleShot(0, win, win._filter_library_list)
     )
     win.shortcuts_list.currentCellChanged.connect(lambda *_args: win._update_library_action_states())
-    win.shortcuts_list.activated.connect(lambda *_args: win._open_configure_game_dialog())
+    win.shortcuts_list.doubleClicked.connect(lambda *_args: win._open_configure_game_dialog())
+    for enter_key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+        configure_shortcut = QShortcut(QKeySequence(enter_key), win.shortcuts_list)
+        configure_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+        configure_shortcut.setAutoRepeat(False)
+        configure_shortcut.activated.connect(lambda: win._open_configure_game_dialog())
     del_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), win.shortcuts_list)
     del_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
     del_shortcut.activated.connect(win._remove_selected_shortcut)
@@ -707,6 +712,7 @@ def build_library_page(win: MainWindow) -> QWidget:
     from .ui_library_art import fetch_missing_art, fetch_selected_art
 
     win.lbl_library_details = QLabel()
+    win.lbl_library_details.setTextFormat(Qt.TextFormat.PlainText)
     win.lbl_library_details.setObjectName("MutedText")
     win.lbl_library_details.setWordWrap(True)
     win.lbl_library_details.setVisible(False)

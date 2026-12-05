@@ -137,7 +137,7 @@ def test_only_games_are_listed_other_programs_flagged(tmp_path, monkeypatch) -> 
     from deckinstall import scanner
 
     tech = {"Game.exe": ("DirectX 11", "Other"), "Novel.exe": ("-", "Ren'Py 8")}
-    monkeypatch.setattr(scanner, "detect_game_tech", lambda exe, _root: tech.get(exe.name, ("-", "Other")))
+    monkeypatch.setattr(scanner, "detect_game_tech", lambda exe, _root, **_limits: tech.get(exe.name, ("-", "Other")))
     game = tmp_path / "Game"
     _pe(game / "Game.exe")
     (game / "data.pak").write_bytes(b"x")

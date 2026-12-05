@@ -273,7 +273,9 @@ def _remember(lib: Library, data: dict[str, Any]) -> None:
         logging.warning("Could not update library registry: %s", exc)
 
 
-def discover_libraries(search_roots: list[Path] | None = None) -> list[Library]:
+def discover_libraries(
+    search_roots: list[Path] | None = None, *, mount_points: list[Path] | None = None,
+) -> list[Library]:
     """Return the internal library, libraries on mounted disks, and known unmounted ones."""
     table = read_mount_table()
     libs: list[Library] = []
@@ -294,7 +296,8 @@ def discover_libraries(search_roots: list[Path] | None = None) -> list[Library]:
         libs.append(lib)
         seen_ids.add(lib.id)
 
-    for mount in list_mount_points(search_roots):
+    mounts = mount_points if mount_points is not None else list_mount_points(search_roots)
+    for mount in mounts:
         root = mount / LIBRARY_DIRNAME
         data = read_library_file(root)
         if data is None or str(data["id"]) in seen_ids:
@@ -311,6 +314,7 @@ def discover_libraries(search_roots: list[Path] | None = None) -> list[Library]:
         libs.append(lib)
         seen_ids.add(lib.id)
 
+    mount_roots = search_roots if search_roots is not None else default_mount_search_roots()
     for lib_id, entry in _load_registry()["libraries"].items():
         if lib_id in seen_ids or not isinstance(entry, dict):
             continue
@@ -318,7 +322,13 @@ def discover_libraries(search_roots: list[Path] | None = None) -> list[Library]:
         if not raw_root:
             continue
         root = Path(raw_root)
-        data = read_library_file(root)
+        external_mount_gone = (
+            not entry.get("internal")
+            and root.name == LIBRARY_DIRNAME
+            and root.parent.parent in mount_roots
+            and root.parent not in mounts
+        )
+        data = None if external_mount_gone else read_library_file(root)
         available = data is not None and str(data["id"]) == lib_id
         libs.append(
             Library(

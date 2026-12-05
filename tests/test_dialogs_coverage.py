@@ -185,6 +185,8 @@ def test_folder_sync_asks_before_sending_open_game(
 def test_folder_restore_closes_steam_before_applying_cloud_saves(
     window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, can_close: bool, game_open: bool, reopen: bool,
 ) -> None:
+    offer = Mock()
+    monkeypatch.setattr(window, "_offer_steam_restart", offer)
     item = save_sync.SyncPlanItem(
         "Cloud Game", "cloud-game", tmp_path / "prefix", "PULL", "", extra_dirs=(("steamcloud", tmp_path / "cloud"),),
     )
@@ -264,6 +266,8 @@ def test_folder_restore_closes_steam_before_applying_cloud_saves(
         lambda: save_sync_dialog.open_save_sync_dialog(window, folder_override=tmp_path / "sync"),
         [start, *prompts, finish, _escape],
     )
+    assert ui._wait_for_workers(QApplication.instance(), window, 5)
+    assert offer.call_count == int(can_close)
     assert not unexpected_prompts
     close.assert_called_once()
     if reopen:

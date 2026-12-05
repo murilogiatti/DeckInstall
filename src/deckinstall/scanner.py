@@ -93,15 +93,18 @@ def _pe_subsystem(exe: Path) -> int | None:
         return None
 
 
-def _only_loose_exes(folder: Path) -> bool:
-    """A folder of unrelated .exe files and nothing else (no DLLs, data or subfolders): a
-    downloads/backup folder of tools and installers, not a game."""
+def _only_loose_exes(folder: Path, interrupted: Callable[[], bool]) -> bool:
+    """Whether a folder contains only unrelated loose executables."""
+    count = 0
     try:
-        entries = list(folder.iterdir())
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if interrupted() or not entry.name.lower().endswith(".exe") or not entry.is_file():
+                    return False
+                count += 1
     except OSError:
         return False
-    exes = [e for e in entries if e.is_file() and e.suffix.lower() == ".exe"]
-    return len(exes) >= 2 and len(exes) == len(entries)
+    return count >= 2
 
 
 def looks_like_game(
@@ -113,27 +116,36 @@ def looks_like_game(
     """A game is a window program that draws with DirectX, Vulkan, OpenGL or DirectDraw, or sits in
     a recognized engine (Unity, Unreal, Godot, RPG Maker, Ren'Py...). Read from the files only,
     with the same detector as the Library's Graphics and Engine columns."""
-    if _only_loose_exes(game.primary_exe.parent):
-        return False
+    def interrupted() -> bool:
+        return (should_stop is not None and should_stop()) or (
+            deadline is not None and time.monotonic() >= deadline
+        )
+
+    if interrupted():
+        return True
+    if _only_loose_exes(game.primary_exe.parent, interrupted):
+        return interrupted()
+    partial = False
+
+    def _mark_partial() -> None:
+        nonlocal partial
+        partial = True
+
     for exe in [game.primary_exe, *[e for e in game.executables if e != game.primary_exe][:3]]:
-        if should_stop is not None and should_stop():
-            return False
-        if deadline is not None and time.monotonic() >= deadline:
-            return False
+        if interrupted():
+            return True
         if _pe_subsystem(exe) not in (None, _PE_GUI):
             continue
-        try:
-            graphics, engine = detect_game_tech(
-                exe,
-                game.root_dir,
-                should_stop=should_stop,
-                deadline=deadline,
-            )
-        except TypeError:
-            graphics, engine = detect_game_tech(exe, game.root_dir)
+        graphics, engine = detect_game_tech(
+            exe,
+            game.root_dir,
+            should_stop=should_stop,
+            deadline=deadline,
+            on_partial=_mark_partial,
+        )
         if graphics != "-" or engine not in ("-", "Other"):
             return True
-    return False
+    return partial or interrupted()
 
 
 def _judged(
@@ -853,10 +865,7 @@ def scan_all_games(
         if time.monotonic() >= root_deadline:
             partial_event.set()
             return None
-        try:
-            found = scan_game_folder(child, should_stop, deadline=root_deadline)
-        except TypeError:
-            found = scan_game_folder(child, should_stop)
+        found = scan_game_folder(child, should_stop, deadline=root_deadline)
         if time.monotonic() >= root_deadline:
             partial_event.set()
         return _judged(

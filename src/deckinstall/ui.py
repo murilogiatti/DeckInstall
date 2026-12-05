@@ -18,7 +18,6 @@ if TYPE_CHECKING:
 from PySide6.QtCore import (
     QCoreApplication,
     QDateTime,
-    QFileSystemWatcher,
     QLibraryInfo,
     QSettings,
     Qt,
@@ -82,13 +81,15 @@ from .i18n import LOCALES_DIR, set_language, tr
 from .launch_presets import active_flags, apply_presets, parse_presets, turned_off_defaults
 from .launcher_scan import ExternalLauncherGame, scan_external_launcher_games
 from .library import (
+    LIBRARY_DIRNAME,
     Library,
-    default_mount_search_roots,
     discover_libraries,
     disks_without_library,
     ensure_library,
     internal_library_root,
+    list_mount_points,
     list_unavailable_games,
+    read_library_file,
 )
 from .mode_switch import switch_to_standalone, switch_to_steam
 from .modes import STANDALONE, STEAM, ModeEnv, feature_note, is_steamos
@@ -118,7 +119,6 @@ from .scanner import (
     default_scan_roots,
     is_native_linux_exe,
     is_proton_exe,
-    mounted_disks,
     scan_all_games,
     scan_game_folder,
 )
@@ -474,8 +474,7 @@ class MainWindow(QMainWindow):
         self.resize(1080, 700)
         self.setMinimumSize(840, 560)
         self._build_ui()
-        self._setup_mount_watcher()
-        self._refresh_libraries()
+        self._setup_mount_poll()
         self._apply_saved_theme()
         self._redetect_steam()
         if not smoke and self._first_run:
@@ -505,6 +504,16 @@ class MainWindow(QMainWindow):
         timeout = self._NOTIFY_SUCCESS_MS if level == "success" else 0
         self.message_bar.show_message(text, level, key="notify", timeout_ms=timeout)
 
+    def _warn_legacy_hooks(self, names: list[str]) -> None:
+        if self._closed or self._closing_pending:
+            return
+        text = "\n\n".join(tr("standalone.hooks_removed_notice", name=name) for name in names)
+        box = QMessageBox(QMessageBox.Icon.Warning, __app_name__, text, QMessageBox.StandardButton.Ok, self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setWindowModality(Qt.WindowModality.NonModal)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        box.show()
+
     def _track_worker(self, worker: QThread) -> None:
         """Keep a strong reference to running QThreads until finished to prevent Qt SIGABRT."""
         worker.setParent(self)
@@ -520,7 +529,7 @@ class MainWindow(QMainWindow):
                 if getattr(self, attr, None) is worker:
                     setattr(self, attr, None)
             worker.deleteLater()
-            if self._closing_pending and not any(w.isRunning() for w in self._active_workers):
+            if self._closing_pending and not self._running_workers():
                 if self._close_force_timer is not None:
                     self._close_force_timer.stop()
                 self._closing_pending = False
@@ -558,10 +567,28 @@ class MainWindow(QMainWindow):
                 names.append(label)
         return names
 
+    def _running_workers(self) -> list[QThread]:
+        running = []
+        for worker in list(self._active_workers):
+            try:
+                if worker.isRunning():
+                    running.append(worker)
+            except RuntimeError:  # a nested Qt event loop can process deleteLater
+                self._active_workers.discard(worker)
+        return running
+
+    def _cancel_running_workers(self) -> None:
+        for worker in self._running_workers():
+            try:
+                cancel = getattr(worker, "cancel", None)
+                (cancel if callable(cancel) else worker.requestInterruption)()
+            except RuntimeError:
+                continue
+
     def _on_close_force_timeout(self) -> None:
         if not self._closing_pending:
             return
-        running = [w for w in list(self._active_workers) if w.isRunning()]
+        running = self._running_workers()
         if not running and not self._vdf_applying:
             self._closing_pending = False
             self._force_cancelling = False
@@ -569,45 +596,48 @@ class MainWindow(QMainWindow):
             return
         if self._force_cancelling:
             ops_text = ", ".join(self._active_write_op_names(running)) or tr("status.closing_op_unknown")
-            if ask_yes_no(_dialog_parent(self), tr("status.closing_still_running_prompt", ops=ops_text)):
-                logging.warning(
-                    "User forced exit with write workers still running after %d ms: %s",
-                    self._FORCE_CANCEL_GRACE_MS,
-                    [type(w).__name__ for w in running],
-                )
-                self._force_closing = True
+            force = ask_yes_no(_dialog_parent(self), tr("status.closing_still_running_prompt", ops=ops_text))
+            if not self._closing_pending:
+                return
+            running = self._running_workers()
+            if force:
+                if running or self._vdf_applying:
+                    logging.warning(
+                        "User forced exit with write workers still running after %d ms: %s",
+                        self._FORCE_CANCEL_GRACE_MS,
+                        [type(w).__name__ for w in running],
+                    )
+                    self._force_closing = True
                 self._closing_pending = False
                 self._force_cancelling = False
                 self.close()
-            elif self._closing_pending and (any(w.isRunning() for w in self._active_workers) or self._vdf_applying):
-                if self._close_force_timer is not None:
-                    self._close_force_timer.start(self._FORCE_CANCEL_GRACE_MS)
+            elif (running or self._vdf_applying) and self._close_force_timer is not None:
+                self._close_force_timer.start(self._FORCE_CANCEL_GRACE_MS)
             return
         if self._only_read_only_work():  # scans/checks only read, so abandon them without asking
             logging.warning("Read-only workers still running after close: %s", [type(w).__name__ for w in running])
-            for w in running:
-                if hasattr(w, "cancel") and callable(w.cancel):
-                    w.cancel()
-                else:
-                    w.requestInterruption()
+            self._cancel_running_workers()
             self._force_closing = True
             self._closing_pending = False
             self.close()
             return
         ops_text = ", ".join(self._active_write_op_names(running)) or tr("status.closing_op_unknown")
-        if ask_yes_no(_dialog_parent(self), tr("status.closing_force_prompt", ops=ops_text)):
+        confirmed = ask_yes_no(_dialog_parent(self), tr("status.closing_force_prompt", ops=ops_text))
+        if not self._closing_pending:
+            return
+        running = self._running_workers()
+        if not running and not self._vdf_applying:
+            self._closing_pending = False
+            self.close()
+            return
+        if confirmed:
             self._force_cancelling = True
             self.status_label.setText(tr("status.cancelling"))
-            for w in running:
-                if hasattr(w, "cancel") and callable(w.cancel):
-                    w.cancel()
-                else:
-                    w.requestInterruption()
+            self._cancel_running_workers()
             if self._close_force_timer is not None:
                 self._close_force_timer.start(self._FORCE_CANCEL_GRACE_MS)
-        elif self._closing_pending and (any(w.isRunning() for w in self._active_workers) or self._vdf_applying):
-            if self._close_force_timer is not None:
-                self._close_force_timer.start(5000)
+        elif self._close_force_timer is not None:
+            self._close_force_timer.start(5000)
 
     _READ_ONLY_CLOSE_GRACE_MS = 10000
 
@@ -618,7 +648,7 @@ class MainWindow(QMainWindow):
 
     def _only_read_only_work(self) -> bool:
         """True when everything still running only reads (scans, sizes, checks): nothing to lose."""
-        running = [w for w in self._active_workers if w.isRunning()]
+        running = self._running_workers()
         return bool(running) and not self._vdf_applying and all(getattr(w, "read_only", False) for w in running)
 
     def _defer_close_for_workers(self, event: QCloseEvent) -> None:
@@ -628,7 +658,7 @@ class MainWindow(QMainWindow):
         and the process ends as soon as they stop; there is nothing to wait for on screen.
         """
         self._closing_pending = True
-        running = sorted(type(w).__name__ for w in self._active_workers if w.isRunning())
+        running = sorted(type(w).__name__ for w in self._running_workers())
         read_only = self._only_read_only_work()
         logging.info(
             "Close waits for %s%s", ", ".join(running) or "a Steam write", " (window hidden)" if read_only else ""
@@ -660,13 +690,14 @@ class MainWindow(QMainWindow):
             # Never cancel or double-prompt while an async VDF queue write is in flight.
             self._defer_close_for_workers(event)
             return
-        for w in list(self._active_workers):
+        for w in self._running_workers():
             if getattr(w, "read_only", False):
-                if hasattr(w, "cancel") and callable(w.cancel):
-                    w.cancel()
-                else:
-                    w.requestInterruption()
-        if any(w.isRunning() for w in self._active_workers):
+                try:
+                    cancel = getattr(w, "cancel", None)
+                    (cancel if callable(cancel) else w.requestInterruption)()
+                except RuntimeError:
+                    continue
+        if self._running_workers():
             self._defer_close_for_workers(event)
             return
         if (
@@ -708,9 +739,6 @@ class MainWindow(QMainWindow):
             self._close_force_timer.stop()
         self._auto_art_timer.stop()
         self._vdf_watch_timer.stop()
-        mount_timer = getattr(self, "_mount_refresh_timer", None)
-        if mount_timer is not None:
-            mount_timer.stop()
         mount_poll = getattr(self, "_mount_poll_timer", None)
         if mount_poll is not None:
             mount_poll.stop()
@@ -955,6 +983,7 @@ class MainWindow(QMainWindow):
         )
         self._track_worker(worker)
         worker.ready.connect(_on_detected)
+        worker.hooks_removed.connect(self._warn_legacy_hooks)
         worker.failed.connect(self._on_background_failed)
         worker.finished.connect(self._maybe_start_initial_scan)
         worker.start()
@@ -1011,95 +1040,96 @@ class MainWindow(QMainWindow):
 
         return build_add_page(self)
 
-    def _setup_mount_watcher(self) -> None:
-        """Refresh libraries when a disk is mounted or removed."""
-        self._mount_refresh_timer = QTimer(self)
-        self._mount_refresh_timer.setSingleShot(True)
-        self._mount_refresh_timer.setInterval(1500)
-        self._mount_refresh_timer.timeout.connect(self._refresh_shortcuts)
-        self._mount_watcher = QFileSystemWatcher(self)
-        dirs = [str(d) for d in default_mount_search_roots() if d.is_dir()]
-        if dirs:
-            self._mount_watcher.addPaths(dirs)
-        self._mount_watcher.directoryChanged.connect(lambda _p: self._mount_refresh_timer.start())
-
-        self._known_mounted_disks: tuple[Path, ...] = self._snapshot_mounted_disks()
-        self._known_external_libraries: frozenset[Path] = self._snapshot_external_libraries()
+    def _setup_mount_poll(self) -> None:
+        """Poll removable disks without waiting on their filesystems in the UI."""
+        self._mount_poll_worker: SteamOpWorker | None = None
+        self._known_mounted_disks: frozenset[Path] | None = None
+        self._known_external_libraries: frozenset[tuple[Path, str]] | None = None
         self._mount_poll_timer = QTimer(self)
         self._mount_poll_timer.setInterval(5000)
         self._mount_poll_timer.timeout.connect(self._poll_mounted_disks)
         self._mount_poll_timer.start()
-
-    def _snapshot_mounted_disks(self) -> tuple[Path, ...]:
-        try:
-            return tuple(mounted_disks())
-        except OSError:
-            return ()
-
-    def _snapshot_external_libraries(self) -> frozenset[Path]:
-        try:
-            return frozenset(
-                lib.root
-                for lib in discover_libraries(self._mount_search_roots)
-                if not lib.internal and lib.available
-            )
-        except Exception:
-            return frozenset()
+        self._poll_mounted_disks()
 
     def _poll_mounted_disks(self) -> None:
-        """Lightweight 5s poll of mounted_disks() to detect SD/USB removal or return."""
-        if self._closing_pending or self._closed or self._steam_busy:
+        if self._closing_pending or self._closed or self._steam_busy or self._mount_poll_worker is not None:
             return
-        current_disks = self._snapshot_mounted_disks()
-        if current_disks == self._known_mounted_disks:
-            return
-        self._known_mounted_disks = current_disks
-        current_libs = self._snapshot_external_libraries()
-        lost = self._known_external_libraries - current_libs
-        returned = current_libs - self._known_external_libraries
-        self._known_external_libraries = current_libs
-        if not lost and not returned:
-            return
-        self._refresh_shortcuts()
-        if lost and not returned:
-            self.notify(tr("library.disk_removed_notice"), "warning")
-        elif returned and not lost:
-            self.notify(tr("library.disk_added_notice"), "info")
-        else:
-            self.notify(tr("library.disks_changed_notice"), "info")
+        roots = self._mount_search_roots
+        previous_disks = self._known_mounted_disks
+        previous_libs = self._known_external_libraries
 
-    def _check_standalone_runtime_online(
-        self,
-        *,
-        require_proton: bool = True,
-        require_umu: bool = True,
-        any_default_proton: bool = False,
-    ) -> bool:
-        """Warn immediately if UMU-Proton / umu-run is missing and the device is offline."""
+        def _snapshot() -> object:
+            mounts = list_mount_points(roots)
+            libraries: set[tuple[Path, str]] = set()
+            empty_disks: list[Path] = []
+            for mount in mounts:
+                root = mount / LIBRARY_DIRNAME
+                data = read_library_file(root)
+                if data is None:
+                    empty_disks.append(mount)
+                else:
+                    libraries.add((root, str(data["id"])))
+            current_disks = frozenset(mounts)
+            current_libs = frozenset(libraries)
+            if (current_disks, current_libs) == (previous_disks, previous_libs):
+                return None
+            libs = discover_libraries(roots, mount_points=mounts)
+            return current_disks, current_libs, libs, empty_disks, list_unavailable_games(libs)
+
+        def _apply(result: Any) -> None:
+            if result is None or self._closing_pending or self._closed or self._steam_busy:
+                return
+            disks, libraries, libs, empty_disks, unavailable = result
+            self._known_mounted_disks = disks
+            self._known_external_libraries = libraries
+            self._show_libraries(libs, empty_disks, unavailable)
+            if previous_libs is None:
+                return
+            lost = previous_libs - libraries
+            returned = libraries - previous_libs
+            if not lost and not returned:
+                return
+            self._refresh_shortcuts(refresh_libraries=False)
+            if lost and not returned:
+                self.notify(tr("library.disk_removed_notice"), "warning")
+            elif returned and not lost:
+                self.notify(tr("library.disk_added_notice"), "info")
+            else:
+                self.notify(tr("library.disks_changed_notice"), "info")
+
+        def _finished() -> None:
+            self._mount_poll_worker = None
+
+        worker = SteamOpWorker(_snapshot)
+        worker.read_only = True  # type: ignore[attr-defined]
+        self._mount_poll_worker = worker
+        self._track_worker(worker)
+        worker.finished_ok.connect(_apply)
+        worker.finished.connect(_finished)
+        worker.start()
+
+    def _check_standalone_runtime_online(self, *, require_umu: bool = True) -> bool:
+        """Ask whether to proceed when a required runtime is missing and connectivity is unknown."""
         from .runtime_manager import find_system_umu_run
 
-        has_umu = (not require_umu) or find_system_umu_run() is not None or get_umu_run_path().is_file()
-        if not require_proton:
-            has_proton = True
-        elif any_default_proton:
-            has_proton = bool(list_default_proton_dirs())
-        else:
-            has_proton = bool(list_umu_proton_dirs())
-        if has_umu and has_proton:
-            return True
-        if is_network_available():
-            return True
         missing_parts: list[str] = []
-        if not has_proton:
+        if not list_umu_proton_dirs():
             missing_parts.append("UMU-Proton")
-        if not has_umu:
+        if require_umu and find_system_umu_run() is None and not get_umu_run_path().is_file():
             missing_parts.append("umu-launcher")
-        QMessageBox.warning(
-            _dialog_parent(self),
-            __app_name__,
+        if not missing_parts or is_network_available():
+            return True
+        box = QMessageBox(
+            QMessageBox.Icon.Warning, __app_name__,
             tr("standalone.offline_runtime_missing", missing=" + ".join(missing_parts)),
+            QMessageBox.StandardButton.Cancel, _dialog_parent(self),
         )
-        return False
+        proceed = box.addButton(tr("standalone.offline_continue"), QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        confirmed = box.clickedButton() is proceed
+        box.deleteLater()
+        return confirmed
 
     def _refresh_libraries(self) -> None:
         """Rebuild the install-target library list and the absent-disk banner."""
@@ -1113,6 +1143,9 @@ class MainWindow(QMainWindow):
             logging.warning("Library discovery failed: %s", exc)
             libs, disks, unavailable = [], [], []
 
+        self._show_libraries(libs, disks, unavailable)
+
+    def _show_libraries(self, libs: list[Library], disks: list[Path], unavailable: list[dict[str, str]]) -> None:
         combo = self.add_library_combo
         wanted = str(self.settings.value("install/library", "") or "")
         combo.blockSignals(True)
@@ -1620,8 +1653,6 @@ class MainWindow(QMainWindow):
         if not src.is_file():
             QMessageBox.warning(_dialog_parent(self), __app_name__, tr("install.invalid_file"))
             return
-        if src.suffix.lower() in (".exe", ".msi") and not self._check_standalone_runtime_online():
-            return
         name = self.add_name.text().strip()
         # Installers and archives go to the library chosen in step 3 (the game name comes from step 2).
         lib_ok, lib = self._selected_library()
@@ -1644,6 +1675,13 @@ class MainWindow(QMainWindow):
         self._track_worker(self._extract_worker)
         self._extract_worker.progress.connect(self._on_extract_progress)
         worker = self._extract_worker
+
+        def _confirm_runtime(answer: list[bool]) -> None:
+            answer[0] = (
+                not self._closing_pending and not self._closed and self._check_standalone_runtime_online()
+            )
+
+        worker.confirm_runtime.connect(_confirm_runtime, Qt.ConnectionType.BlockingQueuedConnection)
         worker.finished_ok.connect(lambda path: self._on_extract_done(path, worker.kind))
         self._extract_worker.cancelled.connect(self._on_extract_cancelled)
         self._extract_worker.failed.connect(self._on_extract_failed)
@@ -2589,8 +2627,11 @@ class MainWindow(QMainWindow):
         except Exception:
             logging.exception("Could not refresh launchers with a missing Proton")
 
-    def _refresh_shortcuts(self, *, on_done: Callable[[], None] | None = None) -> None:
-        self._refresh_libraries()
+    def _refresh_shortcuts(
+        self, *, on_done: Callable[[], None] | None = None, refresh_libraries: bool = True,
+    ) -> None:
+        if refresh_libraries:
+            self._refresh_libraries()
         self._shortcuts_req_id += 1
         req_id = self._shortcuts_req_id
         paths_snapshot = self.paths
@@ -2626,6 +2667,7 @@ class MainWindow(QMainWindow):
         )
         self._track_worker(worker)
         worker.ready.connect(_on_loaded)
+        worker.hooks_removed.connect(self._warn_legacy_hooks)
         worker.failed.connect(self._on_background_failed)
         if on_done is not None:
             worker.finished.connect(on_done)
@@ -2769,7 +2811,7 @@ class MainWindow(QMainWindow):
         self.btn_configure_game.setEnabled(idle and sel is not None)
         self._update_play_button(sel)
         row_key = self._selected_row_key()
-        self.act_favorite.setEnabled(bool(row_key))
+        self.act_favorite.setEnabled(idle and bool(row_key))
         self.act_game_art.setEnabled(bool(row_key) and not self._steam_busy)
         self.act_favorite.setChecked(bool(row_key) and row_key in library_extras.favorites(self.settings))
         managed = self._managed_library_game(sel[1]) if sel is not None else None
@@ -3621,6 +3663,8 @@ class MainWindow(QMainWindow):
 
     def _play_selected_game(self) -> None:
         """Play the selected game, or stop it when it is already running."""
+        if self._steam_busy:
+            return
         sel = self._selected_library_item()
         if not sel:
             return
@@ -3634,8 +3678,18 @@ class MainWindow(QMainWindow):
             return
         if state != "idle":
             return
-        if isinstance(obj, StandaloneGame) and not self._check_standalone_runtime_online(any_default_proton=True):
-            return
+        if (
+            isinstance(obj, StandaloneGame)
+            and obj.proton_name.strip() in ("", "UMU-Proton")
+            and not list_default_proton_dirs()
+            and not is_win32_prefix(obj.prefix_dir)
+        ):
+            from .steam_paths import find_proton_binary
+
+            steam_root = find_steam_root()
+            has_steam_proton = steam_root is not None and find_proton_binary(steam_root, include_custom=False)
+            if not has_steam_proton and not self._check_standalone_runtime_online(require_umu=False):
+                return
         if not self._confirm_play_with_low_memory(obj.app_name if isinstance(obj, ShortcutEntry) else obj.name):
             return
         self._close_stale_instance(key, obj, lambda: self._launch_library_game(key, kind, obj))
@@ -3663,6 +3717,8 @@ class MainWindow(QMainWindow):
     def _launch_library_game(
         self, key: str, kind: str, obj: ShortcutEntry | StandaloneGame | ExternalLauncherGame,
     ) -> None:
+        if self._scope_busy("maint_write"):
+            return
         if isinstance(obj, ShortcutEntry):
             rungameid = (obj.appid_u32 << 32) | 0x02000000
             try:
@@ -3687,6 +3743,9 @@ class MainWindow(QMainWindow):
         ) -> None:
             if self._closing_pending or not self._play.is_preparing(key, attempt):
                 return  # closing, or this attempt timed out / was replaced: never launch twice
+            if self._scope_busy("maint_write"):
+                self._play.cancel(key)
+                return
             if status != "ok":
                 self._play.cancel(key)
             if status == "win32":
@@ -3717,6 +3776,7 @@ class MainWindow(QMainWindow):
         worker = LaunchPrepWorker(kind, obj, paths_snap)
         self._track_worker(worker)
         worker.ready.connect(_on_prep_ready)
+        worker.hooks_removed.connect(self._warn_legacy_hooks)
 
         def _on_inhibit_unavailable(reason: str) -> None:
             if self._closing_pending or getattr(self, "_inhibit_warned", False):
@@ -3730,6 +3790,8 @@ class MainWindow(QMainWindow):
         worker.start()
 
     def _move_selected_game(self) -> None:
+        if self._steam_busy:
+            return
         sel = self._selected_library_item()
         game = self._managed_library_game(sel[1]) if sel is not None else None
         if game is not None:
@@ -3747,21 +3809,24 @@ class MainWindow(QMainWindow):
         for w in (
             self.act_ext_to_steam,
         ):
-            w.setEnabled(enabled)
+            w.setEnabled(enabled and not self._scope_busy("library"))
 
     @property
     def _busy_count(self) -> int:
         return sum(self._busy_scopes.values())
 
     def _scope_busy(self, scope: str) -> bool:
-        return self._busy_scopes.get("global", 0) > 0 or self._busy_scopes.get(scope, 0) > 0
+        return (
+            self._busy_scopes.get("global", 0) > 0
+            or self._busy_scopes.get(scope, 0) > 0
+            or (scope in ("maint", "library") and self._busy_scopes.get("maint_write", 0) > 0)
+        )
 
     @property
     def _steam_busy(self) -> bool:
         return (
-            self._scope_busy("global")
-            or self._busy_scopes.get("library", 0) > 0
-            or self._busy_scopes.get("vdf", 0) > 0
+            self._scope_busy("library")
+            or self._scope_busy("vdf")
         )
 
     def _begin_busy(self, scope: str = "global") -> None:
@@ -3830,6 +3895,8 @@ class MainWindow(QMainWindow):
             if widget is not None:
                 widget.setEnabled(can_vdf)
         self._set_vdf_write_enabled(can_vdf)
+        if not lib_idle:
+            self.act_game_art.setEnabled(False)
         if lib_idle:
             self._update_library_action_states()
         if maint_idle:
@@ -4473,6 +4540,8 @@ class MainWindow(QMainWindow):
                 self._remove_steam_shortcut_async(steam_entry, refresh_games=True)
 
     def _remove_selected_shortcut(self) -> None:
+        if self._steam_busy:
+            return
         sel = self._selected_library_item()
         if not sel:
             return

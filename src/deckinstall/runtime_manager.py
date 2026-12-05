@@ -791,13 +791,24 @@ def superseded_managed_compat_tools() -> list[Path]:
     return superseded
 
 
-def is_network_available(timeout: float = 2.5) -> bool:
-    """Fast TCP reachability check to GitHub before starting a runtime download."""
-    try:
-        with socket.create_connection(("api.github.com", 443), timeout=timeout):
-            return True
-    except OSError:
-        return False
+def is_network_available(timeout: float = 2.0) -> bool:
+    """Check GitHub reachability with a total wait bound, including DNS."""
+    if os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy"):
+        return True  # a direct socket would bypass the download's proxy
+    timeout = min(timeout, 2.0)
+    connected = threading.Event()
+
+    def _connect() -> None:
+        try:
+            with socket.create_connection(("api.github.com", 443), timeout=timeout):
+                connected.set()
+        except OSError:
+            pass
+
+    probe = threading.Thread(target=_connect, daemon=True)
+    probe.start()
+    probe.join(timeout)
+    return connected.is_set()
 
 
 def _parse_umu_proton_version(name: str) -> tuple[int, int, int, str] | None:

@@ -2327,6 +2327,7 @@ def plan_sync_all(
             action, reason, reason_code, reason_params = "CONFLICT", problem, prob_code, prob_params
         if state.waiting and action in ("IN_SYNC", "PUSH", "NO_SAVES"):
             reason += f" ({len(state.waiting)} shared file(s) still arriving or damaged; not used)"
+            reason_params += (("waiting", str(len(state.waiting))),)
         plan.append(
             SyncPlanItem(
                 action=action,

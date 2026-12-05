@@ -464,7 +464,7 @@ def test_quick_wins_ui_theme_dialogs_locales_and_3000_games() -> None:
             win.close()
 
 
-def test_library_view_switch_and_shortcuts_activated_focus() -> None:
+def test_library_view_switch_and_shortcuts_focus() -> None:
     from deckinstall import ui_library_grid
 
     app = _app()
@@ -487,9 +487,6 @@ def test_library_view_switch_and_shortcuts_activated_focus() -> None:
             )
             win._apply_shortcuts_data(None, [], [sa], [], "", runner_labels={})
             app.processEvents()
-            with mock.patch.object(win, "_open_configure_game_dialog") as cfg:
-                win.shortcuts_list.activated.emit(win.shortcuts_list.model().index(0, 0))
-                cfg.assert_called_once()
             ui_library_grid.set_view(win, "grid")
             app.processEvents()
             assert win.library_grid.isVisible()
@@ -800,3 +797,75 @@ def test_runtime_uninstall_cancel_keeps_dialog_open_with_remaining_selected() ->
         finally:
             win._force_closing = True
             win.close()
+
+
+@pytest.mark.parametrize("already_cancelling", [False, True])
+def test_force_close_rechecks_workers_after_confirmation(tmp_path: Path, monkeypatch, already_cancelling: bool) -> None:
+    from shiboken6 import delete
+
+    app = _app()
+    win = _window(app, str(tmp_path))
+    assert ui._wait_for_workers(app, win, 5)
+    finished_worker = mock.Mock(spec=QThread)
+    finished_worker.read_only = False
+    finished_worker.isRunning.return_value = True
+    finished_worker.requestInterruption.side_effect = RuntimeError("C++ object already deleted")
+    stale_wrapper = QThread()
+    win._active_workers.add(finished_worker)
+    win._force_cancelling = already_cancelling
+    win._closing_pending = True
+    close = mock.Mock()
+    monkeypatch.setattr(win, "close", close)
+
+    def confirm(*_args):
+        win._active_workers.discard(finished_worker)
+        delete(stale_wrapper)
+        win._active_workers.add(stale_wrapper)
+        return True
+
+    monkeypatch.setattr(ui, "ask_yes_no", confirm)
+    try:
+        win._on_close_force_timeout()
+        finished_worker.requestInterruption.assert_not_called()
+        assert stale_wrapper not in win._active_workers
+        assert not win._force_closing
+        close.assert_called_once()
+    finally:
+        win._active_workers.clear()
+        win._closing_pending = False
+
+
+def test_maintenance_delete_blocks_library_actions_while_scan_does_not(tmp_path: Path, monkeypatch) -> None:
+    from deckinstall import ui_maintenance
+
+    app = _app()
+    win = _window(app, str(tmp_path))
+    assert ui._wait_for_workers(app, win, 5)
+    release = threading.Event()
+    def finish_delete(worker):
+        release.wait(5)
+        worker.done.emit(0, 0, [], [], "")
+
+    monkeypatch.setattr(ui_maintenance.MaintDeleteWorker, "run", finish_delete)
+    game = StandaloneGame(
+        "Game", tmp_path, tmp_path / "game.exe", tmp_path / "pfx", "", None, "", "",
+        tmp_path / "launch.sh", tmp_path / "game.desktop",
+    )
+    monkeypatch.setattr(win, "_selected_library_item", lambda: ("standalone", game))
+    win._update_library_action_states()
+    controls = [win.btn_play_game, win.btn_configure_game, win.act_move_game, win.act_remove_game]
+    try:
+        assert all(control.isEnabled() for control in controls)
+        win._begin_busy("maint")
+        assert all(control.isEnabled() for control in controls)
+        win._end_busy("maint")
+        ui_maintenance._run_maint_delete(win, [])
+        win._update_library_action_states()
+        assert not any(control.isEnabled() for control in controls)
+        release.set()
+        assert ui._wait_for_workers(app, win, 5)
+        assert all(control.isEnabled() for control in controls)
+    finally:
+        release.set()
+        assert ui._wait_for_workers(app, win, 5)
+        win.close()

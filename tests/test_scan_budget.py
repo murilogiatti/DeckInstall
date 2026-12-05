@@ -228,3 +228,91 @@ def test_initial_scan_runs_once_after_redetect_steam_in_smoke_mode(tmp_path: Pat
         assert scan_calls == [1]
     finally:
         win.close()
+
+
+def test_game_classification_keeps_unknown_after_deadline_or_cancellation(tmp_path: Path, monkeypatch) -> None:
+    from deckinstall import scanner
+
+    exe = tmp_path / "game.exe"
+    _make_pe_exe(exe)
+    (tmp_path / "other.dat").touch()
+    game = scanner.scan_game_folder(tmp_path)
+    assert game is not None
+    assert not scanner.looks_like_game(game)
+    assert scanner.looks_like_game(game, deadline=time.monotonic() - 1)
+    assert scanner.looks_like_game(game, should_stop=lambda: True)
+
+    stopped = False
+
+    def detect(*_args, **_kwargs):
+        nonlocal stopped
+        stopped = True
+        return "-", "Other"
+
+    monkeypatch.setattr(scanner, "detect_game_tech", detect)
+    assert scanner.looks_like_game(game, should_stop=lambda: stopped)
+
+
+def test_scan_type_error_never_retries_without_bounds(tmp_path: Path, monkeypatch) -> None:
+    from unittest.mock import Mock
+
+    import pytest
+
+    from deckinstall import scanner
+
+    root = tmp_path / "disk"
+    folder = root / "Game"
+    folder.mkdir(parents=True)
+    _make_pe_exe(folder / "game.exe")
+    game = scanner.scan_game_folder(folder)
+    assert game is not None
+    detect = Mock(side_effect=TypeError("detector failure"))
+    monkeypatch.setattr(scanner, "detect_game_tech", detect)
+    deadline = time.monotonic() + 5
+    with pytest.raises(TypeError, match="detector failure"):
+        scanner.looks_like_game(game, deadline=deadline)
+    detect.assert_called_once()
+    assert detect.call_args.kwargs["deadline"] == deadline
+
+    scan = Mock(side_effect=TypeError("scan failure"))
+    monkeypatch.setattr(scanner, "scan_game_folder", scan)
+    assert not scanner.scan_all_games([root])
+    scan.assert_called_once()
+    assert scan.call_args.kwargs["deadline"] > time.monotonic()
+
+
+def test_tech_scans_executable_folder_before_budget_is_spent(tmp_path: Path) -> None:
+    folder = tmp_path / "Game"
+    exe_dir = folder / "assets" / "vendor" / "client" / "custom-bin"
+    exe_dir.mkdir(parents=True)
+    exe = exe_dir / "game.exe"
+    _make_pe_exe(exe)
+    (exe_dir / "UnityPlayer.dll").write_bytes(b"MZ")
+    for index in range(30):
+        (folder / f"bulk-{index}").touch()
+    assert detect_game_tech(exe, folder, max_entries=8)[1].startswith("Unity")
+
+
+def test_tech_scans_nested_code_before_bulk_content(tmp_path: Path) -> None:
+    folder = tmp_path / "Game"
+    binaries = folder / "Engine" / "Binaries"
+    binaries.mkdir(parents=True)
+    exe = folder / "game.exe"
+    _make_pe_exe(exe)
+    (binaries / "UnityPlayer.dll").write_bytes(b"MZ")
+    content = folder / "Content"
+    content.mkdir()
+    for index in range(30):
+        (content / f"data-{index}").touch()
+    assert detect_game_tech(exe, folder, max_entries=10)[1].startswith("Unity")
+
+
+def test_tech_budget_truncation_is_not_cached(tmp_path: Path) -> None:
+    folder = tmp_path / "Game"
+    content = folder / "assets"
+    content.mkdir(parents=True)
+    exe = folder / "game.exe"
+    _make_pe_exe(exe)
+    (content / "UnityPlayer.dll").write_bytes(b"MZ")
+    assert detect_game_tech(exe, folder, max_entries=1)[1] == "Other"
+    assert detect_game_tech(exe, folder)[1].startswith("Unity")

@@ -158,6 +158,7 @@ class UiLifecycleTests(unittest.TestCase):
         busy = mock.Mock()
         busy.isRunning.return_value = True  # stop closeEvent before QMainWindow.closeEvent
         win._active_workers = {busy}
+        win._running_workers.side_effect = lambda: ui.MainWindow._running_workers(win)
         with mock.patch.object(ui, "QMessageBox") as box_type:
             ev = QCloseEvent()
             ui.MainWindow.closeEvent(win, ev)

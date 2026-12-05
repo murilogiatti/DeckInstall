@@ -1055,14 +1055,14 @@ class CoreTests(unittest.TestCase):
             mock.patch("deckinstall.ui.list_standalone_games", return_value=[]) as standalone,
             mock.patch("deckinstall.ui.scan_all_games", return_value=[]) as scan,
             mock.patch("deckinstall.ui.discover_libraries", return_value=[]) as discover,
-            mock.patch("deckinstall.ui.disks_without_library", return_value=[]) as disks,
+            mock.patch("deckinstall.ui.list_mount_points", return_value=[]) as disks,
         ):
             win = MainWindow(app, smoke=True)
             self.assertTrue(ui_mod._wait_for_workers(app, win, 10.0))
             scan.assert_called_once_with(roots=[], should_stop=mock.ANY)
             standalone.assert_called_once()
             self.assertIsNotNone(standalone.call_args.args[0])  # one games folder, not every disk
-            discover.assert_called_with([])
+            discover.assert_called_with([], mount_points=[])
             disks.assert_called_with([])
             self.assertTrue(win.close())
             app.processEvents()
@@ -1326,10 +1326,10 @@ class CoreTests(unittest.TestCase):
                 (g_good / "game.exe").write_bytes(pe_exe_bytes())
                 orig_scan = scan_game_folder
 
-                def _flaky_scan(folder: Path, should_stop=None):
+                def _flaky_scan(folder: Path, should_stop=None, *, deadline=None):
                     if folder.name == "BadAppID":
                         raise PermissionError("denied")
-                    return orig_scan(folder, should_stop)
+                    return orig_scan(folder, should_stop, deadline=deadline)
 
                 with mock.patch("deckinstall.scanner.scan_game_folder", side_effect=_flaky_scan):
                     games = scan_all_games([root])

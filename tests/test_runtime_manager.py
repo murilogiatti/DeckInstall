@@ -1187,3 +1187,35 @@ def test_github_cache_revalidation_refreshes_mtime_without_rewriting(
     assert refreshed.st_ino == original.st_ino
     rm._write_github_cache("https://api.github.com/repos/test/other", '"new"', {})
     assert target.exists()
+
+
+def test_network_probe_bounds_stalled_dns_in_a_daemon(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    monkeypatch.delenv("https_proxy", raising=False)
+    release = threading.Event()
+    daemon: list[bool] = []
+
+    def stalled(*_args, **_kwargs):
+        daemon.append(threading.current_thread().daemon)
+        release.wait(5)
+        raise OSError("DNS unavailable")
+
+    monkeypatch.setattr(rm.socket, "create_connection", stalled)
+    started = time.monotonic()
+    try:
+        assert not rm.is_network_available(timeout=8)
+        assert time.monotonic() - started < 2.5
+        assert daemon == [True]
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("proxy_variable", ["HTTPS_PROXY", "https_proxy"])
+def test_network_probe_lets_configured_https_proxy_handle_download(monkeypatch, proxy_variable: str) -> None:
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    monkeypatch.delenv("https_proxy", raising=False)
+    monkeypatch.setenv(proxy_variable, "http://proxy.invalid:3128")
+    connect = Mock(side_effect=AssertionError("direct TCP probe should be skipped"))
+    monkeypatch.setattr(rm.socket, "create_connection", connect)
+    assert rm.is_network_available()
+    connect.assert_not_called()

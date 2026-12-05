@@ -185,7 +185,7 @@ def _v1_fields(raw: dict[str, Any], game_dir: Path) -> dict[str, Any]:
 
 _KNOWN_V2_TOP_KEYS = frozenset({
     "schema", "id", "name", "created_at", "updated_at", "app_version",
-    "game", "source", "runtime", "prefix", "cache", "created", "logs",
+    "game", "source", "runtime", "prefix", "cache", "created", "logs", "meta",
 })
 
 
@@ -240,6 +240,8 @@ def _v2_fields(raw: dict[str, Any], game_dir: Path, *, schema_version: int = SCH
         "cache_dir": decode_path(cache_raw, root) if cache_raw else None,
         "meta": {
             "created_at": _str(raw.get("created_at")),
+            **({"hooks": runtime["hooks"]} if "hooks" in runtime else {}),
+            "manifest_meta": _section(raw, "meta"),
             "app_version": _str(raw.get("app_version")),
             "source": {k: v for k, v in source.items() if k != "steam_appid"},
             "proton_mode": _str(proton.get("mode")) or "pinned",
@@ -339,6 +341,7 @@ def build_manifest_v2(fields: dict[str, Any], library_root: Path | None) -> dict
             },
             "winedlloverrides": str(fields.get("winedlloverrides") or ""),
             "launch_options": str(fields.get("launch_options") or ""),
+            **({"hooks": meta["hooks"]} if "hooks" in meta else {}),
             **({"emulator": str(meta["emulator"])} if meta.get("emulator") else {}),
             **({"mode": str(meta["mode"])} if meta.get("mode") in RUN_MODES else {}),
             **(
@@ -369,6 +372,8 @@ def build_manifest_v2(fields: dict[str, Any], library_root: Path | None) -> dict
         },
         "logs": dict(meta.get("logs") or {}),
     }
+    if meta.get("manifest_meta"):
+        payload["meta"] = dict(meta["manifest_meta"])
     extra_top = meta.get("_extra_top")
     if isinstance(extra_top, dict):
         for k, v in extra_top.items():

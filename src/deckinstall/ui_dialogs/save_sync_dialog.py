@@ -1228,18 +1228,14 @@ def _localize_sync_reason(
         code = reason_or_item.reason_code
         params = dict(reason_or_item.reason_params)
         fallback = reason_or_item.reason
-        waiting = reason_or_item.waiting
-        action = reason_or_item.action
     else:
         code = reason_code
         params = dict(reason_params)
         fallback = reason_or_item
-        waiting = 0
-        action = ""
 
     translator = _SYNC_REASON_TRANSLATORS.get(code)
     text = translator(params) if translator is not None else fallback
-    if waiting and action in ("IN_SYNC", "PUSH", "NO_SAVES"):
+    if translator is not None and (waiting := params.get("waiting")):
         text = f"{text} {tr('save_sync.reason_waiting_note', count=waiting)}"
     return text
 
@@ -1596,6 +1592,7 @@ def open_save_sync_dialog(
             self._ops = ops
             self._sync_root = sync_root
             self._max_keep = max_keep
+            self.closed_steam = False
 
         def _confirm(self, message: str, *, close_steam: bool = False) -> bool:
             answer: list[bool] = [False]
@@ -1646,7 +1643,8 @@ def open_save_sync_dialog(
                             if has_steam_cloud and _steam_running_for_restore():
                                 if not self._confirm("", close_steam=True):
                                     continue
-                                close_steam_for_edit(_steam_running_for_restore, shutdown_steam, self.status.emit)
+                                if close_steam_for_edit(_steam_running_for_restore, shutdown_steam, self.status.emit):
+                                    self.closed_steam = True
                                 if not confirmed_open:
                                     proceed, _ = _confirm_sync_game(
                                         item, sending=False, local_device=local_device, peer_running={},

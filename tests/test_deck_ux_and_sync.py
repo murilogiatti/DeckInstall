@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from unittest import mock
 
-from PySide6.QtCore import QPoint, Qt
+import pytest
+from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea, QTableWidgetItem, QWidget
 
-from deckinstall import i18n, library_extras, save_sync, ui
+from deckinstall import extractor, i18n, library, library_extras, save_sync, ui, ui_workers
 from deckinstall.standalone import StandaloneGame
 from deckinstall.ui_cards import _SortableTableItem
 from deckinstall.ui_dialogs import save_sync_dialog
@@ -18,9 +21,9 @@ def _make_offscreen_window(tmp_path: Path, monkeypatch) -> ui.MainWindow:
     app = QApplication.instance() or QApplication([])
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(ui.MainWindow, "_maybe_start_initial_scan", lambda self: None)
-    monkeypatch.setattr(ui.MainWindow, "_refresh_shortcuts", lambda self, on_done=None: None)
+    monkeypatch.setattr(ui.MainWindow, "_refresh_shortcuts", lambda self, **_kwargs: None)
     monkeypatch.setattr(ui.MainWindow, "_refresh_libraries", lambda self: None)
-    win = ui.MainWindow(app)
+    win = ui.MainWindow(app, smoke=True)
     win._closing_pending = False
     return win
 
@@ -79,7 +82,7 @@ def test_library_selected_game_details_label(tmp_path: Path, monkeypatch) -> Non
     _ = QApplication.instance() or QApplication([])
     win = _make_offscreen_window(tmp_path, monkeypatch)
     try:
-        exe = tmp_path / "Games" / "CoolGame" / "CoolGame.exe"
+        exe = tmp_path / "Games" / "CoolGame" / "<b>CoolGame</b>.exe"
         game = StandaloneGame(
             name="Cool Game",
             game_dir=exe.parent,
@@ -116,6 +119,7 @@ def test_library_selected_game_details_label(tmp_path: Path, monkeypatch) -> Non
         assert "DirectX 11" in details
         assert "Unreal Engine 4" in details
         assert str(exe) in details
+        assert win.lbl_library_details.textFormat() == Qt.TextFormat.PlainText
         assert "1 h 01 min" in details
 
         table.setCurrentCell(-1, -1)
@@ -213,95 +217,206 @@ def test_save_sync_reason_codes_have_translations_in_both_languages(tmp_path: Pa
         i18n.set_language(orig_lang)
 
 
-def test_mount_poll_refreshes_and_notifies_when_library_disappears_or_returns(
-    tmp_path: Path, monkeypatch
-) -> None:
-    _ = QApplication.instance() or QApplication([])
+def test_mount_poll_refreshes_on_library_changes_without_overlapping(tmp_path: Path, monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    win = _make_offscreen_window(tmp_path, monkeypatch)
+    assert ui._wait_for_workers(app, win, 5)
+    win._known_mounted_disks = None
+    win._known_external_libraries = None
     sd_mount = tmp_path / "sd"
-    sd_lib_root = sd_mount / "DeckInstallLibrary"
-    fake_lib = mock.MagicMock(internal=False, available=True, root=sd_lib_root)
+    sd_mount.mkdir()
+    win._mount_search_roots = [tmp_path]
+    mounted = True
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+    refreshes = []
+    notices = []
 
-    disks_state = [[sd_mount]]
-    libs_state = [[fake_lib]]
+    def is_mount(path: Path) -> bool:
+        calls.append(threading.current_thread())
+        started.set()
+        assert release.wait(5)
+        return mounted and path == sd_mount
 
-    monkeypatch.setattr(ui, "mounted_disks", lambda: list(disks_state[0]))
-    monkeypatch.setattr(ui, "discover_libraries", lambda _roots=None: list(libs_state[0]))
+    monkeypatch.setattr(library, "_is_mount", is_mount)
+    monkeypatch.setattr(win, "_refresh_shortcuts", lambda **kw: refreshes.append((kw, threading.current_thread())))
+    monkeypatch.setattr(win, "notify", lambda msg, kind="info": notices.append((msg, kind)))
+    try:
+        win._poll_mounted_disks()
+        assert started.wait(2)
+        worker = win._mount_poll_worker
+        assert worker is not None
+        win._poll_mounted_disks()
+        assert win._mount_poll_worker is worker
+        assert calls and all(t is not threading.current_thread() for t in calls)
+        release.set()
+        assert ui._wait_for_workers(app, win, 5)
+        assert not refreshes and not notices
+
+        # A library is created while the mount set stays the same.
+        lib = library.ensure_library(sd_mount / library.LIBRARY_DIRNAME)
+        win._poll_mounted_disks()
+        assert ui._wait_for_workers(app, win, 5)
+        assert refreshes == [({"refresh_libraries": False}, threading.current_thread())]
+        assert [kind for _, kind in notices] == ["info"]
+
+        # Leave the old mount directory and library marker visible after unmounting.
+        mounted = False
+        win._poll_mounted_disks()
+        assert ui._wait_for_workers(app, win, 5)
+        assert len(refreshes) == 2
+        assert [kind for _, kind in notices] == ["info", "warning"]
+        assert not next(item for item in library.discover_libraries([tmp_path]) if item.id == lib.id).available
+    finally:
+        release.set()
+        assert ui._wait_for_workers(app, win, 5)
+        win.close()
+
+
+def test_standalone_offline_warning_defaults_to_cancel_and_allows_play(tmp_path: Path, monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
     win = _make_offscreen_window(tmp_path, monkeypatch)
     try:
-        refreshes = []
-        notices = []
-        monkeypatch.setattr(win, "_refresh_shortcuts", lambda on_done=None: refreshes.append(True))
-        monkeypatch.setattr(win, "notify", lambda msg, kind="info": notices.append((msg, kind)))
+        assert ui._wait_for_workers(app, win, 5)
+        monkeypatch.setattr(ui, "find_steam_root", lambda: None)
+        monkeypatch.setattr(ui, "list_umu_proton_dirs", lambda: [])
+        monkeypatch.setattr(ui, "list_default_proton_dirs", lambda: [])
+        monkeypatch.setattr(ui, "is_network_available", lambda: False)
+        monkeypatch.setattr(win, "_confirm_play_with_low_memory", lambda _name: True)
+        monkeypatch.setattr(win, "_close_stale_instance", lambda _key, _obj, start: start())
+        exe = tmp_path / "game.exe"
+        game = StandaloneGame(
+            "Offline Game", tmp_path, exe, tmp_path / "pfx", "", None, "", "",
+            tmp_path / "launch.sh", tmp_path / "game.desktop",
+        )
+        launched = []
+        warnings = []
+        monkeypatch.setattr(win, "_selected_library_item", lambda: ("standalone", game))
+        monkeypatch.setattr(win, "_launch_library_game", lambda *a: launched.append(a))
 
-        # Unchanged mounts: no refresh, no notice
-        win._poll_mounted_disks()
-        assert refreshes == []
-        assert notices == []
+        def answer_warning() -> None:
+            box = app.activeModalWidget()
+            assert isinstance(box, QMessageBox)
+            warnings.append(box.text())
+            assert box.defaultButton() is box.button(QMessageBox.StandardButton.Cancel)
+            if len(warnings) == 1:
+                QTest.keyClick(box, Qt.Key.Key_Return)
+            else:
+                next(b for b in box.buttons() if b.text() == i18n.tr("standalone.offline_continue")).click()
 
-        # SD card removed
-        disks_state[0] = []
-        libs_state[0] = []
-        win._poll_mounted_disks()
-        assert len(refreshes) == 1
-        assert len(notices) == 1
-        assert notices[0][1] == "warning"
-
-        # SD card re-inserted
-        disks_state[0] = [sd_mount]
-        libs_state[0] = [fake_lib]
-        win._poll_mounted_disks()
-        assert len(refreshes) == 2
-        assert len(notices) == 2
-        assert notices[1][1] == "info"
+        QTimer.singleShot(0, answer_warning)
+        win._play_selected_game()
+        assert not launched
+        QTimer.singleShot(0, answer_warning)
+        win._play_selected_game()
+        assert len(launched) == 1 and len(warnings) == 2
+        assert all("UMU-Proton" in text for text in warnings)
     finally:
         win.close()
 
 
-def test_standalone_offline_warns_before_starting_install_or_play(
-    tmp_path: Path, monkeypatch
-) -> None:
-    _ = QApplication.instance() or QApplication([])
+def test_play_with_pinned_or_local_proton_skips_offline_probe(tmp_path: Path, monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
     win = _make_offscreen_window(tmp_path, monkeypatch)
     try:
-        monkeypatch.setattr(ui, "list_umu_proton_dirs", lambda: [])
-        monkeypatch.setattr(ui, "list_default_proton_dirs", lambda: [])
-        monkeypatch.setattr(ui, "get_umu_run_path", lambda: tmp_path / "missing-umu-run")
-        monkeypatch.setattr("deckinstall.runtime_manager.find_system_umu_run", lambda: None)
-        monkeypatch.setattr(ui, "is_network_available", lambda timeout=2.5: False)
-
-        warnings: list[str] = []
-        monkeypatch.setattr(
-            QMessageBox,
-            "warning",
-            lambda _parent, _title, text, *_a, **_kw: warnings.append(text) or QMessageBox.StandardButton.Ok,
-        )
-
-        # Direct check returns False and warns about UMU-Proton
-        assert win._check_standalone_runtime_online() is False
-        assert len(warnings) == 1
-        assert "UMU-Proton" in warnings[0]
-
-        # Play standalone game offline aborts before LaunchPrepWorker
-        exe = tmp_path / "Games" / "OfflineGame" / "game.exe"
-        exe.parent.mkdir(parents=True)
-        exe.write_bytes(b"MZ")
-        sg = StandaloneGame(
-            name="OfflineGame",
-            game_dir=exe.parent,
-            exe_path=exe,
-            prefix_dir=exe.parent / "pfx",
-            proton_name="UMU-Proton",
-            steam_appid=None,
-            winedlloverrides="",
-            launch_options="",
-            launch_script=exe.parent / "launch.sh",
-            desktop_file=exe.parent / "offline.desktop",
-        )
+        assert ui._wait_for_workers(app, win, 5)
+        probe = mock.Mock(side_effect=AssertionError("network should not be needed"))
+        monkeypatch.setattr(ui, "is_network_available", probe)
+        monkeypatch.setattr("deckinstall.runtime_manager.find_system_umu_run", lambda: tmp_path / "umu-run")
+        monkeypatch.setattr(win, "_confirm_play_with_low_memory", lambda _name: True)
+        monkeypatch.setattr(win, "_close_stale_instance", lambda _key, _obj, start: start())
         launched = []
-        monkeypatch.setattr(win, "_selected_library_item", lambda: ("standalone", sg))
         monkeypatch.setattr(win, "_launch_library_game", lambda *a: launched.append(a))
+        game = StandaloneGame(
+            "Local Game", tmp_path, tmp_path / "game.exe", tmp_path / "pfx", "GE-Proton10-1", None, "", "",
+            tmp_path / "launch.sh", tmp_path / "game.desktop",
+        )
+        monkeypatch.setattr(win, "_selected_library_item", lambda: ("standalone", game))
+        monkeypatch.setattr(ui, "list_default_proton_dirs", lambda: [])
         win._play_selected_game()
-        assert launched == []
-        assert len(warnings) == 2
+        game.proton_name = "Proton 10.0"
+        win._play_selected_game()
+        game.proton_name = ""
+        monkeypatch.setattr(ui, "list_default_proton_dirs", lambda: [tmp_path / "UMU-Proton"])
+        monkeypatch.setattr(ui, "list_umu_proton_dirs", lambda: [tmp_path / "UMU-Proton"])
+        win._play_selected_game()
+        assert win._check_standalone_runtime_online()
+        assert len(launched) == 3
+        probe.assert_not_called()
+    finally:
+        win.close()
+
+
+@pytest.mark.parametrize("use_wine", [False, True])
+def test_gog_probes_network_only_on_wine_fallback(tmp_path: Path, monkeypatch, use_wine: bool) -> None:
+    app = QApplication.instance() or QApplication([])
+    win = _make_offscreen_window(tmp_path, monkeypatch)
+    src = tmp_path / "setup_game.exe"
+    src.touch()
+    probed = mock.Mock(return_value=False)
+    wine = mock.Mock(return_value=tmp_path)
+    monkeypatch.setattr(win, "_selected_library", lambda: (True, None))
+    monkeypatch.setattr(win, "_check_standalone_runtime_online", probed)
+    monkeypatch.setattr(win, "_refresh_games", lambda: None)
+    monkeypatch.setattr(ui.classify, "is_gog_installer", lambda _: True)
+    unpack = mock.Mock(return_value=tmp_path, side_effect=extractor.ToolMissingError() if use_wine else None)
+    monkeypatch.setattr(ui_workers, "extract_gog_installer", unpack)
+    monkeypatch.setattr(ui_workers, "run_windows_installer", wine)
+    monkeypatch.setattr(extractor, "find_steam_root", lambda: None)
+    try:
+        assert ui._wait_for_workers(app, win, 5)
+        win.extract_src.setText(str(src))
+        win._start_extract()
+        assert ui._wait_for_workers(app, win, 5)
+        unpack.assert_called_once()
+        assert probed.call_count == int(use_wine)
+        wine.assert_not_called()
+    finally:
+        win.close()
+
+
+def test_library_configure_ignores_single_click_activation(tmp_path: Path, monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    win = _make_offscreen_window(tmp_path, monkeypatch)
+    try:
+        assert ui._wait_for_workers(app, win, 5)
+        configure = mock.Mock()
+        monkeypatch.setattr(win, "_open_configure_game_dialog", configure)
+        win.nav_tabs.setCurrentIndex(ui.NAV_PAGES.index(ui.PAGE_LIBRARY))
+        win.btn_view_list.click()
+        win.show()
+        table = win.shortcuts_list
+        table.setRowCount(1)
+        table.setItem(0, 0, QTableWidgetItem("Game"))
+        table.setCurrentCell(0, 0)
+        win._filter_library_list()
+        win.activateWindow()
+        table.setFocus()
+        app.processEvents()
+        assert table.isVisible() and table.hasFocus()
+        index = table.model().index(0, 0)
+        table.activated.emit(index)  # also emitted on a single click with KDE's single-click style
+        configure.assert_not_called()
+        table.doubleClicked.emit(index)
+        assert configure.call_count == 1
+        QTest.keyClick(table, Qt.Key.Key_Return)
+        QTest.keyClick(table, Qt.Key.Key_Enter)
+        assert configure.call_count == 3
+    finally:
+        win.close()
+
+
+def test_removed_hooks_warning_is_nonmodal_and_plain_text(tmp_path: Path, monkeypatch) -> None:
+    app = QApplication.instance() or QApplication([])
+    win = _make_offscreen_window(tmp_path, monkeypatch)
+    try:
+        win._warn_legacy_hooks(["<b>Example</b>"])
+        app.processEvents()
+        box = win.findChild(QMessageBox)
+        assert box is not None and box.isVisible() and not box.isModal()
+        assert box.textFormat() == Qt.TextFormat.PlainText
+        assert box.text() == i18n.tr("standalone.hooks_removed_notice", name="<b>Example</b>")
+        box.close()
     finally:
         win.close()

@@ -214,3 +214,32 @@ def test_fsutil_chmod_readonly_rmtree_portable_copytree_and_move_rollback(tmp_pa
             fsutil.copy_or_move_dir_contents(src_merge, dst_merge, move=True)
     assert (dst_merge / "dir_a").read_bytes() == b"existing"
     assert not list(dst_merge.glob("*.movebak"))
+
+def test_move_file_closes_temp_descriptor_when_source_open_fails(tmp_path: Path, monkeypatch) -> None:
+    src, dst = tmp_path / "source", tmp_path / "destination"
+    src.write_bytes(b"keep")
+    real_mkstemp = fsutil.tempfile.mkstemp
+    descriptors: list[int] = []
+
+    def mkstemp(*args, **kwargs):
+        fd, name = real_mkstemp(*args, **kwargs)
+        descriptors.append(fd)
+        return fd, name
+
+    monkeypatch.setattr(fsutil.tempfile, "mkstemp", mkstemp)
+    monkeypatch.setattr(fsutil.os, "rename", mock.Mock(side_effect=OSError(errno.EXDEV, "cross-device")))
+    monkeypatch.setattr(fsutil, "open", mock.Mock(side_effect=PermissionError(errno.EACCES, "denied")), raising=False)
+    try:
+        with pytest.raises(PermissionError):
+            fsutil.move_file_safely(src, dst)
+        assert len(descriptors) == 1
+        with pytest.raises(OSError) as exc:
+            os.fstat(descriptors[0])
+        assert exc.value.errno == errno.EBADF
+        assert list(tmp_path.iterdir()) == [src]
+    finally:
+        for fd in descriptors:
+            try:
+                os.close(fd)
+            except OSError:
+                pass

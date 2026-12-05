@@ -68,6 +68,7 @@ class ExtractWorker(QThread):
     """Background worker that runs installers (setup.exe, .msi, GOG, repacks, Linux .sh) in an isolated prefix."""
 
     progress = Signal(int, str)
+    confirm_runtime = Signal(object)
     finished_ok = Signal(str)
     cancelled = Signal()
     failed = Signal(str)
@@ -93,6 +94,18 @@ class ExtractWorker(QThread):
         return self._cancel_event.is_set() or self.isInterruptionRequested()
 
     def _run_installer(self, installer: Path, repack: bool = False) -> Path:
+        from .extractor import find_proton_binary, find_steam_root
+
+        if self._is_cancelled():
+            raise RuntimeError(tr("install.cancelled"))
+        steam_root = find_steam_root()
+        if steam_root is None or find_proton_binary(steam_root) is None:
+            answer = [True]
+            self.confirm_runtime.emit(answer)
+            if not answer[0]:
+                self.cancel()
+        if self._is_cancelled():
+            raise RuntimeError(tr("install.cancelled"))
         self.progress.emit(20, tr("install.running_installer", name=installer.name))
         out = run_windows_installer(
             installer,

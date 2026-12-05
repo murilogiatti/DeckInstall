@@ -485,7 +485,9 @@ def _run_maint_delete(
     allow_unverified_saves: bool = False,
     backup_unverified: bool = False,
 ) -> None:
-    win._begin_busy("maint")
+    if win._scope_busy("library") or win._scope_busy("maint"):
+        return
+    win._begin_busy("maint_write")
     win.status_label.setText(tr("cleanup.deleting", count=len(items)))
 
     def _on_deleted(
@@ -495,7 +497,7 @@ def _run_maint_delete(
         new_cands: list[CleanupCandidate],
         backup_zip_str: str,
     ) -> None:
-        win._end_busy("maint")
+        win._end_busy("maint_write")
         if win._closing_pending:
             return
         _apply_maint_scan_results(win, new_cands)
@@ -511,7 +513,7 @@ def _run_maint_delete(
             win.notify(msg, "success")
 
     def _on_failed(err: str) -> None:
-        win._end_busy("maint")
+        win._end_busy("maint_write")
         if win._closing_pending:
             return
         msg = tr("cleanup.delete_error", err=err)
@@ -609,7 +611,7 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
     from .ui_workers import SteamOpWorker
     from .vdf_queue import QueuedVdfEdit
 
-    if win._scope_busy("maint"):
+    if win._scope_busy("maint") or win._scope_busy("library"):
         return
     win._begin_busy("maint")
     win.status_label.setText(tr("runtime.uninstall_loading"))
@@ -697,10 +699,12 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
                 dlg, tr("runtime.uninstall_confirm", count=len(chosen), items=listing)
             ):
                 return
+            if win._scope_busy("library") or win._scope_busy("maint"):
+                return
             op_state["busy"] = True
             for b in (btn_all, btn_none, btn_remove, btn_close):
                 b.setEnabled(False)
-            win._begin_busy("maint")
+            win._begin_busy("maint_write")
 
             paths_at_start = win.paths
             queued_now = win.should_queue_vdf_edits()
@@ -769,7 +773,7 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
                 prog_dlg.close()
                 prog_dlg.deleteLater()
                 op_state["busy"] = False
-                win._end_busy("maint")
+                win._end_busy("maint_write")
                 removed, errors, affected, was_cancelled = (
                     result if isinstance(result, tuple) and len(result) == 4 else ([], [], [], False)
                 )
@@ -888,7 +892,7 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
                 prog_dlg.close()
                 prog_dlg.deleteLater()
                 op_state["busy"] = False
-                win._end_busy("maint")
+                win._end_busy("maint_write")
                 if not dlg_alive():
                     if not win._closing_pending:
                         QMessageBox.critical(_dialog_parent(win), __app_name__, tr("runtime.error", err=err))

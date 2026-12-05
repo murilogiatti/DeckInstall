@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 from unittest import mock
 
+import pytest
 from launcher_fixtures import PE, fake_umu_run
 
 from deckinstall import standalone
@@ -76,11 +77,11 @@ def test_old_launcher_is_rewritten_once_and_foreign_one_kept(tmp_path: Path) -> 
     game = _install(tmp_path, "Old Game")
     script = game.launch_script
     old = script.read_text(encoding="utf-8").replace(
-        standalone._LAUNCHER_FORMAT_LINE, "# DeckInstall launcher format 7",
+        standalone._LAUNCHER_FORMAT_LINE, "# DeckInstall launcher format 8",
     )
     script.write_text(old, encoding="utf-8")
     assert standalone.refresh_launcher_if_outdated(game) is True
-    assert "# DeckInstall launcher format 8" in script.read_text(encoding="utf-8")
+    assert script.with_name("launch.sh.prev").read_text() == old
     assert standalone.refresh_launcher_if_outdated(game) is False
 
     script.write_text("#!/bin/sh\nexec wine Game.exe\n", encoding="utf-8")  # the user's own launcher
@@ -88,27 +89,81 @@ def test_old_launcher_is_rewritten_once_and_foreign_one_kept(tmp_path: Path) -> 
     assert script.read_text(encoding="utf-8") == "#!/bin/sh\nexec wine Game.exe\n"
 
 
-def test_format_8_launcher_with_public_mode_is_regenerated(tmp_path: Path) -> None:
+def test_current_launcher_tries_chmod_without_rewriting(tmp_path: Path, monkeypatch) -> None:
     game = _install(tmp_path, "Public Launcher")
     script = game.launch_script
     script.chmod(0o755)
-    assert "# DeckInstall launcher format 8" in script.read_text()
+    prev = script.with_name("launch.sh.prev")
+    prev.write_bytes(b"original backup")
+    inode = script.stat().st_ino
+    chmod = mock.Mock()  # exFAT reports success without changing the mode
+    monkeypatch.setattr(standalone.os, "chmod", chmod)
+    for _ in range(2):
+        assert not standalone.refresh_launcher_if_outdated(game)
+    assert chmod.call_args_list == [mock.call(script, 0o700)] * 2
+    assert script.stat().st_ino == inode
+    assert stat.S_IMODE(script.stat().st_mode) == 0o755
+    assert prev.read_bytes() == b"original backup"
 
-    assert standalone.refresh_launcher_if_outdated(game)
-    assert stat.S_IMODE(script.stat().st_mode) == 0o700
-    assert not standalone.refresh_launcher_if_outdated(game)
 
-
-def test_format_8_launcher_without_log_permissions_is_regenerated(tmp_path: Path) -> None:
+def test_current_launcher_with_old_log_permissions_is_regenerated(tmp_path: Path) -> None:
     game = _install(tmp_path, "Old Log Permissions")
     script = game.launch_script
-    text = script.read_text().replace('  chmod 700 -- "$LOG_DIR"\n', "")
+    text = script.read_text().replace('  chmod 700 -- "$LOG_DIR" || true', '  chmod 700 -- "$LOG_DIR"')
     script.write_text(text)
     script.chmod(0o700)
-
     assert standalone.refresh_launcher_if_outdated(game)
-    assert 'chmod 700 -- "$LOG_DIR"' in script.read_text()
     assert not standalone.refresh_launcher_if_outdated(game)
+
+
+@pytest.mark.parametrize("failing_mode", ["700", "600"])
+def test_launcher_runs_when_log_chmod_fails(tmp_path: Path, monkeypatch, failing_mode: str) -> None:
+    import os
+
+    game = _install(tmp_path, "Non-Unix Logs", 'echo "the game ran"\nexit 17\n')
+    log_dir = standalone.game_log_dir(game)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    (log_dir / "run.log").write_text("previous run")
+    shim = tmp_path / "chmod"
+    shim.write_text(f'#!/bin/sh\n[ "$1" != {failing_mode} ]\n')
+    shim.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    done = subprocess.run(["bash", str(game.launch_script)], capture_output=True, timeout=30)
+    assert done.returncode == 17
+    assert "the game ran" in (log_dir / "run.log").read_text()
+
+
+def test_legacy_hooks_survive_rewrites_and_worker_notifies_once(tmp_path: Path) -> None:
+    from deckinstall.ui_workers_library import ShortcutsRefreshWorker
+
+    game = _install(tmp_path, "Legacy Hooks")
+    manifest = game.game_dir / MANIFEST_V2
+    payload = json.loads(manifest.read_text())
+    hooks = {"pre": "echo legacy-before", "post": "echo legacy-after", "future": {"keep": [1, 2]}}
+    payload["runtime"]["hooks"] = hooks
+    manifest.write_text(json.dumps(payload))
+    game.launch_script.write_text(game.launch_script.read_text().replace(
+        standalone._LAUNCHER_FORMAT_LINE, "# DeckInstall launcher format 6",
+    ))
+    notices: list[str] = []
+
+    def scan() -> list[standalone.StandaloneGame]:
+        loaded = standalone._load_manifest(manifest)
+        assert loaded is not None
+        return [loaded]
+
+    for _ in range(2):
+        worker = ShortcutsRefreshWorker(
+            1, None, list_standalone_games_fn=scan, scan_external_launcher_games_fn=list,
+        )
+        worker.hooks_removed.connect(notices.extend)
+        worker.run()
+        assert json.loads(manifest.read_text())["runtime"]["hooks"] == hooks
+    assert notices == ["Legacy Hooks"]
+    assert "legacy-before" not in game.launch_script.read_text()
+    assert "legacy-after" not in game.launch_script.read_text()
+    standalone.update_standalone_launch_options(game.game_dir, launch_options="%command% -dx11")
+    assert json.loads(manifest.read_text())["runtime"]["hooks"] == hooks
 
 
 def test_windows_launcher_makes_existing_logs_private_before_rotation(tmp_path: Path) -> None:

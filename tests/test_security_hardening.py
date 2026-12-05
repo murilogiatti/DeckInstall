@@ -296,7 +296,7 @@ def test_scan_all_games_skips_root_symlinks(tmp_path: Path) -> None:
 
     scanned: list[Path] = []
 
-    def _fake_scan(folder: Path, _should_stop: object = None) -> None:
+    def _fake_scan(folder: Path, _should_stop: object = None, *, deadline=None) -> None:
         scanned.append(folder)
         return None
 

@@ -107,7 +107,7 @@ _CODE_DIRS = frozenset(
 
 _DLL_STEM_W_RE = re.compile(rb"(?:[A-Za-z0-9_\-]\x00)+$")
 _DLL_EXT_RE = re.compile(rb"\.(?:[dD][lL][lL]|\x00[dD]\x00[lL]\x00[lL]\x00)")
-_cache: dict[tuple[str, str, int, int], tuple[str, str]] = {}
+_cache: dict[tuple[str, str, int, int, int], tuple[str, str]] = {}
 
 
 def is_unreal_binary_name(name: str) -> bool:
@@ -242,7 +242,7 @@ def _ue_fixed_file_version_mm(mm: mmap.mmap) -> tuple[int, int] | None:
 
 
 class _Tree:
-    """File names collected from a bounded, breadth-first walk of the game folder."""
+    """File names collected from a bounded walk, prioritizing the executable and code folders."""
 
     def __init__(
         self,
@@ -259,51 +259,49 @@ class _Tree:
         self.truncated = False
         count = 0
         queue: deque[tuple[Path, int]] = deque([(root, 0)])
-        # Breadth-first so a huge content folder cannot use up the budget before Binaries/ is seen.
+        code_queue: deque[tuple[Path, int]] = deque()
+        if must_list is not None and must_list != root:
+            code_queue.append((must_list, len(must_list.resolve().relative_to(root.resolve()).parts)))
+        # Probe conventional names before enumerating a root that can itself exhaust the budget.
+        if max_depth > 0:
+            for name in sorted(_CODE_DIRS):
+                if ((should_stop is not None and should_stop())
+                        or (deadline is not None and time.monotonic() >= deadline)):
+                    self.truncated = True
+                    break
+                for spelling in dict.fromkeys((name, name.capitalize(), name.upper())):
+                    path = root / spelling
+                    try:
+                        if not path.is_symlink() and path.is_dir():
+                            self.dirs.setdefault(name, path)
+                            code_queue.append((path, 1))
+                    except OSError:
+                        continue
         listed: set[Path] = set()
-        while queue:
-            if count >= max_entries:
+        while code_queue or queue:
+            cur, depth = (code_queue or queue).popleft()
+            if cur in listed:
+                continue
+            if (
+                count >= max_entries
+                or (should_stop is not None and should_stop())
+                or (deadline is not None and time.monotonic() >= deadline)
+            ):
                 self.truncated = True
                 break
-            if should_stop is not None and should_stop():
-                self.truncated = True
-                break
-            if deadline is not None and time.monotonic() >= deadline:
-                self.truncated = True
-                break
-            cur, depth = queue.popleft()
             listed.add(cur)
-            remaining = max_entries - count
-            if depth < max_depth:
-                count += self._list(
-                    cur, queue, depth, remaining=remaining, should_stop=should_stop, deadline=deadline
-                )
-            else:
-                count += self._list(
-                    cur, None, depth, remaining=remaining, should_stop=should_stop, deadline=deadline
-                )
-        # Look at the exe's own folder too if any shared entry/time budget remains.
-        if (
-            must_list is not None
-            and must_list not in listed
-            and count < max_entries
-            and not (should_stop and should_stop())
-            and (deadline is None or time.monotonic() < deadline)
-        ):
             count += self._list(
-                must_list,
-                None,
-                0,
-                remaining=max_entries - count,
-                should_stop=should_stop,
-                deadline=deadline,
+                cur, queue, code_queue, depth, max_depth,
+                remaining=max_entries - count, should_stop=should_stop, deadline=deadline,
             )
 
     def _list(
         self,
         cur: Path,
-        queue: deque[tuple[Path, int]] | None,
+        queue: deque[tuple[Path, int]],
+        code_queue: deque[tuple[Path, int]],
         depth: int,
+        max_depth: int,
         *,
         remaining: int,
         should_stop: Callable[[], bool] | None = None,
@@ -334,18 +332,16 @@ class _Tree:
                                 continue
                             path = Path(entry.path)
                             self.dirs.setdefault(low, path)
-                            if queue is not None:
+                            if depth < max_depth:
                                 subdirs.append((low, path))
                         elif entry.is_file(follow_symlinks=False):
                             self.files.setdefault(low, Path(entry.path))
                     except OSError:
                         continue
         except OSError:
-            return 0
-        if queue is not None and subdirs:
-            subdirs.sort(key=lambda item: (0 if item[0] in _CODE_DIRS else 1, item[0]))
-            for _, path in subdirs:
-                queue.append((path, depth + 1))
+            pass
+        for name, path in sorted(subdirs):
+            (code_queue if name in _CODE_DIRS else queue).append((path, depth + 1))
         return n
 
     def any_suffix(self, *suffixes: str) -> bool:
@@ -601,6 +597,7 @@ def detect_game_tech(
     max_entries: int = _MAX_ENTRIES,
     should_stop: Callable[[], bool] | None = None,
     deadline: float | None = None,
+    on_partial: Callable[[], None] | None = None,
 ) -> tuple[str, str]:
     """(graphics API text, engine text) for a game. Cheap to call again: results are cached."""
     try:
@@ -608,7 +605,7 @@ def detect_game_tech(
     except OSError:
         return _UNKNOWN, _UNKNOWN
     root = safe_scan_root(exe_path, game_dir)
-    key = (str(exe_path), str(root), st.st_size, st.st_mtime_ns)
+    key = (str(exe_path), str(root), st.st_size, st.st_mtime_ns, max_depth)
     hit = _cache.get(key)
     if hit is not None:
         return hit
@@ -639,8 +636,14 @@ def detect_game_tech(
             should_stop=should_stop,
             deadline=deadline,
         )
-    if not truncated or (should_stop is None and deadline is None):
+    if (
+        not truncated
+        and (should_stop is None or not should_stop())
+        and (deadline is None or time.monotonic() < deadline)
+    ):
         _cache[key] = result
+    elif on_partial is not None:
+        on_partial()
     return result
 
 
