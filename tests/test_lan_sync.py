@@ -1484,3 +1484,265 @@ def test_sync_complete_bounds_report_size_and_preserves_local_failures(
             assert conn.getresponse().status == 400
         finally:
             conn.close()
+
+
+def _raw_get(
+    peer: lan_sync.DiscoveredPeer, srv: lan_sync.LanSyncServer, client_id: str, token: bytes, path: str,
+    extra_headers: dict[str, str] | None = None,
+) -> tuple[int, bytes]:
+    nonce, digest = secrets.token_hex(16), hashlib.sha256(b"").hexdigest()
+    conn = http.client.HTTPSConnection(peer.host, peer.port, context=lan_sync._client_ssl_context(), timeout=5)
+    try:
+        conn.request("GET", path, headers={
+            "X-Nonce": nonce, "X-Body-SHA256": digest, "X-Peer-Id": client_id,
+            "X-Sig": lan_sync.sign_request(token, "GET", path, nonce, srv.cert_fp, digest),
+            **(extra_headers or {}),
+        })
+        resp = conn.getresponse()
+        return resp.status, resp.read()
+    finally:
+        conn.close()
+
+
+def _wait_for(condition: Callable[[], bool], timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert condition()
+
+
+def test_old_client_without_rev_limit_header_does_not_get_revisions_above_128_mib(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host, client, client_state = tmp_path / "host", tmp_path / "client", tmp_path / "client.json"
+    _make_stored_rev(host, "big-game", 8192)
+    _make_rev(host, "small-game", "rev-1", b"fits")
+    monkeypatch.setattr(lan_sync, "LEGACY_MAX_REV_BYTES", 4096)
+    with lan_sync.LanSyncServer(
+        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+    ) as srv:
+        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
+        result = lan_sync.sync_with_peer(
+            peer, srv.code, client, trusted_path=client_state, confirm_sas=_confirm_codes(srv),
+        )
+        # The current client announces its limit, so nothing is hidden from it.
+        assert result.pulled == 2 and not result.failures
+        assert not srv.activity.failures
+
+        client_id, token = _token_credentials(srv, client_state)
+        status, body = _raw_get(peer, srv, client_id, token, "/manifest")
+        manifest = json.loads(body)
+        assert status == 200
+        assert {g: r for g, r in manifest.items() if isinstance(r, list)} == {"small-game": ["rev-1"]}
+        assert srv.activity.failures == (("big-game", "legacy_size"),)
+
+        status, body = _raw_get(
+            peer, srv, client_id, token, "/manifest", {"X-Max-Rev-Bytes": str(lan_sync.MAX_REV_BYTES)},
+        )
+        manifest = json.loads(body)
+        assert {g: r for g, r in manifest.items() if isinstance(r, list)} == {
+            "big-game": ["rev-1"], "small-game": ["rev-1"],
+        }
+        assert not srv.activity.failures
+
+
+def test_manifest_survives_running_slugs_and_game_name_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host, client = tmp_path / "host", tmp_path / "client"
+    _make_rev(host, "game", "rev-1", b"save")
+
+    def broken_running() -> list[str]:
+        raise RuntimeError("proc scan failed")
+
+    def broken_names(*_args: object) -> dict[str, str]:
+        raise RuntimeError("zip exploded")
+
+    monkeypatch.setattr(lan_sync, "_game_names", broken_names)
+    with lan_sync.LanSyncServer(
+        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        running_slugs=broken_running,
+    ) as srv:
+        result = lan_sync.sync_with_peer(
+            lan_sync.probe_peer("127.0.0.1", srv.port), srv.code, client,
+            trusted_path=tmp_path / "client.json", confirm_sas=_confirm_codes(srv),
+        )
+    assert result.pulled == 1 and result.peer_running == () and result.peer_game_names == ()
+
+
+def test_game_names_are_cached_per_revision_file_and_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from deckinstall.save_sync_repo import REV_MANIFEST
+
+    def make(name: str) -> None:
+        path = _make_rev(tmp_path, "game", "rev-1", b"save")
+        with zipfile.ZipFile(path, "a") as zf:
+            zf.writestr(REV_MANIFEST, json.dumps({"game_name": name}))
+
+    reads: list[object] = []
+    read_manifest = lan_sync.save_sync_repo._read_manifest
+
+    def counting(zf: zipfile.ZipFile) -> dict[str, object]:
+        reads.append(zf)
+        return read_manifest(zf)
+
+    monkeypatch.setattr(lan_sync.save_sync_repo, "_read_manifest", counting)
+    make("Old Name")
+    revs = {"game": ["rev-1"]}
+    assert lan_sync._game_names(tmp_path, revs) == {"game": "Old Name"}
+    assert lan_sync._game_names(tmp_path, revs) == {"game": "Old Name"}
+    assert len(reads) == 1
+    (tmp_path / "game" / "revs" / "rev-1.zip").unlink()
+    make("N" * 500)
+    assert lan_sync._game_names(tmp_path, revs) == {"game": "N" * 200}
+    assert len(reads) == 2
+
+
+def test_game_name_reports_are_capped_in_count_and_length(tmp_path: Path) -> None:
+    raw = {f"game-{i}": "x" * 500 for i in range(6000)}
+    names = lan_sync._read_game_names(raw)
+    assert len(names) == 5000 and all(len(name) == 200 for name in names.values())
+    with lan_sync.LanSyncServer(
+        tmp_path / "host", bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+    ) as srv:
+        assert srv._httpd is not None
+        srv._httpd.record_activity(game_names=raw)
+        srv._httpd.record_activity(game_names={"late-game": "y" * 500, "game-1": "z" * 500})
+        recorded = dict(srv.activity.game_names)
+    assert len(recorded) == 5000 and "late-game" not in recorded
+    assert recorded["game-1"] == "z" * 200 and all(len(name) <= 200 for name in recorded.values())
+
+
+def test_revision_hash_is_cached_until_the_file_changes_and_cache_is_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host, client = tmp_path / "host", tmp_path / "client"
+    client_state = tmp_path / "client.json"
+    rev = _make_rev(host, "game", "rev-1", b"save")
+    for i in range(2, 5):
+        _make_rev(host, f"extra-{i}", "rev-1", b"save %d" % i)
+    hashed: list[object] = []
+    revision_hash = lan_sync._revision_hash
+
+    def counting(source):
+        hashed.append(source)
+        return revision_hash(source)
+
+    monkeypatch.setattr(lan_sync, "_revision_hash", counting)
+    monkeypatch.setattr(lan_sync, "REVISION_CACHE_ENTRIES", 3)
+    with lan_sync.LanSyncServer(
+        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+    ) as srv:
+        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
+        lan_sync.sync_with_peer(peer, srv.code, client, trusted_path=client_state, confirm_sas=_confirm_codes(srv))
+        assert len(hashed) == 4  # one per revision pulled by the first client
+        client_id, token = _token_credentials(srv, client_state)
+        assert srv._httpd is not None and len(srv._httpd.revision_hashes) == 3
+        before = len(hashed)
+        for _ in range(2):
+            status, _body = _raw_get(peer, srv, client_id, token, "/rev/extra-4/rev-1")
+            assert status == 200
+        assert len(hashed) == before  # extra-4 was the newest cached entry
+
+        rev.unlink()
+        _make_rev(host, "game", "rev-1", b"changed save contents")
+        status, _body = _raw_get(peer, srv, client_id, token, "/rev/game/rev-1")
+        assert status == 200 and len(hashed) == before + 1
+
+
+def test_upload_total_deadline_aborts_trickling_put_and_releases_quota(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host, client = tmp_path / "host", tmp_path / "client"
+    client_state = tmp_path / "client.json"
+    data = _make_stored_rev(tmp_path / "source", "game", 2 * 1024 * 1024).read_bytes()
+    monkeypatch.setattr(lan_sync, "TRANSFER_BASE_SECS", 0.6)
+    monkeypatch.setattr(lan_sync, "TRANSFER_MIN_BYTES_PER_SEC", 10**12)
+    with lan_sync.LanSyncServer(
+        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+    ) as srv:
+        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
+        lan_sync.sync_with_peer(peer, srv.code, client, trusted_path=client_state, confirm_sas=_confirm_codes(srv))
+        client_id, token = _token_credentials(srv, client_state)
+        path, nonce = "/rev/game/rev-1", secrets.token_hex(16)
+        digest = hashlib.sha256(data).hexdigest()
+
+        def trickle() -> object:
+            for i in range(30):  # Each pause is far below the idle limit; only the total deadline can stop it.
+                yield data[i * 100:(i + 1) * 100]
+                time.sleep(0.1)
+
+        conn = http.client.HTTPSConnection(peer.host, peer.port, context=lan_sync._client_ssl_context(), timeout=5)
+        try:
+            conn.request("PUT", path, body=trickle(), headers={
+                "X-Nonce": nonce, "X-Body-SHA256": digest, "X-Peer-Id": client_id,
+                "X-Sig": lan_sync.sign_request(token, "PUT", path, nonce, srv.cert_fp, digest),
+                "Content-Length": str(len(data)),
+            })
+        except OSError:
+            pass  # The host hangs up once the deadline passes.
+        finally:
+            conn.close()
+        _wait_for(lambda: bool(srv.activity.failures))
+        assert srv.activity.failures == (("game", "transfer"),)
+        assert not list((host / "game" / "revs").iterdir())
+        assert srv._httpd is not None and srv._httpd.peer_bytes_uploaded[client_id] == 0
+
+
+def test_active_requests_count_open_transfers(tmp_path: Path) -> None:
+    host, client = tmp_path / "host", tmp_path / "client"
+    client_state = tmp_path / "client.json"
+    data = _make_stored_rev(tmp_path / "source", "game", 2 * 1024 * 1024).read_bytes()
+    with lan_sync.LanSyncServer(
+        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+    ) as srv:
+        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
+        lan_sync.sync_with_peer(peer, srv.code, client, trusted_path=client_state, confirm_sas=_confirm_codes(srv))
+        # The server thread decrements after the client already has the response: wait for it.
+        deadline = time.monotonic() + 5
+        while srv.activity.active_requests and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert srv.activity.active_requests == 0
+        client_id, token = _token_credentials(srv, client_state)
+        path, nonce = "/rev/game/rev-1", secrets.token_hex(16)
+        digest = hashlib.sha256(data).hexdigest()
+        conn = http.client.HTTPSConnection(peer.host, peer.port, context=lan_sync._client_ssl_context(), timeout=5)
+        try:
+            conn.request("PUT", path, body=data[:1000], headers={
+                "X-Nonce": nonce, "X-Body-SHA256": digest, "X-Peer-Id": client_id,
+                "X-Sig": lan_sync.sign_request(token, "PUT", path, nonce, srv.cert_fp, digest),
+                "Content-Length": str(len(data)),
+            })
+            _wait_for(lambda: srv.activity.active_requests == 1)
+            assert srv.activity.state == "syncing"
+        finally:
+            conn.close()
+        _wait_for(lambda: srv.activity.active_requests == 0)
+        assert srv.activity.state == "syncing"
+
+
+@pytest.mark.parametrize("failing", ["iterdir", "glob"])
+def test_revision_temp_cleanup_errors_never_block_the_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str,
+) -> None:
+    host, client = tmp_path / "host", tmp_path / "client"
+    _make_rev(host, "game", "rev-1", b"save")
+    original = getattr(Path, failing)
+
+    def guarded(self: Path, *args: object):
+        if (failing == "iterdir" and self == host) or (failing == "glob" and self.name == "revs"):
+            raise PermissionError("denied")
+        return original(self, *args)
+
+    monkeypatch.setattr(Path, failing, guarded)
+    lan_sync._clean_revision_temps(host)
+    with lan_sync.LanSyncServer(
+        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+    ) as srv:
+        monkeypatch.undo()
+        result = lan_sync.sync_with_peer(
+            lan_sync.probe_peer("127.0.0.1", srv.port), srv.code, client,
+            trusted_path=tmp_path / "client.json", confirm_sas=_confirm_codes(srv),
+        )
+    assert result.pulled == 1
