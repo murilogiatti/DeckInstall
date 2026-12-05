@@ -62,8 +62,6 @@ MAX_ZIP_FILE_BYTES = save_sync_repo._DEFAULT_MAX_FILE_BYTES
 # Allow for two copies of archive paths, ZIP64 headers, and deflate overhead.
 MAX_ZIP_DIRECTORY_BYTES = 96 * 1024 * 1024
 MAX_REV_BYTES = MAX_ZIP_UNCOMPRESSED_BYTES + 2 * MAX_ZIP_DIRECTORY_BYTES
-LEGACY_MAX_REV_BYTES = 128 * 1024 * 1024
-LEGACY_MAX_EXPANDED_BYTES = 1024 * 1024 * 1024
 TRANSFER_CHUNK_BYTES = 1024 * 1024
 TLS_RECORD_BYTES = 16 * 1024
 TRANSFER_IDLE_SECS = 60.0
@@ -391,7 +389,7 @@ def _open_revision_zip(source: BinaryIO) -> zipfile.ZipFile:
     return zipfile.ZipFile(source)
 
 
-def _check_revision_zip(source: BinaryIO, *, legacy: bool = False) -> None:
+def _check_revision_zip(source: BinaryIO) -> None:
     try:
         with _open_revision_zip(source) as zf:
             for info in zf.infolist():
@@ -400,13 +398,6 @@ def _check_revision_zip(source: BinaryIO, *, legacy: bool = False) -> None:
                     raise _RevisionError("invalid_zip")
             if save_sync_repo.REV_MANIFEST in zf.NameToInfo:
                 save_sync_repo._read_manifest(zf)
-            if legacy:
-                try:
-                    save_sync_repo._check_zip_limits(
-                        zf, max_file_bytes=LEGACY_MAX_EXPANDED_BYTES, max_total_bytes=LEGACY_MAX_EXPANDED_BYTES,
-                    )
-                except save_sync_repo._ZipLimitExceeded as exc:
-                    raise _RevisionError("peer_limit") from exc
             try:
                 save_sync_repo._check_zip_limits(
                     zf, max_entries=MAX_ZIP_ENTRIES, max_file_bytes=MAX_ZIP_FILE_BYTES,
@@ -504,29 +495,6 @@ def _read_game_names(raw: object) -> dict[str, str]:
     return names
 
 
-def _split_oversize_revisions(
-    repo_root: Path, revisions: dict[str, list[str]], limit: int,
-) -> tuple[dict[str, list[str]], list[str]]:
-    """Drop revisions whose ZIP exceeds *limit*; also return the games that lost any."""
-    kept: dict[str, list[str]] = {}
-    skipped: list[str] = []
-    for game, revs in revisions.items():
-        fits: list[str] = []
-        for rev_id in revs:
-            try:
-                size = _revision_path(repo_root, game, rev_id).stat().st_size
-            except (_RevisionError, OSError):
-                size = 0  # Let the revision request report the real problem.
-            if size > limit:
-                if game not in skipped:
-                    skipped.append(game)
-            else:
-                fits.append(rev_id)
-        if fits:
-            kept[game] = fits
-    return kept, skipped
-
-
 def _revision_path(repo_root: Path, game: str, rev_id: str) -> Path:
     game_dir = repo_root / game
     revs = game_dir / "revs"
@@ -576,7 +544,7 @@ def _send_revision(source: BinaryIO, length: int, sock: ssl.SSLSocket) -> None:
 
 def _receive_revision(
     target: Path, length: int, declared_sha: str, read_chunk: Callable[[int], bytes],
-    *, legacy: bool = False, ready: Callable[[], None] | None = None,
+    *, ready: Callable[[], None] | None = None,
 ) -> bool:
     if target.exists():
         return False
@@ -598,7 +566,7 @@ def _receive_revision(
             if not hmac.compare_digest(digest.hexdigest(), declared_sha):
                 raise _RevisionError("hash_mismatch")
             stream.flush()
-            _check_revision_zip(stream, legacy=legacy)
+            _check_revision_zip(stream)
             os.fsync(stream.fileno())
         return _atomic_write_rev(tmp_path, target, new_dir=new_dir)
     finally:
@@ -1156,6 +1124,10 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if self.path == "/manifest":
+            if not self._client_sends_rev_limit():
+                self._send_signed(426, tr("lan_sync.err.protocol").encode("utf-8"),
+                                  "text/plain", auth_key, nonce)
+                return
             revs = list_repo_revisions(self.server.repo_root)
             try:
                 names = _game_names(self.server.repo_root, revs)
@@ -1168,10 +1140,6 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
                     running = self.server.running_slugs()
                 except Exception:
                     logging.exception("Could not list running games for LAN manifest")
-            skipped: list[str] = []
-            if not self._client_sends_rev_limit():
-                # A pre-0.48 client aborts the whole sync on a revision above 128 MiB.
-                revs, skipped = _split_oversize_revisions(self.server.repo_root, revs, LEGACY_MAX_REV_BYTES)
             payload = json.dumps({
                 **revs,
                 "_running": {"slugs": [s for s in running if is_safe_id(s)]},
@@ -1180,7 +1148,6 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             self.server.record_activity(
                 state="syncing", peer_device=self._peer_name, peer_id=self._peer_quota_key,
                 reset_failures=True, game_names=names,
-                failures=tuple((game, "legacy_size") for game in skipped),
             )
             self._send_signed(200, payload, "application/json", auth_key, nonce)
             return
@@ -1693,7 +1660,7 @@ def _https_response(
         nonce = ""
         if key is not None:
             if method == "GET" and path == "/manifest":
-                # Lets the host know it may list revisions above the legacy 128 MiB limit.
+                # Capability header sent by DeckInstall 0.48 and newer.
                 headers["X-Max-Rev-Bytes"] = str(MAX_REV_BYTES)
             nonce = secrets.token_hex(16)
             body_sha = upload[1] if upload is not None else hashlib.sha256(body).hexdigest()
@@ -1807,7 +1774,7 @@ def _https_request(
 
 
 def _revision_http_error(
-    resp: http.client.HTTPResponse, key: bytes, nonce: str, peer_fp: str, *, legacy: bool, upload: bool = False,
+    resp: http.client.HTTPResponse, key: bytes, nonce: str, peer_fp: str,
 ) -> _RevisionError:
     if resp.status in (401, 403):
         raise LanSyncError(tr("lan_sync.err.revoked"))
@@ -1816,8 +1783,6 @@ def _revision_http_error(
         reason = data.decode("ascii", "replace")
         if _REVISION_STATUS.get(reason) == resp.status:
             return _RevisionError(reason)
-    if legacy and (resp.status in (413, 507) or (upload and resp.status == 400)):
-        return _RevisionError("peer_limit")
     reason = {400: "invalid_zip", 404: "missing", 413: "too_large", 507: "disk_full"}.get(
         resp.status, "transfer",
     )
@@ -2002,6 +1967,8 @@ def sync_with_peer(
     )
     if status == 403:
         raise LanSyncError(tr("lan_sync.err.revoked"))
+    if status == 426:
+        raise LanSyncError(tr("lan_sync.err.protocol"))
     if status != 200:
         raise LanSyncError(tr("lan_sync.err.manifest_http", status=status))
 
@@ -2017,11 +1984,12 @@ def sync_with_peer(
         if isinstance(g, str) and isinstance(rlist, list)
     }
     running = raw_revs.get("_running")
-    slugs = running.get("slugs") if isinstance(running, dict) else None
+    if not isinstance(running, dict):
+        raise LanSyncError(tr("lan_sync.err.protocol"))
+    slugs = running.get("slugs")
     peer_running = tuple(dict.fromkeys(
         slug for slug in slugs if isinstance(slug, str) and is_safe_id(slug)
     )) if isinstance(slugs, list) else ()
-    legacy_peer = not isinstance(running, dict)
     peer_names = _read_game_names(raw_revs.get("_names"))
     if on_peer_running is not None:
         on_peer_running(peer_running)
@@ -2049,20 +2017,18 @@ def sync_with_peer(
                     key=key, peer_id=self_id, expected_fp=verified_fp, timeout=timeout, download=True,
                 ) as (resp, _tls, fp, nonce):
                     if resp.status != 200:
-                        raise _revision_http_error(resp, key, nonce, fp, legacy=legacy_peer)
+                        raise _revision_http_error(resp, key, nonce, fp)
                     declared_sha = resp.getheader("X-SHA256") or ""
                     _verify_response(resp, declared_sha, key, nonce, fp)
                     length = resp.length
                     if length is None or length <= 0 or resp.chunked:
                         raise _RevisionError("transfer")
-                    if legacy_peer and length > LEGACY_MAX_REV_BYTES:
-                        raise _RevisionError("peer_limit")
                     if length > MAX_REV_BYTES:
                         raise _RevisionError("too_large")
                     quota = _reserve_pull_bytes(quota_key, length)
                     created = False
                     try:
-                        created = _receive_revision(target, length, declared_sha, resp.read1, legacy=legacy_peer)
+                        created = _receive_revision(target, length, declared_sha, resp.read1)
                     finally:
                         if not created:
                             with _pull_quota_lock:
@@ -2088,17 +2054,15 @@ def sync_with_peer(
                     length = os.fstat(source.fileno()).st_size
                     if not 0 < length <= MAX_REV_BYTES:
                         raise _RevisionError("too_large")
-                    if legacy_peer and length > LEGACY_MAX_REV_BYTES:
-                        raise _RevisionError("peer_limit")
-                    _check_revision_zip(source, legacy=legacy_peer)
+                    _check_revision_zip(source)
                     length, digest = _revision_hash(source)
                     with _https_response(
                         peer.host, peer.port, "PUT", f"/rev/{game}/{rev_id}",
                         key=key, peer_id=self_id, expected_fp=verified_fp, timeout=timeout,
-                        upload=(length, digest, source), expect_continue=not legacy_peer,
+                        upload=(length, digest, source), expect_continue=True,
                     ) as (resp, _tls, fp, nonce):
                         if resp.status not in (201, 409):
-                            raise _revision_http_error(resp, key, nonce, fp, legacy=legacy_peer, upload=True)
+                            raise _revision_http_error(resp, key, nonce, fp)
                         _read_response(resp, MAX_PAIR_BODY_BYTES, key, nonce, fp, revision=True)
                         if resp.status == 201:
                             pushed += 1
@@ -2109,7 +2073,7 @@ def sync_with_peer(
 
     try:
         done: dict[str, object] = {"device": socket.gethostname()[:64], "pulled": pulled, "pushed": pushed}
-        if failures and not legacy_peer:
+        if failures:
             reported = list(islice(failures, MAX_COMPLETE_FAILURES))
             done["failures"] = reported
             done["game_names"] = _game_names(

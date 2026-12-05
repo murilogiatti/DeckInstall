@@ -224,7 +224,6 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             "disk_full": tr("lan_sync.failure_disk_full"),
             "quota": tr("lan_sync.failure_quota"),
             "peer_limit": tr("lan_sync.failure_peer_limit"),
-            "legacy_size": tr("lan_sync.failure_legacy_size"),
             "prepare": tr("lan_sync.failure_prepare"),
             "transfer": tr("lan_sync.failure_transfer"),
         }

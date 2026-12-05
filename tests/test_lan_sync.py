@@ -763,6 +763,7 @@ def test_preauth_limit_preserves_token_capacity(tmp_path: Path, monkeypatch: pyt
         signature = lan_sync.sign_request(key, method, path, nonce, server.cert_fp, digest)
         headers = (
             f"{method} {path} HTTP/1.0\r\nContent-Length: {len(body)}\r\n"
+            f"X-Max-Rev-Bytes: {lan_sync.MAX_REV_BYTES}\r\n"
             f"X-Nonce: {nonce}\r\nX-Sig: {signature}\r\nX-Body-SHA256: {digest}\r\nX-Peer-Id: {peer_id}\r\n\r\n"
         ).encode()
 
@@ -1119,7 +1120,7 @@ def test_pull_session_quota_is_cumulative_and_does_not_block_push(
     assert not list(client.rglob("*.tmp"))
 
 
-def test_manifest_running_metadata_is_available_before_transfer_and_ignored_by_old_filter(tmp_path: Path) -> None:
+def test_manifest_running_metadata_is_available_before_transfer_and_separate_from_revisions(tmp_path: Path) -> None:
     host, client = tmp_path / "host", tmp_path / "client"
     _make_rev(host, "playing", "rev-1", b"save")
     client_state = tmp_path / "client.json"
@@ -1210,47 +1211,22 @@ def test_lan_running_linked_game_requires_confirmation_before_pull(
     ]
 
 
-@pytest.mark.parametrize("refusal_status", [400, 413, 507])
-def test_legacy_peer_limits_are_reported_per_game(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refusal_status: int,
+@pytest.mark.parametrize(("status", "body"), [(200, b"{}"), (426, b"")])
+def test_incompatible_host_is_reported_before_transfer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int, body: bytes,
 ) -> None:
-    host, client = tmp_path / "host", tmp_path / "client"
-    _make_rev(host, "a-old-download-too-expanded", "rev-1", b"0" * 8192)
-    _make_rev(host, "b-small-download", "rev-1", b"fits")
-    _make_rev(client, "c-old-upload-too-expanded", "rev-1", b"0" * 8192)
-    _make_rev(client, "d-old-session-full", "rev-1", b"refused")
-    _make_rev(client, "e-small-upload", "rev-1", b"fits")
-    monkeypatch.setattr(lan_sync, "LEGACY_MAX_EXPANDED_BYTES", 4096)
-    send_signed = lan_sync._SyncRequestHandler._send_signed
-    do_put = lan_sync._SyncRequestHandler.do_PUT
+    client = tmp_path / "client"
+    peer = lan_sync.DiscoveredPeer("127.0.0.1", 12345, "Host", "", "")
+    monkeypatch.setattr(lan_sync, "_pair_with_peer", lambda *_: (b"key", "fingerprint", "id"))
+    request = Mock(return_value=(status, body, "", "fingerprint"))
+    monkeypatch.setattr(lan_sync, "_https_request", request)
 
-    def legacy_manifest(handler, status, body, content_type, key, nonce, *, revision=None):
-        if handler.path == "/manifest":
-            body = json.dumps(lan_sync.list_repo_revisions(host)).encode("utf-8")
-        return send_signed(handler, status, body, content_type, key, nonce, revision=revision)
+    with pytest.raises(lan_sync.LanSyncError, match=re.escape(tr("lan_sync.err.protocol"))):
+        lan_sync.sync_with_peer(peer, "123456", client, trusted_path=tmp_path / "client.json")
 
-    def legacy_put(handler):
-        if handler.path == "/rev/d-old-session-full/rev-1":
-            handler.send_error(refusal_status)
-        else:
-            do_put(handler)
-
-    monkeypatch.setattr(lan_sync._SyncRequestHandler, "_send_signed", legacy_manifest)
-    monkeypatch.setattr(lan_sync._SyncRequestHandler, "do_PUT", legacy_put)
-    with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
-    ) as srv:
-        result = lan_sync.sync_with_peer(
-            lan_sync.probe_peer("127.0.0.1", srv.port), srv.code, client,
-            trusted_path=tmp_path / "client.json", confirm_sas=_confirm_codes(srv),
-        )
-    assert result.peer_running == ()
-    assert set(result.failures) == {
-        ("a-old-download-too-expanded", "peer_limit"),
-        ("c-old-upload-too-expanded", "peer_limit"),
-        ("d-old-session-full", "peer_limit"),
-    }
-    assert result.pulled == result.pushed == 1
+    assert request.call_args.args[-2:] == ("GET", "/manifest")
+    assert request.call_count == 1
+    assert not client.exists()
 
 
 def test_lan_startup_removes_only_stale_revision_temps(tmp_path: Path) -> None:
@@ -1423,7 +1399,7 @@ def test_revision_requests_resume_activity_and_keep_totals_from_all_peers(tmp_pa
     [(b"{}", b"{}"), (b"{invalid JSON",), (b" " * (64 * 1024) + b"{}",)],
     ids=["duplicate", "malformed-json", "oversize-manifest"],
 )
-def test_invalid_revision_manifest_is_not_a_legacy_peer_limit(manifests: tuple[bytes, ...]) -> None:
+def test_invalid_revision_manifest_is_rejected(manifests: tuple[bytes, ...]) -> None:
     from deckinstall.save_sync_repo import REV_MANIFEST
 
     source = io.BytesIO()
@@ -1432,10 +1408,9 @@ def test_invalid_revision_manifest_is_not_a_legacy_peer_limit(manifests: tuple[b
         zf.writestr("save.dat", b"save")
         for manifest in manifests:
             zf.writestr(REV_MANIFEST, manifest)
-    for legacy in (True, False):
-        with pytest.raises(lan_sync._RevisionError) as exc:
-            lan_sync._check_revision_zip(source, legacy=legacy)
-        assert exc.value.reason == "invalid_zip"
+    with pytest.raises(lan_sync._RevisionError) as exc:
+        lan_sync._check_revision_zip(source)
+    assert exc.value.reason == "invalid_zip"
 
 
 def test_sync_complete_bounds_report_size_and_preserves_local_failures(
@@ -1511,13 +1486,10 @@ def _wait_for(condition: Callable[[], bool], timeout: float = 5.0) -> None:
     assert condition()
 
 
-def test_old_client_without_rev_limit_header_does_not_get_revisions_above_128_mib(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_old_client_without_rev_limit_header_is_incompatible(tmp_path: Path) -> None:
     host, client, client_state = tmp_path / "host", tmp_path / "client", tmp_path / "client.json"
     _make_stored_rev(host, "big-game", 8192)
     _make_rev(host, "small-game", "rev-1", b"fits")
-    monkeypatch.setattr(lan_sync, "LEGACY_MAX_REV_BYTES", 4096)
     with lan_sync.LanSyncServer(
         host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
     ) as srv:
@@ -1531,10 +1503,8 @@ def test_old_client_without_rev_limit_header_does_not_get_revisions_above_128_mi
 
         client_id, token = _token_credentials(srv, client_state)
         status, body = _raw_get(peer, srv, client_id, token, "/manifest")
-        manifest = json.loads(body)
-        assert status == 200
-        assert {g: r for g, r in manifest.items() if isinstance(r, list)} == {"small-game": ["rev-1"]}
-        assert srv.activity.failures == (("big-game", "legacy_size"),)
+        assert status == 426
+        assert body.decode() == tr("lan_sync.err.protocol")
 
         status, body = _raw_get(
             peer, srv, client_id, token, "/manifest", {"X-Max-Rev-Bytes": str(lan_sync.MAX_REV_BYTES)},
