@@ -4,17 +4,17 @@ This guide takes you from download to your first running game. It takes about fi
 
 ## 1. Download and run the AppImage
 
-1. Download the latest `DeckInstall-<version>-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/home2play/releases).
+1. Download the latest `home2play-<version>-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/home2play/releases).
 2. Open a terminal in the download folder, make the file executable and start it:
 
 ```bash
-chmod +x DeckInstall-*-x86_64.AppImage
-./DeckInstall-*-x86_64.AppImage
+chmod +x home2play-*-x86_64.AppImage
+./home2play-*-x86_64.AppImage
 ```
 
-You only need `chmod` once. After that you can double-click the AppImage in your file manager. DeckInstall updates itself from **Settings > Updates and Components**, so you don't have to download new versions by hand.
+You only need `chmod` once. After that you can double-click the AppImage in your file manager. home2play updates itself from **Settings > Updates and Components**, so you don't have to download new versions by hand.
 
-> On SteamOS, put the AppImage in `~/Applications/`. To open it from Gaming Mode, add it to Steam as a non-Steam game. DeckInstall scales itself to 125% in Gaming Mode. Steam shortcut changes made while Steam is running wait in a queue until you close Steam.
+> On SteamOS, put the AppImage in `~/Applications/`. To open it from Gaming Mode, add it to Steam as a non-Steam game. home2play scales itself to 125% in Gaming Mode. Steam shortcut changes made while Steam is running wait in a queue until you close Steam.
 >
 > If the AppImage complains about `fuse` or `fusermount`, see the FUSE section in [Troubleshooting](TROUBLESHOOTING.md).
 
@@ -24,8 +24,8 @@ Each game runs in one of two modes:
 
 | Mode | Use it for | How the game runs |
 |---|---|---|
-| Steam mode | SteamOS and the Steam Deck (where it's the only option), and desktop users who start games from Steam | DeckInstall installs the game, links its Wine prefix (`compatdata`) and adds a Steam shortcut. Steam runs it with its own Proton and overlay. |
-| Standalone mode | Desktop Linux without Steam, or games you want to keep outside Steam | DeckInstall runs the game itself with `umu-run` and UMU-Proton. You start it from the Library, the application menu or the desktop. |
+| Steam mode | SteamOS and the Steam Deck (where it's the only option), and desktop users who start games from Steam | home2play installs the game, links its Wine prefix (`compatdata`) and adds a Steam shortcut. Steam runs it with its own Proton and overlay. |
+| Standalone mode | Desktop Linux without Steam, or games you want to keep outside Steam | home2play runs the game itself with `umu-run` and UMU-Proton. You start it from the Library, the application menu or the desktop. |
 
 Which modes you see depends on your system:
 
@@ -43,12 +43,12 @@ Open the **Install game** tab. It has three steps.
 
 1. Pick the source. This can be a game folder you already extracted or a Windows `setup.exe` or `.msi` installer (Inno Setup, NSIS, GOG offline installer, FitGirl or DODI repack). Click it in the list, click **Browse…**, or drag it onto the page.
    - Extract `.zip`, `.rar` and `.7z` archives with your file manager first.
-   - DeckInstall looks for games in your Downloads folder, `~/Games` and the folders you add in **Scan Folders…**, where you can also add a microSD card or USB disk. The list refreshes once when you close that dialog.
-2. Check the game. Make sure the name and executable are right. If DeckInstall picked the wrong `.exe`, click **Pick an executable…**.
-3. Choose where and how it runs. Pick the mode and the disk: your internal library (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). Then click **Install**.
+   - home2play looks for games in your Downloads folder, `~/Games` and the folders you add in **Scan Folders…**, where you can also add a microSD card or USB disk. The list refreshes once when you close that dialog.
+2. Check the game. Make sure the name and executable are right. If home2play picked the wrong `.exe`, click **Pick an executable…**.
+3. Choose where and how it runs. Pick the mode and the disk: your internal library (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). Existing `~/DeckInstall` libraries continue to work. Then click **Install**.
    - On `exFAT` or `NTFS` disks, game files go on the external disk and the Wine prefix stays on internal Linux storage.
-   - From your second install on, DeckInstall reuses your general preferences from last time (MangoHud and shader cache). It never copies one game's compatibility fixes or DLL overrides to another.
-   - If DeckInstall already has a save snapshot or Ludusavi backup for the game, it asks whether to restore it. *No* is the default.
+   - From your second install on, home2play reuses your general preferences from last time (MangoHud and shader cache). It never copies one game's compatibility fixes or DLL overrides to another.
+   - If home2play already has a save snapshot or Ludusavi backup for the game, it asks whether to restore it. *No* is the default.
 
 ![Step 3: where and how the game runs](screenshots/install_step3.png)
 
@@ -58,13 +58,13 @@ For more detail on each step and on supported installers, see [Installing and ad
 
 ## 4. Adopt games you already have
 
-If you installed games with Heroic, Lutris, Bottles, Hydra, UMU, old Steam shortcuts, or just have loose folders, you can bring them into DeckInstall:
+If you installed games with Heroic, Lutris, Bottles, Hydra, UMU, old Steam shortcuts, or just have loose folders, you can bring them into home2play:
 
 ![The Adopt games wizard](screenshots/adopt_games.png)
 
 1. Go to **Install game > Adopt games…**.
 2. Check the list of games it found and choose a destination library.
-3. Click **Adopt *N* game(s)**. DeckInstall takes a save snapshot, writes a recovery journal and then moves the game and its prefix into your library. It does not make a copy. If a prefix is shared with other games or launchers, it stays where it is and only the saves are copied.
+3. Click **Adopt *N* game(s)**. home2play takes a save snapshot, writes a recovery journal and then moves the game and its prefix into your library. It does not make a copy. If a prefix is shared with other games or launchers, it stays where it is and only the saves are copied.
 
 ## 5. A quick tour of the four tabs
 
@@ -74,7 +74,7 @@ If you installed games with Heroic, Lutris, Bottles, Hydra, UMU, old Steam short
 
 - Press `Ctrl+F` to search by name. The filter buttons (`All`, `Steam`, `Standalone`, `External`, `★ Favorites`) narrow the list.
 - The **List** and **Covers** buttons at the top right switch between the sortable list and Steam-style covers.
-- **Play** and **Stop** work like Steam. Closing DeckInstall never stops a running game.
+- **Play** and **Stop** work like Steam. Closing home2play never stops a running game.
 - **Configure** opens with the game's **Mode** and **Executable** at the top. Below them you can change Proton, shader cache, OptiScaler, Winetricks and helper `.exe` tools. **View Last Execution Log…** is there too.
 - **Move to another disk…** sends a game, with its prefix and cache, to a microSD or USB library whenever you like.
 
@@ -86,9 +86,9 @@ Installs new games and adopts existing ones, as described above.
 
 ### Saves
 
-DeckInstall keeps save snapshots on its own, before risky actions and after you play. To sync saves with another PC or Steam Deck, the quickest way is **Sync on LAN…**:
+home2play keeps save snapshots on its own, before risky actions and after you play. To sync saves with another PC or Steam Deck, the quickest way is **Sync on LAN…**:
 
-1. Open **Saves > Sync on LAN…** on both devices. Both must run the same version of DeckInstall.
+1. Open **Saves > Sync on LAN…** on both devices. Both must run the same version of home2play.
 2. On the receiving device, click **Enable pairing mode** and note the address shown under **This device**.
 3. On the other device, enter that address and click **Pair device**.
 4. Compare the six digits on both screens. Click **The codes match** on both if they match, or **Cancel** if they differ.
@@ -107,7 +107,7 @@ In Cleanup, the **Open folder** and **Backup saves (.zip)** buttons let you insp
 Run the built-in checkup and read what it reports:
 
 ```bash
-./DeckInstall-*-x86_64.AppImage --doctor
+./home2play-*-x86_64.AppImage --doctor
 ```
 
 Add `--share` to mask personal data before you paste the output into an issue. Then see [Troubleshooting](TROUBLESHOOTING.md).

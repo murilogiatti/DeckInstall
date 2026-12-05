@@ -5,13 +5,13 @@
 Run this command to check your OS, NTSync, FUSE, GPU, `bwrap` user namespaces, Steam installs, runtimes, libraries and helper tools.
 
 ```bash
-./DeckInstall-*-x86_64.AppImage --doctor
+./home2play-*-x86_64.AppImage --doctor
 ```
 
 Add `--share` before posting the report in a GitHub issue. It masks your home folder, username, hostname, drive labels and Steam account names. In the app, use **Settings > System > Copy diagnostics**.
 
 ```bash
-./DeckInstall-*-x86_64.AppImage --doctor --share
+./home2play-*-x86_64.AppImage --doctor --share
 ```
 
 The command returns `0` when the checks pass, `1` for warnings and `2` for failures.
@@ -29,30 +29,30 @@ If the error mentions `fuse` or `fusermount`, install FUSE 3 with the command fo
 You can also run the AppImage without FUSE.
 
 ```bash
-./DeckInstall-*-x86_64.AppImage --appimage-extract-and-run
+./home2play-*-x86_64.AppImage --appimage-extract-and-run
 ```
 
 ## Flatpak Steam cannot see your games
 
 Flatpak Steam runs in a sandbox, so it may not be allowed to read `~/home2play` or an external disk.
 
-DeckInstall notices this and offers to give Steam access with `flatpak override --user`. Each override is saved in `system-changes.json` and undone if you remove DeckInstall.
+home2play notices this and offers to give Steam access with `flatpak override --user`. Each override is saved in `system-changes.json` and undone if you remove home2play.
 
 Snap Steam is not supported. `--doctor` flags it.
 
-## DeckInstall is using the wrong Steam installation
+## home2play is using the wrong Steam installation
 
-If you have both native and Flatpak Steam, DeckInstall uses the one that's running. If neither is running, it uses the first one with a logged-in user. To select the Flatpak installation explicitly, launch DeckInstall with its Steam root.
+If you have both native and Flatpak Steam, home2play uses the one that's running. If neither is running, it uses the first one with a logged-in user. To select the Flatpak installation explicitly, launch home2play with its Steam root.
 
 ```bash
-HOME2PLAY_STEAM_ROOT=~/.var/app/com.valvesoftware.Steam/.local/share/Steam ./DeckInstall-*-x86_64.AppImage
+HOME2PLAY_STEAM_ROOT=~/.var/app/com.valvesoftware.Steam/.local/share/Steam ./home2play-*-x86_64.AppImage
 ```
 
 ## `umu-run` fails with a user namespace or `bwrap` error
 
 On Ubuntu 24.04 and newer, and on some hardened distros, AppArmor blocks the unprivileged user namespaces that `bwrap` needs. Both `umu-run` and the Steam Linux Runtime use `bwrap`.
 
-Run `--doctor` and look at the `sandbox / userns` check. If DeckInstall detects this block during a launch, follow the fix in the dialog. It adds a dedicated `/etc/apparmor.d/bwrap` profile and records the undo command in `system-changes.json`.
+Run `--doctor` and look at the `sandbox / userns` check. If home2play detects this block during a launch, follow the fix in the dialog. It adds a dedicated `/etc/apparmor.d/bwrap` profile and records the undo command in `system-changes.json`.
 
 ## A game fails to start or closes right away
 
@@ -62,7 +62,7 @@ Run `--doctor` and look at the `sandbox / userns` check. If DeckInstall detects 
 
 ## LAN or Tailscale Save Sync cannot connect
 
-1. Keep **Sync saves on local network** open on both devices and check that both are running the same DeckInstall version.
+1. Keep **Sync saves on local network** open on both devices and check that both are running the same home2play version.
 2. For a first connection, enable pairing mode on the receiving device and enter one of its displayed addresses on the other. Use the Tailscale address when connecting over Tailscale. Pairing mode closes after two minutes. If the six digits differ, cancel on both screens and try again.
 3. If the connection times out, check that the receiving device’s firewall allows the connecting device to reach the displayed TCP port (default `47842`). On guest Wi-Fi, the network may block connections between devices.
 4. If the receiving device’s IP changed, select it under **Saved devices** and click **Edit address**. If its certificate changed after a reinstall, use **Forget device** on both devices and pair again.
@@ -77,14 +77,14 @@ If you connect successfully but see no saves, check that the device with the sav
 
 ## A move or adoption was interrupted
 
-After an interrupted move or adoption, a warning bar shows the destination folder, the source folder for a move, and the journal under `~/.local/state/home2play/relocations/` or `adoptions/`. DeckInstall keeps both copies when it cannot tell which one is complete.
+After an interrupted move or adoption, a warning bar shows the destination folder, the source folder for a move, and the journal under `~/.local/state/home2play/relocations/` or `adoptions/`. home2play keeps both copies when it cannot tell which one is complete.
 
-Check both folders. If the target disk was unplugged, mount it and restart DeckInstall first. Once your files look right, delete the journal file named in the warning.
+Check both folders. If the target disk was unplugged, mount it and restart home2play first. Once your files look right, delete the journal file named in the warning.
 
 ## Turn off automatic update checks
 
-Untick **Check once a day when DeckInstall opens** in **Settings > Updates**, or set `HOME2PLAY_NO_UPDATE_CHECK=1`. You can still use **Check now** to check manually.
+Untick **Check once a day when home2play opens** in **Settings > Updates**, or set `HOME2PLAY_NO_UPDATE_CHECK=1`. You can still use **Check now** to check manually.
 
-## Remove DeckInstall
+## Remove home2play
 
-Open **Settings > Remove DeckInstall from this PC** and choose what to remove. For recorded changes that need root to undo, the dialog shows the commands saved in `system-changes.json`. Your games and saves stay on disk. See [Remove DeckInstall from this PC](SETTINGS_AND_CLEANUP.md#remove-deckinstall-from-this-pc).
+Open **Settings > Remove home2play from this PC** and choose what to remove. For recorded changes that need root to undo, the dialog shows the commands saved in `system-changes.json`. Your games and saves stay on disk. See [Remove home2play from this PC](SETTINGS_AND_CLEANUP.md#remove-home2play-from-this-pc).
