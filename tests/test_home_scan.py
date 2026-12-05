@@ -159,3 +159,24 @@ def test_only_games_are_listed_other_programs_flagged(tmp_path, monkeypatch) -> 
         assert detected is not None
         verdict[folder.name] = scanner.looks_like_game(detected)
     assert verdict == {"Game": True, "Novel": True, "Exercises": False, "Tax": False, "exe": False}
+
+
+def test_java_programs_are_not_games_but_lwjgl_games_are(tmp_path) -> None:
+    """A program bundled with its own JRE (Brazil's IRPF/DCTF) is not a game; LWJGL games still are."""
+    from deckinstall import scanner
+
+    tax = tmp_path / "irpf2023"
+    _pe(tax / "irpf2023.exe")
+    (tax / "lib" / "irpf.jar").parent.mkdir(parents=True)
+    (tax / "lib" / "irpf.jar").write_bytes(b"x")
+    (tax / "jre" / "bin").mkdir(parents=True)
+    game = tmp_path / "BlockGame"
+    _pe(game / "BlockGame.exe")
+    (game / "natives").mkdir()
+    (game / "natives" / "lwjgl64.dll").write_bytes(b"x")
+    verdict = {}
+    for folder in (tax, game):
+        detected = scanner.scan_game_folder(folder)
+        assert detected is not None
+        verdict[folder.name] = scanner.looks_like_game(detected)
+    assert verdict == {"irpf2023": False, "BlockGame": True}

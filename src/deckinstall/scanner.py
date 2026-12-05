@@ -107,6 +107,10 @@ def _only_loose_exes(folder: Path, interrupted: Callable[[], bool]) -> bool:
     return count >= 2
 
 
+# "Java" is any program bundled with its own JRE (tax returns, office tools): Java games use LWJGL.
+_NOT_GAME_ENGINES = ("-", "Other", "Java")
+
+
 def looks_like_game(
     game: DetectedGame,
     *,
@@ -143,7 +147,7 @@ def looks_like_game(
             deadline=deadline,
             on_partial=_mark_partial,
         )
-        if graphics != "-" or engine not in ("-", "Other"):
+        if graphics != "-" or engine not in _NOT_GAME_ENGINES:
             return True
     return partial or interrupted()
 

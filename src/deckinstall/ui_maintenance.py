@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -633,7 +633,7 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
         op_state = {"busy": False}
         dlg = _BusyGuardedDialog(_dialog_parent(win), lambda: op_state["busy"])
         dlg.setWindowTitle(tr("runtime.uninstall_title"))
-        dlg.resize(760, 420)
+        dlg.resize(900, 460)
         dlg_alive = _dialog_guard(dlg)
         lay = QVBoxLayout(dlg)
         hint = QLabel(tr("runtime.uninstall_hint"))
@@ -645,9 +645,12 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
         tbl.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         tbl.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         tbl.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        tbl.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        tbl.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         tbl.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         tbl.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        # The games using a runtime wrap onto more lines instead of ending in "...".
+        tbl.setWordWrap(True)
+        tbl.setTextElideMode(Qt.TextElideMode.ElideNone)
         for item in items:
             row = tbl.rowCount()
             tbl.insertRow(row)
@@ -661,7 +664,14 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
             users = ", ".join(item.users) if item.users else ("-" if item.kind == PROTON else "")
             if item.previous_of:  # nobody runs on it, but it is their one-click way back
                 users = tr("runtime.previous_of", count=len(item.previous_of)) if not item.users else users
-            tbl.setItem(row, 2, QTableWidgetItem(users))
+            users_item = QTableWidgetItem(users)
+            users_item.setToolTip(users)
+            tbl.setItem(row, 2, users_item)
+        # ResizeToContents leaves out the checkbox and the theme's padding, so long names were cut.
+        name_w = max((tbl.fontMetrics().horizontalAdvance(i.name) for i in items), default=0)
+        tbl.setColumnWidth(0, min(name_w + 72, 360))
+        tbl.horizontalHeader().sectionResized.connect(lambda *_: tbl.resizeRowsToContents())
+        QTimer.singleShot(0, tbl.resizeRowsToContents)
         tbl.horizontalHeader().setSortIndicator(0, Qt.SortOrder.AscendingOrder)
         tbl.setSortingEnabled(True)
         lay.addWidget(tbl, 1)

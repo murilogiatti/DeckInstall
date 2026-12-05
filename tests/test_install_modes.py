@@ -154,3 +154,42 @@ def test_card_remove_lists_only_its_component(tmp_path: Path) -> None:
     finally:
         _drain(win, app)
         win.close()
+
+
+def test_remove_runtimes_table_shows_full_names_and_wraps_games(tmp_path: Path) -> None:
+    # A real G15: "UMU-Proton-11.0-2e-..." was cut and the 11 games using it ended in "...".
+    import os
+
+    from PySide6.QtWidgets import QDialog, QTableWidget
+
+    from deckinstall import ui_maintenance
+    from deckinstall.runtime_uninstall import PROTON, UMU, RuntimeItem
+
+    app = QApplication.instance() or QApplication([])
+    win = _make_window(tmp_path, app)
+    games = tuple(f"Some Long Game Name {i}" for i in range(11))
+    items = [
+        RuntimeItem(PROTON, "UMU-Proton-11.0-2e-x86_64", tmp_path / "p", 1, users=games),
+        RuntimeItem(UMU, "umu-run", tmp_path / "umu", 1, users=games),
+    ]
+    loader = mock.Mock()
+    loader.start.side_effect = lambda: loader.finished_ok.connect.call_args.args[0](items)
+    dlg = None
+    try:
+        with mock.patch("deckinstall.ui_workers.SteamOpWorker", return_value=loader), mock.patch.object(win, "_track_worker"):
+            with mock.patch.object(QDialog, "exec", lambda self: 0):
+                ui_maintenance.open_uninstall_runtimes_dialog(win)
+        dlg = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.findChild(QTableWidget))
+        dlg.show()
+        for _ in range(5):
+            app.processEvents()
+        tbl = dlg.findChild(QTableWidget)
+        assert tbl.columnWidth(0) >= tbl.fontMetrics().horizontalAdvance("UMU-Proton-11.0-2e-x86_64") + 40
+        assert tbl.rowHeight(0) >= 2 * tbl.fontMetrics().height()  # the games wrap
+        if os.environ.get("DI_SHOT"):
+            dlg.grab().save(os.environ["DI_SHOT"])
+    finally:
+        if dlg is not None:
+            dlg.close()
+        _drain(win, app)
+        win.close()

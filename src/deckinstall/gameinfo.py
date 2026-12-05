@@ -524,8 +524,10 @@ def _engine(tree: _Tree, exe: Path, map_binary: _MapBinary) -> tuple[str, Path |
         return "KiriKiri", None
     if tree.any_suffix(".wolf"):
         return "WOLF RPG Editor", None
-    if "lwjgl.dll" in f or "lwjgl64.dll" in f or (tree.any_suffix(".jar") and "jre" in d):
-        return "Java", None
+    if "lwjgl.dll" in f or "lwjgl64.dll" in f:
+        return "LWJGL", None  # the Java game library (Minecraft-style games)
+    if tree.any_suffix(".jar") and "jre" in d:
+        return "Java", None  # any Java program with its own JRE: not a sign of a game by itself
     if "nw.dll" in f or "package.nw" in f:
         return "NW.js", None
     if "app.asar" in f or ("v8_context_snapshot.bin" in f and "libcef.dll" not in f):
