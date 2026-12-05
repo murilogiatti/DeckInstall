@@ -1,4 +1,7 @@
-![DeckInstall Banner](assets/hero_banner.jpg)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="assets/brand/banner-light.svg">
+  <img alt="home2play — Your Windows games, at home on Linux." src="assets/brand/banner-dark.svg">
+</picture>
 
 # DeckInstall
 

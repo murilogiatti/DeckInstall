@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect x="48" y="64" width="32" height="16" fill="#000000" shape-rendering="crispEdges"/>
+  <rect x="176" y="64" width="32" height="16" fill="#000000" shape-rendering="crispEdges"/>
+  <path fill-rule="evenodd" fill="#000000" shape-rendering="crispEdges" d="M 32 80 H 224 V 192 H 208 V 208 H 176 V 176 H 160 V 160 H 96 V 176 H 80 V 208 H 48 V 192 H 32 Z M 64 96 V 112 H 48 V 128 H 64 V 144 H 80 V 128 H 96 V 112 H 80 V 96 Z M 112 112 V 128 H 144 V 112 Z M 176 96 V 112 H 192 V 96 Z M 192 112 V 128 H 208 V 112 Z M 176 128 V 144 H 192 V 128 Z M 160 112 V 128 H 176 V 112 Z"/>
+</svg>

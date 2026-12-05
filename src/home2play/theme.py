@@ -289,10 +289,10 @@ _DARK_TOKENS: dict[str, str] = {
     "progress_bg": "#11141a",
     "progress_border": "#2c3445",
     "progress_fg": "#ffffff",
-    # Nighttime paper, pink end a little deeper so white "%" text stays >= 4.5:1 over the whole fill.
-    "progress_fill": "#562EA4",
-    "progress_fill_end": "#B8478F",
-    "brand_0": "#0A0A12", "brand_1": "#562EA4", "brand_2": "#D958A8", "brand_3": "#22D3EE",
+    # home2play brand (Steam-like steel to blue); white "%" text stays >= 4.5:1 over the whole fill.
+    "progress_fill": "#2A475E",
+    "progress_fill_end": "#1A6FB8",
+    "brand_0": "#171A21", "brand_1": "#1B2838", "brand_2": "#2A475E", "brand_3": "#66C0F4",
     "warning_fg": "#ffd180",
     "warning_bg": "#342819",
     "error_fg": "#ff9b9b",
@@ -342,10 +342,10 @@ _LIGHT_TOKENS: dict[str, str] = {
     "progress_bg": "#e9eef6",
     "progress_border": "#cbd4e3",
     "progress_fg": "#1b2230",
-    # Contours paper, start lifted a little so dark "%" text stays >= 4.5:1 over the whole fill.
-    "progress_fill": "#6497C2",
-    "progress_fill_end": "#00B4D8",
-    "brand_0": "#04448C", "brand_1": "#5286B5", "brand_2": "#00B4D8", "brand_3": "#CAF0F8",
+    # home2play brand, light: dark "%" text stays >= 4.5:1 over the whole fill.
+    "progress_fill": "#66C0F4",
+    "progress_fill_end": "#1A9FFF",
+    "brand_0": "#1B2838", "brand_1": "#2A475E", "brand_2": "#1A9FFF", "brand_3": "#66C0F4",
     "warning_fg": "#744000",
     "warning_bg": "#fff2d9",
     "error_fg": "#9d2128",

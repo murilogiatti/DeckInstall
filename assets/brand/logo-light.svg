@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 128">
+  <defs>
+    <linearGradient id="bgLL" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E8EEF3"/>
+      <stop offset="100%" stop-color="#C7D5E0"/>
+    </linearGradient>
+  </defs>
+  <g transform="scale(0.5)">
+    <rect x="1" y="1" width="254" height="254" rx="55" fill="url(#bgLL)" stroke="#AAB7C2" stroke-width="2"/>
+    <rect x="48" y="64" width="32" height="16" fill="#2A475E" shape-rendering="crispEdges"/>
+    <rect x="176" y="64" width="32" height="16" fill="#2A475E" shape-rendering="crispEdges"/>
+    <path d="M 32 80 H 224 V 192 H 176 V 176 H 160 V 160 H 96 V 176 H 80 V 192 H 32 Z" fill="#1B2838" shape-rendering="crispEdges"/>
+    <rect x="48" y="192" width="32" height="16" fill="#2A475E" shape-rendering="crispEdges"/>
+    <rect x="176" y="192" width="32" height="16" fill="#2A475E" shape-rendering="crispEdges"/>
+    <rect x="96" y="144" width="64" height="16" fill="#2A475E" shape-rendering="crispEdges"/>
+    <rect x="64" y="176" width="16" height="16" fill="#2A475E" shape-rendering="crispEdges"/>
+    <rect x="176" y="176" width="16" height="16" fill="#2A475E" shape-rendering="crispEdges"/>
+    <rect x="64" y="96" width="16" height="48" fill="#E8EEF3" shape-rendering="crispEdges"/>
+    <rect x="48" y="112" width="48" height="16" fill="#E8EEF3" shape-rendering="crispEdges"/>
+    <rect x="112" y="112" width="32" height="16" fill="#1A9FFF" shape-rendering="crispEdges"/>
+    <rect x="176" y="96" width="16" height="16" fill="#66C0F4" shape-rendering="crispEdges"/>
+    <rect x="192" y="112" width="16" height="16" fill="#1A9FFF" shape-rendering="crispEdges"/>
+    <rect x="176" y="128" width="16" height="16" fill="#66C0F4" shape-rendering="crispEdges"/>
+    <rect x="160" y="112" width="16" height="16" fill="#1A9FFF" shape-rendering="crispEdges"/>
+  </g>
+  <g transform="translate(152, 14)">
+    <path fill="#1B2838" shape-rendering="crispEdges" d="M 5 5 H 15 V 75 H 5 Z M 15 25 H 35 V 35 H 15 Z M 35 35 H 45 V 75 H 35 Z M 65 25 H 85 V 35 H 65 Z M 55 35 H 65 V 65 H 55 Z M 85 35 H 95 V 65 H 85 Z M 65 65 H 85 V 75 H 65 Z M 105 25 H 125 V 35 H 105 Z M 135 25 H 155 V 35 H 135 Z M 105 35 H 115 V 75 H 105 Z M 125 35 H 135 V 55 H 125 Z M 145 35 H 155 V 75 H 145 Z M 175 25 H 195 V 35 H 175 Z M 165 35 H 175 V 65 H 165 Z M 195 35 H 205 V 45 H 195 Z M 175 45 H 205 V 55 H 175 Z M 175 65 H 205 V 75 H 175 Z M 265 25 H 295 V 35 H 265 Z M 265 35 H 275 V 95 H 265 Z M 295 35 H 305 V 55 H 295 Z M 275 55 H 295 V 65 H 275 Z M 315 5 H 325 V 65 H 315 Z M 325 65 H 335 V 75 H 325 Z M 355 25 H 375 V 35 H 355 Z M 375 35 H 385 V 75 H 375 Z M 355 45 H 375 V 55 H 355 Z M 345 55 H 355 V 65 H 345 Z M 355 65 H 375 V 75 H 355 Z M 395 25 H 405 V 55 H 395 Z M 425 25 H 435 V 85 H 425 Z M 405 55 H 425 V 65 H 405 Z M 395 75 H 405 V 85 H 395 Z M 405 85 H 425 V 95 H 405 Z"/>
+    <path fill="#1A9FFF" shape-rendering="crispEdges" d="M 225 5 H 245 V 15 H 225 Z M 215 15 H 225 V 25 H 215 Z M 245 15 H 255 V 35 H 245 Z M 235 35 H 245 V 45 H 235 Z M 225 45 H 235 V 55 H 225 Z M 215 55 H 225 V 65 H 215 Z M 215 65 H 255 V 75 H 215 Z"/>
+  </g>
+</svg>

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640">
+  <defs>
+    <linearGradient id="bgBD" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#171A21"/>
+      <stop offset="55%" stop-color="#1B2838"/>
+      <stop offset="100%" stop-color="#2A475E"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1280" height="640" fill="url(#bgBD)"/>
+  <g fill="#66C0F4" opacity="0.08" shape-rendering="crispEdges">
+    <rect x="64" y="64" width="16" height="16"/>
+    <rect x="96" y="64" width="16" height="16"/>
+    <rect x="64" y="96" width="16" height="16"/>
+    <rect x="1168" y="80" width="16" height="16"/>
+    <rect x="1200" y="112" width="16" height="16"/>
+    <rect x="112" y="512" width="16" height="16"/>
+    <rect x="144" y="544" width="16" height="16"/>
+    <rect x="1120" y="528" width="16" height="16"/>
+    <rect x="1152" y="528" width="16" height="16"/>
+    <rect x="1152" y="496" width="16" height="16"/>
+  </g>
+  <g transform="translate(190, 148) scale(1.5)">
+    <g transform="scale(0.5)">
+      <rect x="0" y="0" width="256" height="256" rx="56" fill="#171A21" stroke="#2A475E" stroke-width="4"/>
+      <rect x="48" y="64" width="32" height="16" fill="#8F98A0" shape-rendering="crispEdges"/>
+      <rect x="176" y="64" width="32" height="16" fill="#8F98A0" shape-rendering="crispEdges"/>
+      <path d="M 32 80 H 224 V 192 H 176 V 176 H 160 V 160 H 96 V 176 H 80 V 192 H 32 Z" fill="#C7D5E0" shape-rendering="crispEdges"/>
+      <rect x="48" y="192" width="32" height="16" fill="#8F98A0" shape-rendering="crispEdges"/>
+      <rect x="176" y="192" width="32" height="16" fill="#8F98A0" shape-rendering="crispEdges"/>
+      <rect x="96" y="144" width="64" height="16" fill="#8F98A0" shape-rendering="crispEdges"/>
+      <rect x="64" y="176" width="16" height="16" fill="#8F98A0" shape-rendering="crispEdges"/>
+      <rect x="176" y="176" width="16" height="16" fill="#8F98A0" shape-rendering="crispEdges"/>
+      <rect x="64" y="96" width="16" height="48" fill="#171A21" shape-rendering="crispEdges"/>
+      <rect x="48" y="112" width="48" height="16" fill="#171A21" shape-rendering="crispEdges"/>
+      <rect x="112" y="112" width="32" height="16" fill="#1A9FFF" shape-rendering="crispEdges"/>
+      <rect x="176" y="96" width="16" height="16" fill="#66C0F4" shape-rendering="crispEdges"/>
+      <rect x="192" y="112" width="16" height="16" fill="#1A9FFF" shape-rendering="crispEdges"/>
+      <rect x="176" y="128" width="16" height="16" fill="#66C0F4" shape-rendering="crispEdges"/>
+      <rect x="160" y="112" width="16" height="16" fill="#1A9FFF" shape-rendering="crispEdges"/>
+    </g>
+    <g transform="translate(152, 14)">
+      <path fill="#C7D5E0" shape-rendering="crispEdges" d="M 5 5 H 15 V 75 H 5 Z M 15 25 H 35 V 35 H 15 Z M 35 35 H 45 V 75 H 35 Z M 65 25 H 85 V 35 H 65 Z M 55 35 H 65 V 65 H 55 Z M 85 35 H 95 V 65 H 85 Z M 65 65 H 85 V 75 H 65 Z M 105 25 H 125 V 35 H 105 Z M 135 25 H 155 V 35 H 135 Z M 105 35 H 115 V 75 H 105 Z M 125 35 H 135 V 55 H 125 Z M 145 35 H 155 V 75 H 145 Z M 175 25 H 195 V 35 H 175 Z M 165 35 H 175 V 65 H 165 Z M 195 35 H 205 V 45 H 195 Z M 175 45 H 205 V 55 H 175 Z M 175 65 H 205 V 75 H 175 Z M 265 25 H 295 V 35 H 265 Z M 265 35 H 275 V 95 H 265 Z M 295 35 H 305 V 55 H 295 Z M 275 55 H 295 V 65 H 275 Z M 315 5 H 325 V 65 H 315 Z M 325 65 H 335 V 75 H 325 Z M 355 25 H 375 V 35 H 355 Z M 375 35 H 385 V 75 H 375 Z M 355 45 H 375 V 55 H 355 Z M 345 55 H 355 V 65 H 345 Z M 355 65 H 375 V 75 H 355 Z M 395 25 H 405 V 55 H 395 Z M 425 25 H 435 V 85 H 425 Z M 405 55 H 425 V 65 H 405 Z M 395 75 H 405 V 85 H 395 Z M 405 85 H 425 V 95 H 405 Z"/>
+      <path fill="#66C0F4" shape-rendering="crispEdges" d="M 225 5 H 245 V 15 H 225 Z M 215 15 H 225 V 25 H 215 Z M 245 15 H 255 V 35 H 245 Z M 235 35 H 245 V 45 H 235 Z M 225 45 H 235 V 55 H 225 Z M 215 55 H 225 V 65 H 215 Z M 215 65 H 255 V 75 H 215 Z"/>
+    </g>
+  </g>
+  <g transform="translate(248, 396) scale(5)" fill="#C7D5E0" shape-rendering="crispEdges">
+    <path d="M 0 0 H 1 V 2 H 0 Z M 4 0 H 5 V 2 H 4 Z M 1 2 H 2 V 4 H 1 Z M 3 2 H 4 V 4 H 3 Z M 2 4 H 3 V 7 H 2 Z M 7 2 H 9 V 3 H 7 Z M 6 3 H 7 V 6 H 6 Z M 9 3 H 10 V 6 H 9 Z M 7 6 H 9 V 7 H 7 Z M 11 2 H 12 V 6 H 11 Z M 14 2 H 15 V 7 H 14 Z M 12 6 H 14 V 7 H 12 Z M 16 2 H 19 V 3 H 16 Z M 16 3 H 17 V 7 H 16 Z M 22 0 H 23 V 6 H 22 Z M 26 0 H 27 V 6 H 26 Z M 24 3 H 25 V 6 H 24 Z M 23 6 H 24 V 7 H 23 Z M 25 6 H 26 V 7 H 25 Z M 28 0 H 29 V 1 H 28 Z M 28 2 H 29 V 7 H 28 Z M 30 2 H 33 V 3 H 30 Z M 30 3 H 31 V 7 H 30 Z M 33 3 H 34 V 7 H 33 Z M 38 0 H 39 V 7 H 38 Z M 36 2 H 38 V 3 H 36 Z M 35 3 H 36 V 6 H 35 Z M 36 6 H 38 V 7 H 36 Z M 41 2 H 43 V 3 H 41 Z M 40 3 H 41 V 6 H 40 Z M 43 3 H 44 V 6 H 43 Z M 41 6 H 43 V 7 H 41 Z M 45 2 H 46 V 6 H 45 Z M 49 2 H 50 V 6 H 49 Z M 47 4 H 48 V 6 H 47 Z M 46 6 H 47 V 7 H 46 Z M 48 6 H 49 V 7 H 48 Z M 52 2 H 55 V 3 H 52 Z M 51 3 H 52 V 4 H 51 Z M 52 4 H 54 V 5 H 52 Z M 54 5 H 55 V 6 H 54 Z M 51 6 H 54 V 7 H 51 Z M 59 2 H 61 V 3 H 59 Z M 58 3 H 59 V 6 H 58 Z M 61 2 H 62 V 8 H 61 Z M 59 6 H 61 V 7 H 59 Z M 58 7 H 59 V 8 H 58 Z M 59 8 H 61 V 9 H 59 Z M 64 2 H 66 V 3 H 64 Z M 66 3 H 67 V 7 H 66 Z M 64 4 H 66 V 5 H 64 Z M 63 5 H 64 V 6 H 63 Z M 64 6 H 66 V 7 H 64 Z M 68 2 H 70 V 3 H 68 Z M 71 2 H 73 V 3 H 71 Z M 68 3 H 69 V 7 H 68 Z M 70 3 H 71 V 5 H 70 Z M 72 3 H 73 V 7 H 72 Z M 75 2 H 77 V 3 H 75 Z M 74 3 H 75 V 6 H 74 Z M 77 3 H 78 V 4 H 77 Z M 75 4 H 78 V 5 H 75 Z M 75 6 H 78 V 7 H 75 Z M 80 2 H 83 V 3 H 80 Z M 79 3 H 80 V 4 H 79 Z M 80 4 H 82 V 5 H 80 Z M 82 5 H 83 V 6 H 82 Z M 79 6 H 82 V 7 H 79 Z M 85 5 H 86 V 7 H 85 Z M 84 7 H 85 V 8 H 84 Z M 90 2 H 92 V 3 H 90 Z M 92 3 H 93 V 7 H 92 Z M 90 4 H 92 V 5 H 90 Z M 89 5 H 90 V 6 H 89 Z M 90 6 H 92 V 7 H 90 Z M 95 0 H 96 V 6 H 95 Z M 94 2 H 97 V 3 H 94 Z M 96 6 H 97 V 7 H 96 Z M 100 0 H 101 V 7 H 100 Z M 101 2 H 103 V 3 H 101 Z M 103 3 H 104 V 7 H 103 Z M 106 2 H 108 V 3 H 106 Z M 105 3 H 106 V 6 H 105 Z M 108 3 H 109 V 6 H 108 Z M 106 6 H 108 V 7 H 106 Z M 110 2 H 112 V 3 H 110 Z M 113 2 H 115 V 3 H 113 Z M 110 3 H 111 V 7 H 110 Z M 112 3 H 113 V 5 H 112 Z M 114 3 H 115 V 7 H 114 Z M 117 2 H 119 V 3 H 117 Z M 116 3 H 117 V 6 H 116 Z M 119 3 H 120 V 4 H 119 Z M 117 4 H 120 V 5 H 117 Z M 117 6 H 120 V 7 H 117 Z M 124 2 H 126 V 3 H 124 Z M 123 3 H 124 V 6 H 123 Z M 126 3 H 127 V 6 H 126 Z M 124 6 H 126 V 7 H 124 Z M 128 2 H 131 V 3 H 128 Z M 128 3 H 129 V 7 H 128 Z M 131 3 H 132 V 7 H 131 Z M 135 0 H 136 V 7 H 135 Z M 136 6 H 139 V 7 H 136 Z M 140 0 H 141 V 1 H 140 Z M 140 2 H 141 V 7 H 140 Z M 142 2 H 145 V 3 H 142 Z M 142 3 H 143 V 7 H 142 Z M 145 3 H 146 V 7 H 145 Z M 147 2 H 148 V 6 H 147 Z M 150 2 H 151 V 7 H 150 Z M 148 6 H 150 V 7 H 148 Z M 152 2 H 153 V 4 H 152 Z M 154 2 H 155 V 4 H 154 Z M 153 4 H 154 V 5 H 153 Z M 152 5 H 153 V 7 H 152 Z M 154 5 H 155 V 7 H 154 Z M 156 6 H 157 V 7 H 156 Z"/>
+  </g>
+</svg>
