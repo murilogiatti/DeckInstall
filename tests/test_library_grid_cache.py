@@ -76,3 +76,22 @@ def test_evicted_covers_reload_once_and_missing_ones_are_not_retried(tmp_path: P
         model._on_cover_loaded(stale, "k1", ("x", 1), QImage(4, 4, QImage.Format.Format_RGB32))
         assert "k1" not in model._resolved_cache_key
     g._cache.clear()
+
+
+def test_gradient_cover_is_stable_per_name_and_initials_stay_readable() -> None:
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QApplication
+
+    from deckinstall import ui_library_grid as grid
+    from deckinstall.theme import GRADIENT_PAPERS, contrast_ratio
+
+    QApplication.instance() or QApplication([])
+    grid._initials_cache.clear()
+    first = grid._initials_tile("Hollow Spire").toImage()
+    grid._initials_cache.clear()
+    assert grid._initials_tile("Hollow Spire").toImage() == first  # same paper and dither every time
+    assert grid._initials_tile("Riftwalker Saga").toImage() != first
+    white, black = QColor("#ffffff"), QColor("#111111")
+    for stops in GRADIENT_PAPERS:  # the initials sit on the top color
+        top = QColor(stops[0])
+        assert max(contrast_ratio(top, white), contrast_ratio(top, black)) >= 4.5, stops

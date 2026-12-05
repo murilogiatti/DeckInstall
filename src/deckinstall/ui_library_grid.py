@@ -7,6 +7,8 @@ converted to QPixmap on the GUI thread) into a bounded LRU cache.
 
 from __future__ import annotations
 
+import random
+import zlib
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -14,8 +16,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, QPersistentModelIndex, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import QAbstractItemView, QListView
+
+from .theme import GRADIENT_PAPERS, contrast_ratio
 
 if TYPE_CHECKING:
     from .steam_paths import SteamPaths
@@ -58,22 +62,38 @@ def cover_path(kind: str, obj: object, paths: SteamPaths | None, key: str = "") 
 
 
 def _initials_tile(name: str) -> QPixmap:
+    """Cover for a game without artwork: one of the gradient papers (always the same for a name),
+    a 2 px dither, the initials on the top color in white or black, whichever reads better."""
     cached = _initials_cache.get(name)
     if cached is not None:
         _initials_cache.move_to_end(name)
         return cached
+    seed = zlib.crc32(name.encode("utf-8"))
+    stops = GRADIENT_PAPERS[seed % len(GRADIENT_PAPERS)]
     pix = QPixmap(COVER)
-    hue = sum(map(ord, name)) % 360
-    pix.fill(QColor.fromHsl(hue, 70, 70))
     painter = QPainter(pix)
+    gradient = QLinearGradient(0, 0, 0, COVER.height())
+    for i, color in enumerate(stops):
+        gradient.setColorAt(i / (len(stops) - 1), QColor(color))
+    painter.fillRect(pix.rect(), gradient)
+    rnd = random.Random(seed)
+    light, dark = QColor(255, 255, 255, 22), QColor(0, 0, 0, 22)
+    for y in range(0, COVER.height(), 2):
+        for x in range(0, COVER.width(), 2):
+            if rnd.random() < 0.10:
+                painter.fillRect(x, y, 2, 2, light if rnd.random() < 0.5 else dark)
+    painter.setPen(QColor(0, 0, 0, 40))  # keeps the pale end of a paper apart from a light page
+    painter.drawRect(pix.rect().adjusted(0, 0, -1, -1))
+    top = QColor(stops[0])
+    white, black = QColor("#ffffff"), QColor("#111111")
+    painter.setPen(white if contrast_ratio(top, white) >= contrast_ratio(top, black) else black)
     font = QFont()
     font.setPixelSize(40)
     font.setBold(True)
     painter.setFont(font)
-    painter.setPen(QColor("#ffffff"))
     words = [w for w in name.replace("★", "").split() if w[:1].isalnum()]
     text = "".join(w[0] for w in words[:2]).upper() or "?"
-    painter.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, text)
+    painter.drawText(pix.rect().adjusted(12, 8, -8, 0), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, text)
     painter.end()
     _initials_cache[name] = pix
     if len(_initials_cache) > _MAX_INITIALS_CACHE:

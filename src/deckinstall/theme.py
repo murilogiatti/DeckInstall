@@ -15,6 +15,33 @@ from PySide6.QtWidgets import QApplication
 
 ThemeMode = Literal["auto", "dark", "light"]
 
+# Four-stop vertical gradients (top to bottom) for covers of games that have no artwork yet.
+GRADIENT_PAPERS: tuple[tuple[str, str, str, str], ...] = (
+    ("#5A0104", "#FC0203", "#FD9503", "#FDE9D6"), ("#FE4801", "#FC8D01", "#FDB825", "#FDD8A5"),
+    ("#14002E", "#5D208F", "#B4566A", "#FFD60A"), ("#0F1C4D", "#6D4CE8", "#926267", "#FFD29D"),
+    ("#0E0C1F", "#3A2A8C", "#8A434C", "#FFC58F"), ("#9D8189", "#F4ACB7", "#FFC9D3", "#FFE5D9"),
+    ("#B490C8", "#FF9A9E", "#FBC2EB", "#FAD0C4"), ("#5C536A", "#B5428F", "#FD6A7F", "#FDFEF8"),
+    ("#1C023E", "#8502AE", "#E551C2", "#D075FC"), ("#0A0A12", "#562EA4", "#D958A8", "#22D3EE"),
+    ("#485DDA", "#FC521A", "#86ABE2", "#FEC5FF"), ("#374265", "#718698", "#9AB1BE", "#F7F0E6"),
+    ("#04448C", "#5286B5", "#00B4D8", "#CAF0F8"), ("#0A0D14", "#308FD8", "#EC7A2A", "#EAC697"),
+    ("#015C88", "#0BEAEE", "#8DD9EA", "#F0C0FD"), ("#081D16", "#33634D", "#52B788", "#D8F3DC"),
+    ("#10221C", "#4F635C", "#2DD4A3", "#E6FFF7"), ("#024516", "#739726", "#06D4CB", "#D1E573"),
+    ("#0278C2", "#7B8C0D", "#FFED03", "#F8F2E6"), ("#172108", "#637C18", "#C9F31D", "#F6FFD9"),
+)
+
+
+def contrast_ratio(a: QColor, b: QColor) -> float:
+    """WCAG 2 contrast ratio between two colors (1.0 to 21.0)."""
+
+    def luminance(c: QColor) -> float:
+        def channel(v: float) -> float:
+            return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
+        return 0.2126 * channel(c.redF()) + 0.7152 * channel(c.greenF()) + 0.0722 * channel(c.blueF())
+
+    hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
 _THEME_QSS_TEMPLATE = Template("""
 QWidget {
     font-size: 12px;
