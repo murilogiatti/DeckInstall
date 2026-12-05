@@ -118,11 +118,11 @@ def test_old_managed_launcher_is_upgraded_with_a_copy_and_own_script_untouched(t
     game = _game(tmp_path)
     script = game.launch_script
     old = script.read_text(encoding="utf-8").replace(
-        f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}", "# DeckInstall launcher format 3"
+        standalone._LAUNCHER_FORMAT_LINE, "# DeckInstall launcher format 3"
     )
     script.write_text(old, encoding="utf-8")
     assert standalone.refresh_launcher_if_outdated(game)
-    assert f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}" in script.read_text(encoding="utf-8")
+    assert standalone._LAUNCHER_FORMAT_LINE in script.read_text(encoding="utf-8")
     assert script.with_name("launch.sh.prev").read_text(encoding="utf-8") == old
 
     own = "#!/bin/sh\n# my own launcher\nexec ./start.sh\n"
@@ -136,7 +136,7 @@ def test_launcher_with_post_hook_beyond_8kib_is_regenerated_and_prev_kept_0600(t
     script = game.launch_script
     padding = "# " + ("x" * 9000) + "\n"
     old = script.read_text(encoding="utf-8").replace(
-        f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}",
+        standalone._LAUNCHER_FORMAT_LINE,
         "# DeckInstall launcher format 6",
     ) + padding + 'bash -c \'echo post\' || echo "== DeckInstall: the command after the game failed"\n'
     assert len(old.encode("utf-8")) > 8192
@@ -147,7 +147,7 @@ def test_launcher_with_post_hook_beyond_8kib_is_regenerated_and_prev_kept_0600(t
 
     assert standalone.refresh_launcher_if_outdated(game)
     regenerated = script.read_text(encoding="utf-8")
-    assert f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}" in regenerated
+    assert standalone._LAUNCHER_FORMAT_LINE in regenerated
     assert "== DeckInstall: the command after the game failed" not in regenerated
     assert prev.exists()
     assert prev.read_text(encoding="utf-8") == old
@@ -161,7 +161,7 @@ def test_library_worker_refreshes_outdated_launchers_in_background(tmp_path: Pat
     script = game.launch_script
     script.write_text(
         script.read_text(encoding="utf-8").replace(
-            f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}",
+            standalone._LAUNCHER_FORMAT_LINE,
             "# DeckInstall launcher format 6",
         ),
         encoding="utf-8",
@@ -174,7 +174,7 @@ def test_library_worker_refreshes_outdated_launchers_in_background(tmp_path: Pat
         scan_external_launcher_games_fn=lambda: [],
     )
     worker._refresh()
-    assert f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}" in script.read_text(encoding="utf-8")
+    assert standalone._LAUNCHER_FORMAT_LINE in script.read_text(encoding="utf-8")
 
 
 def test_sleep_inhibit_problem_reports_the_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

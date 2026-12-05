@@ -183,6 +183,7 @@ def backup_steam_artwork(shortcut_appid_u32: int, grid_dir: Path) -> list[str]:
     """Back up existing Steam grid artwork for shortcut_appid_u32 before overwriting."""
     if grid_dir.is_symlink():
         return []
+    # On-disk name shared with earlier releases.
     bak_root = grid_dir / ".deckinstall_art_bak"
     if bak_root.is_symlink():
         return []

@@ -11,6 +11,7 @@ from PySide6.QtCore import QSettings, QThread
 from PySide6.QtWidgets import QLabel, QMessageBox, QWidget
 
 from . import __app_name__
+from .app_paths import open_settings
 from .i18n import tr
 from .save_sync import auto_snapshot
 from .standalone import StandaloneGame
@@ -94,7 +95,7 @@ class SavesFlow:
         enabled: bool | None = None,
     ) -> Path | None:
         """Best-effort pre-operation save snapshot when safety/auto_snapshot is enabled."""
-        local_settings = QSettings(__app_name__, __app_name__)
+        local_settings = open_settings(QSettings)
         if enabled is None:
             enabled = _setting_bool(local_settings, AUTO_SNAPSHOT_KEY, True)
         if not enabled or not prefix_dir.is_dir():

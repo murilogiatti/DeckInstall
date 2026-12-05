@@ -37,6 +37,7 @@ GITHUB_RELEASE_DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/dow
 RELEASE_SIGNING_PUBLIC_KEYS: tuple[str, ...] = (
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICzxaLnAqYnH2TJe2bgkF3G5f4dcXa/Vv1W4XvGGmIrF deckinstall-release",
 )
+# Signature format shared with earlier releases.
 _SIGNER_NAMESPACE = "deckinstall-release"
 
 _CHUNK_SIZE = 65536

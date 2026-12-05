@@ -51,7 +51,7 @@ You can install `innoextract` from **Settings > Updates and Components** if it's
 
 ![Step 3 of the Install game tab](screenshots/install_step3.png)
 
-- **Library.** Pick internal storage (`~/DeckInstall`) or a mounted microSD card or USB disk (`<disk>/DeckInstall`). On `exFAT` or `NTFS`, game files go on the external disk and the Wine prefix stays on internal storage.
+- **Library.** Pick internal storage (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). On `exFAT` or `NTFS`, game files go on the external disk and the Wine prefix stays on internal storage.
 - **Keep in current folder.** Leaves an extracted folder where it is instead of moving or copying it into `Games/`. The button then reads **Install (keep files where they are)**.
 - **Runs with.** Steam mode uses Steam's own Proton by default. Standalone mode uses UMU-Proton by default. SteamOS only offers Steam mode, and systems without Steam only offer Standalone mode. In Standalone mode, if UMU-Proton or `umu-launcher` is missing and internet cannot be confirmed, DeckInstall warns you and lets you **Continue anyway** (*Cancel* is the default). Local Proton (GE or Steam) and GOG installers unpacked with `innoextract` do not need internet.
 - **Progress and cancellation.** Standalone file copies show progress and can be cancelled. Cancelling before completion leaves the source intact; after the point of no return the operation finishes and reports completion. Closing DeckInstall while a write operation is running asks first.
@@ -100,7 +100,7 @@ For each game you decide:
 
 Then click **Next** to review your choices and **Adopt *N* game(s)** to start.
 
-Before it starts, DeckInstall takes a save snapshot if the game has a valid prefix. It writes a crash journal to `~/.local/state/DeckInstall/adoptions/` and tries to undo everything if something goes wrong. If the power goes out halfway or the undo doesn't finish, DeckInstall warns you the next time it starts. It never deletes copies when it can't tell which one is right.
+Before it starts, DeckInstall takes a save snapshot if the game has a valid prefix. It writes a crash journal to `~/.local/state/home2play/adoptions/` and tries to undo everything if something goes wrong. If the power goes out halfway or the undo doesn't finish, DeckInstall warns you the next time it starts. It never deletes copies when it can't tell which one is right.
 
 ## 3. Moving old `~/Games` installs
 

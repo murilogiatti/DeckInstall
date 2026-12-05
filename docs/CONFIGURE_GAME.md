@@ -57,7 +57,7 @@ These controls set options for Proton, DXVK, VKD3D-Proton or launch helpers. Har
 | Write a detailed log | `UMU_LOG=1` `PROTON_LOG=1` | Writes verbose UMU and Proton logs for troubleshooting. |
 | Final launch line | Raw launch options | Lets you edit the final launch line by hand. |
 
-When DeckInstall rewrites a launcher (`launch.sh`), it keeps the file private (user-only permissions) and delegates execution to `deckinstall run <uid>`. When it updates an outdated launcher, it keeps the old one as a `.prev` copy.
+When DeckInstall rewrites a launcher (`launch.sh`), it keeps the file private (user-only permissions) and delegates execution to `home2play run <uid>`. When it updates an outdated launcher, it keeps the old one as a `.prev` copy.
 
 Before/after launch commands (pre/post launch hooks) are no longer supported: they stop running, stay stored in the game manifest, and DeckInstall shows a one-time notice per game.
 

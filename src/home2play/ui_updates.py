@@ -7,13 +7,13 @@ last, then one summary; only the AppImage needs a restart. A daily background ch
 
 from __future__ import annotations
 
-import os
 import time
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QDateTime, QLocale, QTimer
 from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QWidget
 
+from .app_paths import env
 from .app_updater import GITHUB_RELEASES_URL
 from .i18n import tr
 from .ui_cards import _make_card, _setting_bool
@@ -24,8 +24,8 @@ if TYPE_CHECKING:
     from .ui import MainWindow
 
 AUTO_CHECK_DELAY_MS = 5000  # let the window and the first scans settle first
-NO_CHECK_ENV = "DECKINSTALL_NO_UPDATE_CHECK"  # "1": never check by itself (tests, offline setups)
 _LAST_CHECK_KEY = "updates/last_check"
+NO_CHECK_ENV = "HOME2PLAY_NO_UPDATE_CHECK"
 _AUTO_KEY = "updates/auto_check"
 _BAR_KEY = "updates"
 
@@ -236,7 +236,7 @@ def _open_runtimes(win: MainWindow) -> None:
 
 def auto_check_updates(win: MainWindow) -> None:
     """Daily background check, a few seconds after start; never when switched off."""
-    if os.environ.get(NO_CHECK_ENV, "").strip() == "1" or win._closing_pending:
+    if env(NO_CHECK_ENV).strip() == "1" or win._closing_pending:
         return
     if not _setting_bool(win.settings, _AUTO_KEY, True):
         return

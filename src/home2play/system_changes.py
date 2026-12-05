@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .app_paths import data_dir
 from .fsutil import atomic_write_text, file_lock
 
 KIND_APPARMOR = "apparmor_profile"
@@ -22,9 +23,7 @@ KIND_FLATPAK_ACCESS = "flatpak_filesystem"
 
 
 def ledger_path() -> Path:
-    data_home = os.environ.get("XDG_DATA_HOME", "").strip()
-    base = Path(data_home).expanduser() if data_home else Path.home() / ".local" / "share"
-    return base / "DeckInstall" / "system-changes.json"
+    return data_dir() / "system-changes.json"
 
 
 def _read(path: Path, *, preserve_corrupt: bool = False) -> list[dict[str, Any]]:

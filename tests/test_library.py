@@ -188,7 +188,7 @@ def test_install_tab_lists_libraries_disks_and_absent_games(tmp_path: Path, medi
         combo.setCurrentIndex(2)
         ok, chosen = win._selected_library()
         assert ok and chosen is not None
-        assert chosen.root == media / "USB" / "DeckInstall"
+        assert chosen.root == media / "USB" / "home2play"
         assert library.read_library_file(chosen.root) is not None
 
         for w in list(win._active_workers):

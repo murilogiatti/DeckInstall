@@ -16,6 +16,8 @@ from pathlib import Path
 from PySide6.QtCore import QLockFile, QObject
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
+from .app_paths import runtime_dir
+
 _ACTIVATE_CMD = b"ACTIVATE\n"
 _ACK_REPLY = b"OK\n"
 
@@ -25,8 +27,8 @@ def _default_runtime_dir() -> Path:
     if xdg:
         base = Path(xdg)
         if base.is_dir():
-            return base / "DeckInstall"
-    return Path(tempfile.gettempdir()) / f"deckinstall-{os.geteuid()}"
+            return runtime_dir(base)
+    return Path(tempfile.gettempdir()) / f"home2play-{os.geteuid()}"
 
 
 class SingleInstanceGuard(QObject):
@@ -34,7 +36,7 @@ class SingleInstanceGuard(QObject):
 
     def __init__(
         self,
-        name: str = "deckinstall",
+        name: str = "home2play",
         *,
         runtime_dir: Path | None = None,
         on_activate: Callable[[], None] | None = None,
@@ -64,7 +66,7 @@ class SingleInstanceGuard(QObject):
             st = os.lstat(self._runtime_dir)
             if not _stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
                 # Refuse a pre-created symlink or dir owned by another user (e.g. in /tmp)
-                fallback = Path(tempfile.mkdtemp(prefix=f"deckinstall-{os.geteuid()}-"))
+                fallback = Path(tempfile.mkdtemp(prefix=f"home2play-{os.geteuid()}-"))
                 os.chmod(fallback, 0o700)
                 self._runtime_dir = fallback
                 self._socket_path = str(self._runtime_dir / f"{self._name}.sock")

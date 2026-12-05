@@ -10,7 +10,7 @@
 2. Select the updates you want, then click **Update selected**. DeckInstall updates the runtimes first and the AppImage last. From 0.48.0, it requires a signed `release.json` (`release.json.sig`) verified by DeckInstall itself (no `ssh-keygen` needed), checks the version, architecture and SHA-256 before replacing the AppImage, and shows a summary. App update downloads show progress and can be cancelled.
 3. On the desktop, you can restart from the summary. In Gaming Mode, close and reopen DeckInstall yourself.
 
-Enable **Check once a day when DeckInstall opens** to look for updates in the background. A successful check starts a 24-hour interval. When updates are available, the app shows a badge and a **See updates** banner. Downloads start when you choose to update. Untick the option or set `DECKINSTALL_NO_UPDATE_CHECK=1` to disable automatic checks.
+Enable **Check once a day when DeckInstall opens** to look for updates in the background. A successful check starts a 24-hour interval. When updates are available, the app shows a badge and a **See updates** banner. Downloads start when you choose to update. Untick the option or set `HOME2PLAY_NO_UPDATE_CHECK=1` to disable automatic checks.
 
 The **Components** card shows what is installed. Hover over a component name for details.
 
@@ -30,13 +30,17 @@ In **Preferences**, choose a **Theme** of Auto, Dark or Light. Auto follows the 
 
 Set **Interface size** to Automatic, 100% or 125%. Automatic uses 125% in SteamOS Gaming Mode. Restart DeckInstall to apply the change. The scale applies to DeckInstall's interface.
 
-Add a **SteamGridDB API key** to use **Artwork** or **Fetch missing artwork** in the Library. DeckInstall saves the key in `~/.config/DeckInstall/steamgriddb.key` with `0600` permissions and keeps it out of the game environment.
+Add a **SteamGridDB API key** to use **Artwork** or **Fetch missing artwork** in the Library. DeckInstall saves the key in `~/.config/home2play/steamgriddb.key` with `0600` permissions and keeps it out of the game environment.
 
-In **System**, check the selected Steam installation (native or Flatpak) and use **Re-detect Steam** if it changes. Set `DECKINSTALL_STEAM_ROOT` to choose a specific installation. If several Steam accounts are available, use **Steam account** to choose where shortcuts and artwork go.
+In **System**, check the selected Steam installation (native or Flatpak) and use **Re-detect Steam** if it changes. Set `HOME2PLAY_STEAM_ROOT` to choose a specific installation. If several Steam accounts are available, use **Steam account** to choose where shortcuts and artwork go.
 
 Hover over the hardware summary for CPU, GPU and driver details. Use **About** for version information or **Copy diagnostics** to copy a masked `--doctor --share` report for a bug report.
 
 **System** also shows whether NTSync is active, available, inaccessible or unsupported. On mutable systems, **Enable NTSync** can load the available module, configure it to load at boot and grant all local users read and write access to `/dev/ntsync`. SteamOS and other immutable systems show only the status. If `pkexec` is missing, DeckInstall shows a command you can run in a terminal.
+
+The app also accepts `HOME2PLAY_GAMES_DIR`, `HOME2PLAY_LIBRARY_DIR`, `HOME2PLAY_STEAMGRIDDB_KEY`,
+`HOME2PLAY_GITHUB_TOKEN`, `HOME2PLAY_NO_WELCOME` and `HOME2PLAY_KEEP_PORTAL`. The corresponding
+`DECKINSTALL_` variables still work when their new names are unset.
 
 ## Cleanup
 
@@ -58,7 +62,7 @@ Inspection-only rows cannot be selected for deletion. **1-Click Safe Clean** ski
 
 After you confirm, DeckInstall moves each eligible item to a hidden discard folder on the same filesystem, then deletes it. On the next launch, it finishes deleting items already in discard. Items that cannot be moved are deleted directly after the same safety checks and marked accordingly in the receipt. If a disk is unavailable, reconnect it and reopen DeckInstall to retry recovery.
 
-Click **History** in the Cleanup card to see the latest 100 installation, cleanup and uninstall receipts, newest first. Each receipt lists when the operation finished, the paths affected and their sizes. The history is stored locally in `$XDG_DATA_HOME/DeckInstall/receipts.json` (by default `~/.local/share/DeckInstall/receipts.json`).
+Click **History** in the Cleanup card to see the latest 100 installation, cleanup and uninstall receipts, newest first. Each receipt lists when the operation finished, the paths affected and their sizes. The history is stored locally in `$XDG_DATA_HOME/home2play/receipts.json` (by default `~/.local/share/home2play/receipts.json`).
 
 ## Game streaming
 

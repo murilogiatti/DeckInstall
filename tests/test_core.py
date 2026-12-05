@@ -964,7 +964,7 @@ class CoreTests(unittest.TestCase):
             troot = Path(tmp)
             with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(troot)}):
                 with _steam_transaction_lock(troot / "shortcuts.vdf"):
-                    locks = Path.home() / ".local" / "state" / "DeckInstall" / "locks"
+                    locks = Path.home() / ".local" / "state" / "home2play" / "locks"
                     before = set(locks.glob(".deckinstall.*.vdf.lock"))
                     self.assertTrue(before)
                     with (

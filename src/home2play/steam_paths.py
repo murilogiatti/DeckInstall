@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .app_paths import env as app_env
+
 
 @dataclass(frozen=True)
 class SteamPaths:
@@ -124,7 +126,7 @@ STEAM_VARIANTS: dict[str, dict[str, Any]] = {
     },
 }
 # Env override for machines with more than one Steam: the root to use.
-STEAM_ROOT_ENV = "DECKINSTALL_STEAM_ROOT"
+STEAM_ROOT_ENV = "HOME2PLAY_STEAM_ROOT"
 
 
 def steam_variant(steam_root: Path) -> str:
@@ -211,13 +213,13 @@ def unsupported_snap_steam(home: Path | None = None) -> Path | None:
 def find_steam_root() -> Path | None:
     """Return the Steam installation to work with, if present.
 
-    With several Steams (native + Flatpak): DECKINSTALL_STEAM_ROOT when it points at one,
+    With several Steams (native + Flatpak): HOME2PLAY_STEAM_ROOT when it points at one,
     else the one running now, else the first with a logged-in profile, in STEAM_VARIANTS order.
     """
     roots = find_steam_roots()
     if not roots:
         return None
-    override = os.environ.get(STEAM_ROOT_ENV, "").strip()
+    override = app_env(STEAM_ROOT_ENV).strip()
     if override:
         try:
             wanted = Path(override).expanduser().resolve()
@@ -649,7 +651,7 @@ def configure_qt_environment(env: dict[str, str] | os._Environ[str]) -> None:
     Explicit user settings always win.
     """
     if _env_is_gamescope(env):
-        if env.get("QT_QPA_PLATFORMTHEME") == "xdgdesktopportal" and env.get("DECKINSTALL_KEEP_PORTAL") != "1":
+        if env.get("QT_QPA_PLATFORMTHEME") == "xdgdesktopportal" and app_env("KEEP_PORTAL", env) != "1":
             env.pop("QT_QPA_PLATFORMTHEME", None)
         if not env.get("QT_QPA_PLATFORM") and env.get("DISPLAY"):
             env["QT_QPA_PLATFORM"] = "xcb;wayland"

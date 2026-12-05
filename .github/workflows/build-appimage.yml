@@ -419,6 +419,7 @@ jobs:
           trap 'rm -f "$key_file" "$allowed_file"' EXIT
           install -m 600 /dev/null "$key_file"
           printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key_file"
+          # Signature format shared with earlier releases.
           ssh-keygen -Y sign -f "$key_file" -n deckinstall-release dist/SHA256SUMS dist/release.json
           rm -f "$key_file"
           install -m 600 /dev/null "$allowed_file"

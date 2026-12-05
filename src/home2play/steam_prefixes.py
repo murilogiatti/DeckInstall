@@ -261,6 +261,7 @@ def _copy_save_pair_if_newer(
             dst_file.stat().st_size != src_file.stat().st_size
             or file_sha256(dst_file) != file_sha256(src_file)
         ):
+            # On-disk name shared with earlier releases.
             _backup_file(dst_file, keep=3, backup_dir=dst_root_resolved / ".deckinstall_bak")
         fd, tmp_name = tempfile.mkstemp(
             prefix=f".{dst_file.name}.", suffix=".tmp", dir=str(dst_file.parent)
@@ -1151,6 +1152,7 @@ def sync_prefix_symlinks(
 
     root = links_root or get_legacy_prefixes_dir()
     root.mkdir(parents=True, exist_ok=True)
+    # On-disk name shared with earlier releases.
     manifest_file = root / ".deckinstall_links.json"
     managed_prev: set[str] = set()
     if manifest_file.is_file():

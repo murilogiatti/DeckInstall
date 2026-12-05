@@ -38,6 +38,7 @@ from typing import Any
 
 from . import library as _lib
 from . import save_sync
+from .app_paths import state_dir
 from .external_actions import import_prefix_saves
 from .extractor import _SYSTEM_DIRS, DRIVE_C_GAME_PARENTS, find_games_in_drive_c
 from .fsutil import (
@@ -1169,8 +1170,7 @@ def _source_meta(plan: AdoptionPlan) -> dict[str, Any]:
 
 
 def _adoption_journal_dir() -> Path:
-    base = os.environ.get("XDG_STATE_HOME", "").strip()
-    return (Path(base) if base else Path.home() / ".local" / "state") / "DeckInstall" / "adoptions"
+    return state_dir() / "adoptions"
 
 
 def _adoption_journal_path(plan: AdoptionPlan) -> Path:

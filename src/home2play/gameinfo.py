@@ -17,6 +17,8 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
 
+from .library import LIBRARY_DIRNAMES_LOWER
+
 _MAX_DEPTH = 4
 _MAX_ENTRIES = 6000
 _MAX_SCAN_BYTES = 768 * 1024 * 1024
@@ -86,7 +88,7 @@ _RENPY_TUPLE_RE = re.compile(rb"version_tuple\s*=\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s
 # Folders that hold many games: walking them as "the game" would mix the tells of all of them.
 _CONTAINER_NAMES = frozenset(
     {"games", "jogos", "common", "steamapps", "heroic", "lutris", "downloads", "desktop", "documents",
-     "documentos", "área de trabalho", "transferências", "syncthing", "deckinstall", "media", "mnt", "run"}
+     "documentos", "área de trabalho", "transferências", "syncthing", *LIBRARY_DIRNAMES_LOWER, "media", "mnt", "run"}
 )
 
 # Folders added by injected tools, not by the game: OptiScaler brings its own Agility SDK
@@ -598,7 +600,7 @@ def _is_container(path: Path) -> bool:
     # counts where such folders live, so a game called "Run" or "Games" is still walked.
     name = resolved.name.lower()
     if name in _CONTAINER_NAMES and (
-        resolved.parent == home or resolved.parent.name.lower() in ("steamapps", "deckinstall", "heroic")
+        resolved.parent == home or resolved.parent.name.lower() in ("steamapps", "heroic", *LIBRARY_DIRNAMES_LOWER)
         or os.path.ismount(resolved.parent) or name in ("common", "steamapps")
     ):
         return True

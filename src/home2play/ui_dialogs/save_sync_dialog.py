@@ -1363,6 +1363,7 @@ def open_save_sync_dialog(
     if folder_override is not None:
         saved_dir = str(folder_override)
     else:
+        # On-disk name shared with earlier releases.
         legacy_default = Path.home() / "Sync" / "DeckInstallSaves"
         configured_dir = str(
             win.settings.value("save_sync/folder", str(DEFAULT_SYNC_DIR)) or DEFAULT_SYNC_DIR

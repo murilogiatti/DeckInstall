@@ -21,6 +21,7 @@ from typing import Any
 
 import vdf
 
+from .app_paths import state_dir
 from .fsutil import atomic_write_bytes
 from .fsutil import file_lock as _file_lock
 from .steam_paths import (
@@ -52,7 +53,7 @@ def _canonical_steam_lock_anchor(anchor: Path) -> Path:
 def _steam_transaction_lock(anchor: Path):
     """Acquire both intra-process RLock and cross-process flock per canonical Steam lock anchor."""
     # Steam Deck Desktop and Gaming Mode must coordinate even with different session environments.
-    lock_dir = Path.home() / ".local" / "state" / "DeckInstall" / "locks"
+    lock_dir = state_dir() / "locks"
     lock_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     if lock_dir.is_symlink():
         raise OSError(f"Refusing symlink lock directory: {lock_dir}")

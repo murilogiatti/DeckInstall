@@ -1,25 +1,25 @@
 """SteamGridDB artwork for Steam shortcuts, used when the official Steam art is missing.
 
 Needs the user's own free API key (steamgriddb.com > Preferences > API). It is kept in
-~/.config/DeckInstall/steamgriddb.key (mode 600), or read from DECKINSTALL_STEAMGRIDDB_KEY.
+~/.config/home2play/steamgriddb.key (mode 600), or read from HOME2PLAY_STEAMGRIDDB_KEY.
 Without a key nothing here touches the network.
 """
 
 from __future__ import annotations
 
 import logging
-import os
 import urllib.parse
 from pathlib import Path
 from typing import Any
 
 import requests
 
+from .app_paths import config_dir, env
 from .artwork import USER_AGENT, _download_first, _validate_appid
 from .fsutil import atomic_write_text
 
 API_BASE = "https://www.steamgriddb.com/api/v2"
-KEY_ENV = "DECKINSTALL_STEAMGRIDDB_KEY"
+KEY_ENV = "HOME2PLAY_STEAMGRIDDB_KEY"
 _IMAGE_HOSTS = frozenset({"cdn2.steamgriddb.com", "cdn.steamgriddb.com"})
 
 # kind -> (API collection, query, grid file stem suffix). Steam names the files <appid><suffix>.<ext>.
@@ -32,15 +32,13 @@ _KINDS: dict[str, tuple[str, dict[str, str], str]] = {
 
 
 def key_file() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    root = Path(base).expanduser() if base else Path.home() / ".config"
-    return root / "DeckInstall" / "steamgriddb.key"
+    return config_dir() / "steamgriddb.key"
 
 
 def api_key() -> str:
-    env = os.environ.get(KEY_ENV, "").strip()
-    if env:
-        return env
+    override = env(KEY_ENV).strip()
+    if override:
+        return override
     try:
         return key_file().read_text(encoding="utf-8").strip()
     except OSError:

@@ -35,12 +35,15 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .app_paths import cache_dir, state_dir
 from .fsutil import atomic_write_bytes, file_lock
 
 FORMAT = 2
+# On-disk name shared with earlier releases.
 ROOT_MARKER = ".deckinstall-sync.json"
 REVS_DIR = "revs"
 STAGING_DIR = ".staging"
+# On-disk name shared with earlier releases.
 REV_MANIFEST = "deckinstall-revision.json"
 _MANIFEST_MAX = 64 * 1024
 _DEFAULT_MAX_ENTRIES = 20_000
@@ -124,8 +127,7 @@ class RepoState:
 
 
 def _state_dir() -> Path:
-    base = os.environ.get("XDG_STATE_HOME", "").strip()
-    return (Path(base) if base else Path.home() / ".local" / "state") / "DeckInstall"
+    return state_dir()
 
 
 def device_id() -> str:
@@ -561,8 +563,7 @@ def verified_local_copy(
 
 
 def local_staging_dir() -> Path:
-    base = os.environ.get("XDG_CACHE_HOME", "").strip()
-    return (Path(base) if base else Path.home() / ".cache") / "DeckInstall" / "sync-staging"
+    return cache_dir() / "sync-staging"
 
 
 # --- writing a revision ----------------------------------------------------------------------

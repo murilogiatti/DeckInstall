@@ -12,8 +12,14 @@ import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
+from .app_paths import app_dir_pairs
 from .fsutil import remove_path_or_tree
+from .i18n import tr
+
+if TYPE_CHECKING:
+    from .runtime_uninstall import RuntimeItem
 
 RUNTIMES = "runtimes"
 APP_DATA = "app_data"
@@ -34,35 +40,25 @@ class RemovalResult:
     root_commands: list[str] = field(default_factory=list)
 
 
-def _xdg(var: str, fallback: Path) -> Path:
-    raw = os.environ.get(var, "").strip()
-    return Path(raw).expanduser() if raw else fallback
-
-
-def data_dir() -> Path:
-    return _xdg("XDG_DATA_HOME", Path.home() / ".local" / "share") / "DeckInstall"
+def _has_linked_parent(path: Path) -> bool:
+    return any(parent.is_symlink() for parent in path.absolute().parents)
 
 
 def data_dirs() -> list[Path]:
-    """The data folder, plus ~/.local/share/DeckInstall when XDG_DATA_HOME points elsewhere: the
-    Steam edit queue, run logs and runtimes are always kept there."""
-    dirs = [data_dir()]
-    fixed = Path.home() / ".local" / "share" / "DeckInstall"
-    if fixed != dirs[0]:
-        dirs.append(fixed)
-    return dirs
+    """Return real data directories, including the default location used by older releases."""
+    return [
+        path for pair in app_dir_pairs(data_only=True) for path in pair
+        if not _has_linked_parent(path) and not path.is_symlink() and path.is_dir()
+    ]
 
 
-def config_dir() -> Path:
-    return _xdg("XDG_CONFIG_HOME", Path.home() / ".config") / "DeckInstall"
-
-
-def cache_dir() -> Path:
-    return _xdg("XDG_CACHE_HOME", Path.home() / ".cache") / "DeckInstall"
-
-
-def state_dir() -> Path:
-    return _xdg("XDG_STATE_HOME", Path.home() / ".local" / "state") / "DeckInstall"
+def _legacy_alias(legacy: Path, current: Path) -> bool:
+    if not legacy.is_symlink():
+        return False
+    try:
+        return os.path.abspath(legacy.parent / legacy.readlink()) == os.path.abspath(current)
+    except OSError:
+        return False
 
 
 # What DeckInstall itself writes in its data folder. Anything else there (a backup someone put
@@ -101,22 +97,44 @@ def unknown_data_entries() -> list[Path]:
     return sorted(out)
 
 
+def _removable_runtimes() -> list[RuntimeItem]:
+    from .runtime_manager import get_user_vulkan_layer_dir
+    from .runtime_uninstall import MANGOHUD, list_runtimes
+
+    layers = get_user_vulkan_layer_dir()
+    linked_layers = layers.is_symlink() or _has_linked_parent(layers)
+    return [
+        item for item in list_runtimes()
+        if not item.path.is_symlink() and not _has_linked_parent(item.path)
+        and not (item.kind == MANGOHUD and linked_layers)
+    ]
+
+
 def plan() -> list[RemovalPart]:
     """What "Remove everything" would remove, by part (only parts that have something)."""
-    from .runtime_uninstall import list_runtimes
-    from .system_changes import list_changes
+    from .system_changes import ledger_path, list_changes
 
     parts: list[RemovalPart] = []
-    runtimes = [item.path for item in list_runtimes()]
+    runtimes = [item.path for item in _removable_runtimes()]
     if runtimes:
         parts.append(RemovalPart(RUNTIMES, runtimes))
     app_paths = [
         d / name for d in data_dirs() for name in _OWN_DATA_ENTRIES if (d / name).exists() or (d / name).is_symlink()
     ]
-    app_paths += [p for p in (config_dir(), cache_dir(), state_dir()) if p.exists()]
+    data_roots = {path for pair in app_dir_pairs(data_only=True) for path in pair}
+    for legacy, current in app_dir_pairs():
+        if _has_linked_parent(current):
+            continue
+        if _legacy_alias(legacy, current) or (
+            legacy not in data_roots and not legacy.is_symlink() and legacy.is_dir()
+        ):
+            app_paths.append(legacy)
+        if current.is_symlink() or (current not in data_roots and current.is_dir()):
+            app_paths.append(current)
     if app_paths:
         parts.append(RemovalPart(APP_DATA, app_paths))
-    if list_changes():
+    ledger = ledger_path()
+    if not _has_linked_parent(ledger) and not ledger.is_symlink() and list_changes():
         parts.append(RemovalPart(SYSTEM_CHANGES, []))
     return parts
 
@@ -127,13 +145,15 @@ def execute(parts: list[RemovalPart]) -> RemovalResult:
 
     result = RemovalResult()
     keys = {p.key for p in parts}
+    data_roots = data_dirs()
+    ledger = ledger_path()
     if RUNTIMES in keys:
-        from .runtime_uninstall import list_runtimes, uninstall
+        from .runtime_uninstall import uninstall
 
-        removed, errors = uninstall(list_runtimes())
+        removed, errors = uninstall(_removable_runtimes())
         result.removed += removed
         result.errors += errors
-    if SYSTEM_CHANGES in keys:
+    if SYSTEM_CHANGES in keys and not _has_linked_parent(ledger) and not ledger.is_symlink():
         for change in list_changes():
             kind, target = str(change.get("kind")), str(change.get("target"))
             if kind == KIND_FLATPAK_ACCESS:
@@ -147,28 +167,36 @@ def execute(parts: list[RemovalPart]) -> RemovalResult:
                     result.errors.append(f"Flatpak Steam {target}: {out}")
             elif change.get("needs_root"):
                 result.root_commands.append(str(change.get("undo")))
+    aliases = dict(app_dir_pairs())
+    data_paths = {path for pair in app_dir_pairs(data_only=True) for path in pair}
     for part in parts:
         if part.key != APP_DATA:
             continue
         for path in part.paths:
             try:
+                if _has_linked_parent(path):
+                    raise OSError(tr("remove_all.error_symlink_parent"))
                 if path.is_symlink():
+                    if path in aliases and not _legacy_alias(path, aliases[path]):
+                        continue
                     path.unlink()
-                else:
+                elif path not in data_paths:
                     remove_path_or_tree(path, ignore_errors=False)
+                else:
+                    continue
                 result.removed.append(str(path))
             except OSError as exc:
                 result.errors.append(f"{path}: {exc}")
-    if APP_DATA in keys and not result.root_commands and not result.errors:
-        ledger = ledger_path()
+    if APP_DATA in keys and not result.root_commands and not result.errors and not _has_linked_parent(ledger):
         for leftover in (ledger, ledger.with_name(_LEDGER_ENTRIES[1])):
             leftover.unlink(missing_ok=True)
-    for data in data_dirs():
-        try:
-            if data.is_dir() and not any(data.iterdir()):
-                data.rmdir()
-        except OSError:
-            pass
+    if APP_DATA in keys:
+        for data in data_roots:
+            try:
+                if not _has_linked_parent(data) and not data.is_symlink():
+                    data.rmdir()
+            except OSError:
+                pass
     logging.info("Remove everything: %d removed, %d errors", len(result.removed), len(result.errors))
     return result
 

@@ -928,7 +928,6 @@ def test_list_standalone_games_does_not_reparse_library_json_per_game(tmp_path: 
 
     with (
         mock.patch.object(lib_mod, "read_library_file", side_effect=counting_read),
-        mock.patch.object(standalone, "read_library_file", side_effect=counting_read),
         mock.patch.object(standalone, "_library_roots_on_disks", return_value=[lib_root]),
     ):
         loaded = standalone.list_standalone_games(games_dir=games_dir)

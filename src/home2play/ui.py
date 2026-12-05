@@ -57,17 +57,17 @@ from PySide6.QtWidgets import (
 )
 
 from . import __app_name__, __version__, scanner, vdf_queue
+from .app_paths import open_settings
 from .app_updater import relaunch_appimage
 from .cleanup import CleanupCandidate
 from .fsutil import folder_keys
 from .i18n import LOCALES_DIR, set_language, tr
 from .launcher_scan import ExternalLauncherGame, scan_external_launcher_games
 from .library import (
-    LIBRARY_DIRNAME,
     discover_libraries,
+    disk_libraries,
     list_mount_points,
     list_unavailable_games,
-    read_library_file,
 )
 from .modes import ModeEnv, is_steamos
 from .play_monitor import PlayMonitor
@@ -350,7 +350,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
         # big disk or on the CI container's bind mounts); the app only has to start and close.
         self._smoke = smoke
         self._mount_search_roots: list[Path] | None = [] if smoke else None
-        self.settings = QSettings(__app_name__, __app_name__)
+        self.settings = open_settings(QSettings)
         self._first_run = not self.settings.allKeys()  # before anything is saved
         _install_qt_translator(app, set_language(str(self.settings.value("language", "auto"))))
         self.paths: SteamPaths | None = None
@@ -947,12 +947,10 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             libraries: set[tuple[Path, str]] = set()
             empty_disks: list[Path] = []
             for mount in mounts:
-                root = mount / LIBRARY_DIRNAME
-                data = read_library_file(root)
-                if data is None:
+                found = disk_libraries(mount)
+                if not found:
                     empty_disks.append(mount)
-                else:
-                    libraries.add((root, str(data["id"])))
+                libraries.update((root, str(data["id"])) for root, data in found)
             current_disks = frozenset(mounts)
             current_libs = frozenset(libraries)
             scan_disks: dict[str, Path] = {}
@@ -1595,6 +1593,9 @@ def _wait_for_workers(app: QApplication, win: MainWindow, timeout_s: float) -> b
 
 def main() -> int:
     """Application entry point."""
+    from .cli import initialize_paths
+
+    initialize_paths()
     args = sys.argv[1:]
     if "--version" in args:
         print(f"{__app_name__} {__version__}")
@@ -1606,11 +1607,13 @@ def main() -> int:
     qInstallMessageHandler(_qt_message_handler)
     from .ui_scale import SCALE_KEY, clear_scale_env, resolve_scale, set_scale_env
 
-    scale_choice = str(QSettings(__app_name__, __app_name__).value(SCALE_KEY, "auto") or "auto")
+    settings = open_settings(QSettings)
+    scale_choice = str(settings.value(SCALE_KEY, "auto") or "auto")
     scale_set = set_scale_env(resolve_scale(scale_choice, gaming_mode=is_gamescope_session(), env=os.environ))
     app = QApplication(sys.argv)
     clear_scale_env(scale_set)
     app.setDesktopFileName("home2play")
+    app.setOrganizationName(__app_name__)
     app.setApplicationName(__app_name__)
     app.setApplicationVersion(__version__)
     icon_file = _resolve_asset_path("icon.png")

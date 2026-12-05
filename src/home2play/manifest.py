@@ -19,6 +19,7 @@ from typing import Any
 from . import __version__
 from .fsutil import atomic_write_text, is_within
 
+# On-disk name shared with earlier releases.
 MANIFEST_V2 = ".deckinstall.json"
 SCHEMA_VERSION = 2
 # How the game runs: "steam" (Steam runs it) or "standalone" (umu-run). Absent in older manifests.

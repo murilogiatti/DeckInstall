@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, cast, get_args
 
+from .app_paths import data_dir, formerly_fixed_path
 from .fsutil import atomic_write_text
 from .steam_compat import (
     bulk_migrate_compat_tool,
@@ -59,7 +60,8 @@ def _coalescing_key(edit: QueuedVdfEdit) -> tuple[str, int, str, str]:
 
 def default_queue_file() -> Path:
     """Where Gaming Mode edits wait for Steam to close (survives restarts of the app)."""
-    return Path.home() / ".local" / "share" / "DeckInstall" / "vdf_queue.json"
+    name = "vdf_queue.json"
+    return formerly_fixed_path(data_dir() / name, data_dir(home=Path.home()) / name)
 
 
 @dataclass(frozen=True)

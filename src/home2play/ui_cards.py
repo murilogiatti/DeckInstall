@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .app_paths import data_dir, formerly_fixed_path
 from .cleanup import CleanupCandidate, is_default_checked
 from .extractor import InsufficientSpaceError
 from .i18n import tr
@@ -131,7 +132,7 @@ def get_game_log_path(game_name: str) -> Path:
         "".join(c if c.isalnum() or c in "._-" else "_" for c in game_name.strip()).strip("_")
         or "game"
     )
-    return Path.home() / ".local" / "share" / "DeckInstall" / "logs" / f"{safe}.log"
+    return formerly_fixed_path(data_dir() / "logs", data_dir(home=Path.home()) / "logs") / f"{safe}.log"
 
 
 def clamp_dialog_size(

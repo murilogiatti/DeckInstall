@@ -17,8 +17,11 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .app_paths import cache_dir as app_cache_dir
+from .app_paths import data_dir
 from .fsutil import desktop_exec_tokens, file_sha256, fsync_directory, remove_path_or_tree
 from .i18n import tr
+from .library import LIBRARY_DIRNAMES
 from .manifest import find_manifest, new_uid
 from .operations import ReceiptItem, journal_dir, journal_lock, path_identity, record_receipt, write_journal
 from .steam_compat import get_compat_tool_map
@@ -241,7 +244,7 @@ class _ScanContext:
         if self._custom_home:
             self.custom_home_games = [
                 *list_standalone_games(self.games_dir),
-                *list_standalone_games(self.home / "DeckInstall" / "Games"),
+                *(game for name in LIBRARY_DIRNAMES for game in list_standalone_games(self.home / name / "Games")),
             ]
         self.external_scan_failed = False
         self.standalone_prefix_paths = self._protected_standalone_prefixes()
@@ -839,7 +842,7 @@ def _find_imported_save_backups(ctx: _ScanContext) -> Iterator[_Found]:
         return
     archives = list_save_archives(
         saves_dir=ctx.home / "Games" / "saves" if ctx._custom_home else DEFAULT_SAVES_DIR,
-        legacy_backups_dir=ctx.home / "Backups" / "DeckInstall",
+        home_dir=ctx.home,
     )
     for archive in archives:
         if archive.kind != "backup" or not _safe_scan_root(archive.path.parent):
@@ -883,9 +886,12 @@ def _find_unused_umu_database(ctx: _ScanContext) -> Iterator[_Found]:
 
 def _find_old_protonfixes_cache(ctx: _ScanContext) -> Iterator[_Found]:
     """Offer the protonfixes cache directory left behind by older DeckInstall versions."""
-    cache = ctx.home / ".cache" / "DeckInstall" / "protonfixes"
-    if _safe_scan_root(cache.parent) and cache.is_dir() and not cache.is_symlink():
-        yield _plain("Runtime Data", cache.name, cache), 0
+    fixed = app_cache_dir(home=ctx.home)
+    roots = (fixed,) if ctx._custom_home else (app_cache_dir(), fixed)
+    for root in dict.fromkeys(roots):
+        cache = root / "protonfixes"
+        if _safe_scan_root(root) and cache.is_dir() and not cache.is_symlink():
+            yield _plain("Runtime Data", cache.name, cache), 0
 
 
 def _find_library_leftovers(ctx: _ScanContext) -> Iterator[_Found]:
@@ -897,8 +903,10 @@ def _find_library_leftovers(ctx: _ScanContext) -> Iterator[_Found]:
         return
     libraries = lib.discover_libraries() if not ctx._custom_home else []
     roots = {item.root for item in libraries if item.available}
-    internal = ctx.home / lib.LIBRARY_DIRNAME if ctx._custom_home else lib.internal_library_root()
-    roots.add(internal)
+    if ctx._custom_home:
+        roots.update(ctx.home / name for name in LIBRARY_DIRNAMES)
+    else:
+        roots.add(lib.internal_library_root())
     games = ctx.custom_home_games if ctx._custom_home else ctx.standalone_games
     game_dirs = {game.game_dir.resolve() for game in games}
     other_paths = ctx.standalone_prefix_paths | ctx.active_external_prefixes
@@ -925,7 +933,7 @@ def _find_library_leftovers(ctx: _ScanContext) -> Iterator[_Found]:
         if game.cache_dir is not None:
             live_ids.add(game.cache_dir.name)
 
-    logs = ctx.data_home / lib.LIBRARY_DIRNAME / "logs" if ctx._custom_home else game_logs_root()
+    logs = data_dir(home=ctx.home) / "logs" if ctx._custom_home else game_logs_root()
     game_roots = {r / lib.GAMES for r in roots if lib.read_library_file(r) is not None}
     if not ctx._custom_home and get_games_dir() != ctx.games_dir:
         game_roots.add(get_games_dir())
@@ -1081,11 +1089,10 @@ def delete_cleanup_candidates_checked(
     deleted = 0
     freed = 0
     errors: list[str] = []
-    home = home_dir or Path.home()
     lock_ctx = (
         _steam_transaction_lock(paths.shortcuts_vdf)
         if paths is not None
-        else _file_lock(home / ".local" / "share" / "DeckInstall" / "cleanup.lock")
+        else _file_lock(data_dir(home=home_dir) / "cleanup.lock")
     )
     with journal_lock("cleanup"), lock_ctx:
         journal = journal_dir("cleanup") / f"{new_uid()}.json"
@@ -1151,6 +1158,7 @@ def delete_cleanup_candidates_checked(
 
 
 def _cleanup_trash(journal: Path, path: Path, index: int) -> Path:
+    # On-disk name shared with earlier releases.
     return path.parent / f".deckinstall-trash-{journal.stem}-{index}"
 
 

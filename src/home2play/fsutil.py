@@ -591,6 +591,7 @@ def move_dir_safely(
         if exc.errno != errno.EXDEV:
             raise
     if stage_dir is None:
+        # On-disk name shared with earlier releases.
         stage_dir = Path(tempfile.mkdtemp(prefix=".deckinstall-move-", dir=dst.parent))
     else:
         stage_dir.mkdir(mode=0o700)
@@ -799,7 +800,9 @@ _APP_ONLY_ENV_KEYS = (
     "PYTHONHOME",
     "PYTHONPATH",
     "PYTHONNOUSERSITE",
+    "HOME2PLAY_STEAMGRIDDB_KEY",
     "DECKINSTALL_STEAMGRIDDB_KEY",
+    "HOME2PLAY_GITHUB_TOKEN",
     "DECKINSTALL_GITHUB_TOKEN",
 )
 

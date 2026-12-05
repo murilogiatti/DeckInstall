@@ -22,6 +22,7 @@ OPTISCALER_PROXY_DLLS: tuple[str, ...] = ("dxgi", "winmm", "version", "dbghelp")
 OPTISCALER_BACKENDS: tuple[str, ...] = ("auto", "fsr3", "fsr22", "fsr21", "xess", "dlss")
 OPTISCALER_FG_MODES: tuple[str, ...] = ("auto", "nofg", "optifg", "nukems")
 OPTISCALER_SPOOF_MODES: tuple[str, ...] = ("auto", "true", "false")
+# On-disk name shared with earlier releases.
 OPTISCALER_MANIFEST = ".deckinstall_optiscaler.json"
 
 _DLSS_DLL_NAMES: frozenset[str] = frozenset(
@@ -670,6 +671,7 @@ def _backup_if_needed(
     track: Callable[[Path], None] | None = None,
 ) -> None:
     """Move an existing unmanaged file to .deckinstall.bak if no backup exists yet."""
+    # On-disk name shared with earlier releases.
     backup_path = target_path.with_name(f"{target_path.name}.deckinstall.bak")
     if not (target_path.exists() or target_path.is_symlink()):
         # An interrupted older installation may already have moved this file.
@@ -892,6 +894,7 @@ def install_optiscaler_for_game(
     def _journal() -> None:
         _write_state_manifest(_state(False))
 
+    # On-disk name shared with earlier releases.
     rollback_dir = Path(tempfile.mkdtemp(prefix=".deckinstall-optiscaler-", dir=exe_dir))
     originals: dict[Path, Path | None] = {}
 

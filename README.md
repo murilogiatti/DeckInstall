@@ -106,7 +106,7 @@ DeckInstall handles extracted folders, GOG offline installers (through `innoextr
 
 A new install starts with your general preferences from the last install: MangoHud and shader cache. Per-game compatibility workarounds and DLL overrides are never carried over, so a fix for one game can't break the next one.
 
-Each disk gets its own library under `~/DeckInstall` or `<disk>/DeckInstall`, with `Games`, `Prefixes` and `Caches` folders and relative `.deckinstall.json` manifests. That means you can move a microSD card between a Steam Deck and another Linux PC or Steam Machine. On `exFAT` and `NTFS` disks, Wine prefixes stay on internal storage.
+New libraries live under `~/home2play` or `<disk>/home2play`, with `Games`, `Prefixes` and `Caches` folders and relative `.deckinstall.json` manifests. Existing `DeckInstall` libraries stay in place and are reused. You can move a microSD card between a Steam Deck and another Linux PC or Steam Machine. On `exFAT` and `NTFS` disks, Wine prefixes stay on internal storage.
 
 You can adopt games from Hydra, Heroic, Lutris, Bottles, UMU, Steam shortcuts or loose folders. DeckInstall takes a save snapshot before the move and keeps a crash journal on disk. Moves between disks flush the target filesystem (`syncfs`) before the source is removed. Uninstall follows the game's manifest and never deletes a prefix that another game also uses.
 

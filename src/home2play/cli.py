@@ -12,9 +12,11 @@ from pathlib import Path
 from typing import NoReturn
 
 from . import __app_name__, __version__
+from .app_paths import data_dir, migrate_command_link, migrate_legacy_dirs
 
 _MAX_FAULTS_LOG_BYTES = 2 * 1024 * 1024
 _LOG_CONFIGURED = False
+_PATHS_INITIALIZED = False
 
 
 class _PrivateRotatingFileHandler(logging.handlers.RotatingFileHandler):
@@ -38,9 +40,20 @@ class _PrivateRotatingFileHandler(logging.handlers.RotatingFileHandler):
 
 
 def _data_log_dir() -> Path:
-    xdg = os.environ.get("XDG_DATA_HOME", "").strip()
-    base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share"
-    return base / "DeckInstall"
+    return data_dir()
+
+
+def initialize_paths() -> None:
+    global _PATHS_INITIALIZED
+    if not _PATHS_INITIALIZED:
+        migrate_legacy_dirs()
+        appimage = None
+        if os.environ.get("APPIMAGE"):
+            from .app_updater import get_running_appimage
+
+            appimage = get_running_appimage()
+        migrate_command_link(appimage)
+        _PATHS_INITIALIZED = True
 
 
 def configure_logging() -> None:
@@ -106,10 +119,11 @@ def configure_logging() -> None:
 
 
 def run(argv: list[str] | None = None) -> NoReturn:
-    """Entry point for both main.py and the 'deckinstall' console script.
+    """Entry point for both main.py and the 'home2play' console script.
 
     Handles --version and --doctor without importing PySide6 or touching Qt/GL.
     """
+    initialize_paths()
     args = sys.argv[1:] if argv is None else list(argv)
     if "--version" in args:
         print(f"{__app_name__} {__version__}")
@@ -120,7 +134,7 @@ def run(argv: list[str] | None = None) -> NoReturn:
         raise SystemExit(doctor_main(args))
     if args and args[0] == "run":
         if len(args) < 2 or not args[1].strip():
-            print("Usage: deckinstall run <uid> [args...]", file=sys.stderr)
+            print("Usage: home2play run <uid> [args...]", file=sys.stderr)
             raise SystemExit(2)
         from .game_runner import run_game
 
