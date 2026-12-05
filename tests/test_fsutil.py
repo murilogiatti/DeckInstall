@@ -243,3 +243,26 @@ def test_move_file_closes_temp_descriptor_when_source_open_fails(tmp_path: Path,
                 os.close(fd)
             except OSError:
                 pass
+
+
+def test_folder_key_follows_the_deepest_mount_and_survives_remount(tmp_path: Path) -> None:
+    from deckinstall.fsutil import folder_key
+
+    device = tmp_path / "device"
+    device.touch()
+    by_uuid = tmp_path / "by-uuid"
+    by_uuid.mkdir()
+    (by_uuid / "1234-ABCD").symlink_to(device)
+    alias = tmp_path / "disk-alias"
+    alias.symlink_to(device)
+    first = tmp_path / "First Disk"
+    second = tmp_path / "Second"
+    first_mount = str(first).replace(" ", r"\040")
+    info = (
+        f"1 0 1:1 / {tmp_path} rw - ext4 /dev/unknown rw\n"
+        f"2 1 1:2 / {first_mount} rw - ext4 {device} rw\n"
+        f"3 1 1:2 / {second} rw - ext4 {alias} rw\n"
+    )
+    assert folder_key(first / "games" / "A", info, by_uuid) == "uuid:1234-ABCD:games/A"
+    assert folder_key(second / "games" / "A", info, by_uuid) == "uuid:1234-ABCD:games/A"
+    assert folder_key(tmp_path / "other", info, by_uuid) == f"path:{tmp_path}/other"

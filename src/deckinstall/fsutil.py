@@ -12,7 +12,7 @@ import shutil
 import stat
 import tempfile
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -285,6 +285,83 @@ def slugify(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "game"
 
 
+def unescape_mount(field: str) -> str:
+    """Decode the octal escapes used in proc mount tables."""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), field)
+
+
+def read_mountinfo() -> str:
+    try:
+        return Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def mount_sources(mountinfo: str) -> dict[Path, str]:
+    """Map mount points to device sources from /proc/self/mountinfo."""
+    sources: dict[Path, str] = {}
+    for line in mountinfo.splitlines():
+        fields = line.split()
+        try:
+            sep = fields.index("-", 6)
+            sources[Path(unescape_mount(fields[4]))] = unescape_mount(fields[sep + 2])
+        except (ValueError, IndexError):
+            continue
+    return sources
+
+
+def folder_key(
+    path: Path,
+    mountinfo: str | None = None,
+    by_uuid_dir: Path = Path("/dev/disk/by-uuid"),
+) -> str:
+    """Identify a folder by filesystem UUID and relative path, or by its resolved path."""
+    return folder_keys([path], mountinfo, by_uuid_dir)[path]
+
+
+def folder_keys(
+    paths: Iterable[Path],
+    mountinfo: str | None = None,
+    by_uuid_dir: Path = Path("/dev/disk/by-uuid"),
+) -> dict[Path, str]:
+    """Resolve folder identities against a single snapshot of the mount table."""
+    sources = mount_sources(read_mountinfo() if mountinfo is None else mountinfo)
+    uuids: dict[Path, str] = {}
+    if any(Path(source).is_absolute() for source in sources.values()):
+        try:
+            links = sorted(by_uuid_dir.iterdir())
+        except OSError:
+            links = []
+        for link in links:
+            try:
+                if link.is_symlink():
+                    uuids.setdefault(link.resolve(), link.name)
+            except (OSError, RuntimeError):
+                continue
+
+    keys: dict[Path, str] = {}
+    for path in paths:
+        try:
+            resolved = path.resolve()
+        except (OSError, RuntimeError):
+            resolved = path.absolute()
+        keys[path] = f"path:{resolved}"
+        for mount in (resolved, *resolved.parents):
+            source = sources.get(mount)
+            if source is None:
+                continue
+            device = Path(source)
+            if uuids and device.is_absolute():
+                try:
+                    uuid = uuids.get(device.resolve())
+                except (OSError, RuntimeError):
+                    uuid = None
+                if uuid is not None:
+                    keys[path] = f"uuid:{uuid}:{resolved.relative_to(mount).as_posix()}"
+            break
+    return keys
+
+
 def is_within(path: Path, parent: Path, *, strict: bool = False) -> bool:
     """Return True if path resolves inside parent (or equals it unless strict).
 
@@ -297,7 +374,7 @@ def is_within(path: Path, parent: Path, *, strict: bool = False) -> bool:
         resolved_parent = parent.resolve()
         resolved_path.relative_to(resolved_parent)
         return not strict or resolved_path != resolved_parent
-    except (OSError, ValueError):
+    except (OSError, RuntimeError, ValueError):
         return False
 
 
