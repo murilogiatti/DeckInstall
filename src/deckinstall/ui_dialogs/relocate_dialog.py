@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 _NOTES: dict[str, Callable[[], str]] = {
     rl.W_PREFIX_STAYS: lambda: tr("relocate.warn_prefix_stays"),
     rl.W_STEAM_SHORTCUT: lambda: tr("relocate.warn_steam_shortcut"),
-    rl.B_LEGACY: lambda: tr("relocate.block_legacy"),
+    rl.B_MISSING_UID: lambda: tr("relocate.block_missing_uid"),
     rl.B_UNAVAILABLE: lambda: tr("relocate.block_unavailable"),
     rl.B_SAME_LIBRARY: lambda: tr("relocate.block_same_library"),
     rl.B_SYMLINK: lambda: tr("relocate.block_symlink"),

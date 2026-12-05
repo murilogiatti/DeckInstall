@@ -40,18 +40,6 @@ def test_shader_cache_is_on_by_default() -> None:
     assert lp.turned_off_defaults("%command%") == [] and lp.turned_off_defaults(off) == ["local_shader_cache"]
 
 
-def test_variables_umu_proton_does_not_read_are_dropped() -> None:
-    """GE-Proton's upscaler upgrades, Wayland, HDR and SDL switches, the NVAPI/esync flags and the
-    large-address flag (on by default) go whenever a line is rewritten; =0 of large address stays."""
-    old = ("PROTON_DLSS_UPGRADE=1 PROTON_FSR4_UPGRADE=4.0.1 PROTON_ENABLE_WAYLAND=1 PROTON_ENABLE_HDR=1 "
-           "PROTON_PREFER_SDL=1 PROTON_ENABLE_NVAPI=1 DXVK_ENABLE_NVAPI=1 PROTON_NO_ESYNC=1 "
-           "PROTON_FORCE_LARGE_ADDRESS_AWARE=1 CUSTOM=1 %command%")
-    assert lp.migrate_launch_options(old) == "CUSTOM=1 PROTON_LOCAL_SHADER_CACHE=1 %command%"
-    assert lp.apply_presets(old, mangohud=True) == "CUSTOM=1 MANGOHUD=1 PROTON_LOCAL_SHADER_CACHE=1 %command%"
-    keep = "PROTON_FORCE_LARGE_ADDRESS_AWARE=0 %command%"
-    assert lp.migrate_launch_options(keep) == keep
-
-
 def test_changes_override_state() -> None:
     out = lp.apply_presets(FULL, mangohud=False, wined3d=True)
     st = lp.parse_presets(out)
@@ -199,7 +187,7 @@ def test_presets_window_follows_the_gpu_the_game_runs_on() -> None:
 
 
 def test_dxvk_config_preserves_custom_entries_and_toggles() -> None:
-    from deckinstall.launch_presets import apply_presets, migrate_launch_options, parse_presets
+    from deckinstall.launch_presets import apply_presets, parse_presets
 
     mine = "DXVK_CONFIG='dxgi.syncInterval=0' %command% -dx11"
     opts = apply_presets(mine, {}, winedlloverrides="", vendor_amd=True)
@@ -211,17 +199,6 @@ def test_dxvk_config_preserves_custom_entries_and_toggles() -> None:
     assert apply_presets(opts, vendor_amd=False) == (
         "PROTON_LOCAL_SHADER_CACHE=1 DXVK_CONFIG=dxgi.syncInterval=0 %command% -dx11"
     )
-    old = "PROTON_ENABLE_NVAPI=1 DXVK_ENABLE_NVAPI=1 gamemoderun %command% -x"
-    assert migrate_launch_options(old) == "PROTON_LOCAL_SHADER_CACHE=1 gamemoderun %command% -x"
-    assert migrate_launch_options("gamemoderun %command%") == "gamemoderun %command%"
-    old_cap = (
-        "DXVK_CONFIG='dxgi.syncInterval=0;dxgi.maxFrameRate=60;d3d9.maxFrameRate=60' "
-        "VKD3D_FRAME_RATE=60 DXVK_FRAME_RATE=60 MANGOHUD=1 MANGOHUD_CONFIG=fps_limit=60 %command%"
-    )
-    migrated = migrate_launch_options(old_cap)
-    assert "maxFrameRate" not in migrated and "VKD3D_FRAME_RATE" not in migrated
-    assert "DXVK_FRAME_RATE" not in migrated and "fps_limit=" not in migrated
-    assert "dxgi.syncInterval=0" in migrated and "MANGOHUD=1" in migrated
 
 
 def test_load_last_launch_prefs_strips_removed_fps_and_gamemode() -> None:

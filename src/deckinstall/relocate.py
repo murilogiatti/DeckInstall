@@ -33,7 +33,7 @@ from .standalone import StandaloneGame
 from .steam_paths import dir_size_bytes
 
 # Blockers: the move cannot run.
-B_LEGACY = "legacy_schema"
+B_MISSING_UID = "missing_uid"
 B_UNAVAILABLE = "unavailable"
 B_SAME_LIBRARY = "same_library"
 B_SYMLINK = "symlink"
@@ -134,8 +134,8 @@ def plan_relocation(game: StandaloneGame, target: Library) -> RelocatePlan:
     blockers: list[str] = []
     warnings: list[str] = []
     gd = game.game_dir
-    if game.schema < 2 or not game.uid:
-        blockers.append(B_LEGACY)
+    if not game.uid:
+        blockers.append(B_MISSING_UID)
     if not target.available:
         blockers.append(B_UNAVAILABLE)
     src_root = find_library_root(gd)

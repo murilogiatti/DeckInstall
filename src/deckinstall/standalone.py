@@ -11,7 +11,6 @@ import shlex
 import shutil
 import struct
 import subprocess
-import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -24,7 +23,6 @@ from .fsutil import (
     atomic_copy_file,
     atomic_write_bytes,
     atomic_write_text,
-    copy_or_move_dir_contents,
     desktop_exec_quote,
     desktop_exec_tokens,
     is_within,
@@ -48,7 +46,6 @@ from .library import (
     record_game,
 )
 from .manifest import (
-    MANIFEST_V1,
     MANIFEST_V2,
     decode_path,
     encode_path,
@@ -269,7 +266,7 @@ class StandaloneGame:
     desktop_shortcut: Path | None = None
     cache_dir: Path | None = None
     uid: str = ""
-    schema: int = 1
+    schema: int = 2
     meta: dict[str, Any] = field(default_factory=dict)
 
 
@@ -1482,35 +1479,11 @@ def change_standalone_exe(game_dir: Path, new_exe: Path) -> StandaloneGame:
 
 
 def _write_manifest(game: StandaloneGame) -> Path:
-    """Persist the game's manifest, keeping its schema (v1 games are only upgraded by migration)."""
-    if game.schema >= 2:
-        root = find_library_root(game.game_dir) or get_games_dir()
-        path, payload = write_manifest_v2(_game_fields(game), root)
-        game.uid = str(payload["id"])
-        game.meta["created_at"] = payload["created_at"]
-        return path
-    payload = {
-        "name": game.name,
-        "game_dir": str(game.game_dir),
-        "exe_path": str(game.exe_path),
-        "prefix_dir": str(game.prefix_dir),
-        "proton_name": game.proton_name,
-        "steam_appid": game.steam_appid,
-        "winedlloverrides": game.winedlloverrides,
-        "launch_options": game.launch_options,
-        "launch_script": str(game.launch_script),
-        "desktop_file": str(game.desktop_file),
-        "desktop_shortcut": str(game.desktop_shortcut) if game.desktop_shortcut else "",
-        "cache_dir": str(game.cache_dir) if game.cache_dir else "",
-    }
-    proton_mode = str(game.meta.get("proton_mode") or "").strip()
-    if proton_mode:
-        payload["proton_mode"] = proton_mode
-    proton_previous = str(game.meta.get("proton_previous") or "").strip()
-    if proton_previous:
-        payload["proton_previous"] = proton_previous
-    path = game.game_dir / MANIFEST_V1
-    atomic_write_text(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+    """Persist the game's manifest."""
+    root = find_library_root(game.game_dir) or get_games_dir()
+    path, payload = write_manifest_v2(_game_fields(game), root)
+    game.uid = str(payload["id"])
+    game.meta["created_at"] = payload["created_at"]
     return path
 
 
@@ -1679,7 +1652,7 @@ def install_standalone_game(
     previous = find_manifest(target_game_dir)
     if previous is not None:
         prev_game = _load_manifest(previous)
-        if prev_game is not None and prev_game.schema >= 2:
+        if prev_game is not None:
             uid = prev_game.uid
             created_at = str(prev_game.meta.get("created_at") or "")
         if prev_game is not None and isinstance(prev_game.meta.get("launch_script_backup"), Path):
@@ -1778,9 +1751,6 @@ def install_standalone_game(
             startup_wm_class=startup_wm_class,
         )
     manifest_path = _write_manifest(game)
-    legacy = target_game_dir / MANIFEST_V1
-    if legacy.is_file() and not legacy.is_symlink():
-        legacy.unlink()
     _register_standalone_game(game, manifest_path)
     lib_root = find_library_root(game.game_dir)
     if lib_root is not None:
@@ -1789,7 +1759,7 @@ def install_standalone_game(
 
 
 def _load_manifest(manifest_path: Path) -> StandaloneGame | None:
-    """Load a StandaloneGame from a v1 or v2 manifest, rejecting out-of-bounds paths."""
+    """Load a StandaloneGame from a manifest, rejecting out-of-bounds paths."""
     fields = read_manifest_fields(manifest_path)
     if fields is None:
         return None
@@ -2068,8 +2038,6 @@ def _list_games_in(root: Path, seen: set[Path]) -> list[StandaloneGame]:
     games: list[StandaloneGame] = []
 
     def add_manifest(manifest: Path) -> None:
-        # An index entry may still point at a v1 file after the game got a v2 manifest.
-        manifest = find_manifest(manifest.parent) or manifest
         if manifest.is_symlink() or not manifest.is_file():
             return
         resolved = manifest.parent.resolve()
@@ -2095,14 +2063,13 @@ def _list_games_in(root: Path, seen: set[Path]) -> list[StandaloneGame]:
             except (OSError, ValueError):
                 logging.warning("Failed to read standalone library entry %s", entry)
 
-    # Recover pre-index installations such as Games/KIBORG/Kiborg. Avoid
+    # Recover nested games missing from the index. Avoid
     # descending into managed games, prefixes, engine files or symlinked trees.
     skipped = {"engine", "node_modules", "_redist", "drive_c", "compatdata", "shadercache"}
     for current, dirnames, filenames in os.walk(root, followlinks=False):
         folder = Path(current)
-        found = next((n for n in (MANIFEST_V2, MANIFEST_V1) if n in filenames), None)
-        if found is not None:
-            add_manifest(folder / found)
+        if MANIFEST_V2 in filenames:
+            add_manifest(folder / MANIFEST_V2)
             dirnames[:] = []
             continue
         if len(folder.relative_to(root).parts) >= 8:
@@ -2313,7 +2280,6 @@ def remove_standalone_game(
     validated_targets: list[tuple[Path, Path]] = [
         (game.desktop_file, get_applications_dir()),
         (game.launch_script, resolved_game_dir),
-        (game.game_dir / MANIFEST_V1, resolved_game_dir),
         (game.game_dir / MANIFEST_V2, resolved_game_dir),
     ]
     if game.desktop_shortcut is not None:
@@ -2555,49 +2521,6 @@ def _unlink_steam_compatdata(game: StandaloneGame) -> None:
         logging.warning("Failed to remove Steam compatdata link %s: %s", link, exc)
 
 
-def _copy_import_prefix(source: Path, compat: Path) -> None:
-    """Commit the merged prefix after copying, while keeping the original recoverable."""
-    if source.is_symlink():
-        raise ValueError(f"Refusing to copy a symlinked source prefix: {source}")
-    if not compat.is_symlink() and source.resolve() == (compat / "pfx").resolve():
-        return
-    if compat.is_symlink():
-        raise ValueError(f"Refusing to replace a foreign prefix link: {compat}")
-    if compat.exists() and not compat.is_dir():
-        raise ValueError(f"Steam compatdata is not a directory: {compat}")
-    compat.parent.mkdir(parents=True, exist_ok=True)
-    backup: Path | None = None
-    with tempfile.TemporaryDirectory(prefix=".deckinstall-import-", dir=compat.parent) as work:
-        staged = Path(work) / "compatdata"
-        if compat.is_dir() and not compat.is_symlink():
-            shutil.copytree(compat, staged, symlinks=True)
-        else:
-            staged.mkdir()
-        target = staged / "pfx"
-        if target.is_symlink():
-            raise ValueError(f"Refusing to merge into a symlinked Steam pfx: {compat / 'pfx'}")
-        copy_or_move_dir_contents(source, target, move=False)
-        if compat.exists() or compat.is_symlink():
-            backup = _compatdata_backup_path(compat)
-            os.replace(compat, backup)
-        try:
-            os.replace(staged, compat)
-        except BaseException:
-            if backup is not None:
-                try:
-                    os.replace(backup, compat)
-                except OSError as exc:
-                    raise RuntimeError(
-                        f"Could not restore Steam compatdata. Previous prefix retained at {backup}"
-                    ) from exc
-            raise
-    if backup is not None:
-        try:
-            remove_path_or_tree(backup)
-        except OSError:
-            logging.warning("Could not remove previous Steam prefix backup %s", backup, exc_info=True)
-
-
 def import_standalone_to_steam(
     paths: SteamPaths,
     game: StandaloneGame,
@@ -2606,7 +2529,6 @@ def import_standalone_to_steam(
     match_existing_name: bool = True,
 ) -> int:
     """Import a standalone game into Steam shortcuts.vdf and compatdata/<appid>/pfx."""
-    from .launch_presets import OBSOLETE_KEYS
 
     env_pairs, wrappers, _, dll_overrides = _parse_launch_tokens(game.launch_options, game.winedlloverrides)
     env_map = dict(env_pairs)
@@ -2615,7 +2537,6 @@ def import_standalone_to_steam(
         game.launch_options,
         gamemode="gamemoderun" in wrappers,
         mangohud=False,  # Steam mode uses Steam's own performance overlay
-        managed_keys=OBSOLETE_KEYS,  # what UMU-Proton does not read is not carried to Steam either
         wined3d=env_map.get("PROTON_USE_WINED3D") == "1",
         no_fsync=env_map.get("PROTON_NO_FSYNC") == "1",
         winedlloverrides=dll_overrides,
@@ -2630,14 +2551,10 @@ def import_standalone_to_steam(
     )
 
     manifest = game.game_dir / MANIFEST_V2
-    tracked = [paths.shortcuts_vdf, paths.config_vdf]
-    link_prefix = game.schema >= 2
-    if link_prefix:
-        tracked.append(manifest)
     with ExitStack() as locks, ExitStack() as rollback:
         for anchor in sorted({paths.shortcuts_vdf, paths.config_vdf}):
             locks.enter_context(_steam_transaction_lock(anchor))
-        for path in tracked:
+        for path in (paths.shortcuts_vdf, paths.config_vdf, manifest):
             if path.is_symlink() or (path.exists() and not path.is_file()):
                 raise ValueError(f"Unsafe Steam import file: {path}")
             if path.is_file():
@@ -2663,41 +2580,38 @@ def import_standalone_to_steam(
         target_compat = paths.compatdata_dir / str(appid_u32)
         if game.prefix_dir.is_symlink():
             raise ValueError(f"Refusing to import a symlinked source prefix: {game.prefix_dir}")
-        if link_prefix:
-            backup = None
-            linked_before = symlink_points_to(target_compat, game.prefix_dir)
-            if target_compat.is_symlink() and not linked_before:
-                raise ValueError(f"Steam compatdata points at another prefix: {target_compat}")
-            if target_compat.is_dir() and not target_compat.is_symlink():
-                backup = _compatdata_backup_path(target_compat)
-                os.replace(target_compat, backup)
-                rollback.callback(os.replace, backup, target_compat)
-            if not target_compat.is_symlink():
-                rollback.callback(target_compat.unlink, missing_ok=True)
-            pfx_link = game.prefix_dir / "pfx"
-            if not pfx_link.exists() and not pfx_link.is_symlink():
-                rollback.callback(pfx_link.unlink, missing_ok=True)
-            link_compatdata_to_prefix(target_compat, game.prefix_dir)
-            steam_meta: dict[str, Any] = {
-                "user_id": paths.user_id,
-                "shortcut_appid": appid_u32,
-                "compatdata_link": encode_path(target_compat, None),
-            }
-            if target_tool:
-                steam_meta["compat_tool"] = target_tool
-            if backup is not None:
-                steam_meta["compatdata_backup"] = encode_path(backup, None)
-            elif linked_before:
-                prior_steam = game.meta.get("steam") or {}
-                if prior_steam.get("shortcut_appid") == appid_u32 and prior_steam.get("compatdata_backup"):
-                    steam_meta["compatdata_backup"] = prior_steam["compatdata_backup"]
-            previous_meta = dict(game.meta)
-            rollback.callback(setattr, game, "meta", previous_meta)
-            game.meta["steam"] = steam_meta
-            game.meta["mode"] = "steam"
-            _write_manifest(game)
-        elif game.prefix_dir.is_dir():
-            _copy_import_prefix(game.prefix_dir, target_compat)
+        backup = None
+        linked_before = symlink_points_to(target_compat, game.prefix_dir)
+        if target_compat.is_symlink() and not linked_before:
+            raise ValueError(f"Steam compatdata points at another prefix: {target_compat}")
+        if target_compat.is_dir() and not target_compat.is_symlink():
+            backup = _compatdata_backup_path(target_compat)
+            os.replace(target_compat, backup)
+            rollback.callback(os.replace, backup, target_compat)
+        if not target_compat.is_symlink():
+            rollback.callback(target_compat.unlink, missing_ok=True)
+        pfx_link = game.prefix_dir / "pfx"
+        if not pfx_link.exists() and not pfx_link.is_symlink():
+            rollback.callback(pfx_link.unlink, missing_ok=True)
+        link_compatdata_to_prefix(target_compat, game.prefix_dir)
+        steam_meta: dict[str, Any] = {
+            "user_id": paths.user_id,
+            "shortcut_appid": appid_u32,
+            "compatdata_link": encode_path(target_compat, None),
+        }
+        if target_tool:
+            steam_meta["compat_tool"] = target_tool
+        if backup is not None:
+            steam_meta["compatdata_backup"] = encode_path(backup, None)
+        elif linked_before:
+            prior_steam = game.meta.get("steam") or {}
+            if prior_steam.get("shortcut_appid") == appid_u32 and prior_steam.get("compatdata_backup"):
+                steam_meta["compatdata_backup"] = prior_steam["compatdata_backup"]
+        previous_meta = dict(game.meta)
+        rollback.callback(setattr, game, "meta", previous_meta)
+        game.meta["steam"] = steam_meta
+        game.meta["mode"] = "steam"
+        _write_manifest(game)
 
         rollback.pop_all()
 
@@ -2764,20 +2678,19 @@ def add_installed_game_to_steam(paths: SteamPaths, game_dir: Path, uid: str) -> 
                     if compat_empty:
                         compat.rmdir()
                     backup = link_compatdata_to_prefix(compat, game.prefix_dir)
-                    if game.schema >= 2:
-                        steam_meta: dict[str, Any] = dict(game.meta.get("steam") or {})
-                        steam_meta.update({
-                            "user_id": paths.user_id,
-                            "shortcut_appid": appid,
-                            "compatdata_link": encode_path(compat, None),
-                        })
-                        if game.proton_name.strip():
-                            steam_meta.setdefault("compat_tool", game.proton_name.strip())
-                        if backup is not None:
-                            steam_meta["compatdata_backup"] = encode_path(backup, None)
-                        if game.meta.get("steam") != steam_meta:
-                            game.meta["steam"] = steam_meta
-                            _write_manifest(game)
+                    steam_meta: dict[str, Any] = dict(game.meta.get("steam") or {})
+                    steam_meta.update({
+                        "user_id": paths.user_id,
+                        "shortcut_appid": appid,
+                        "compatdata_link": encode_path(compat, None),
+                    })
+                    if game.proton_name.strip():
+                        steam_meta.setdefault("compat_tool", game.proton_name.strip())
+                    if backup is not None:
+                        steam_meta["compatdata_backup"] = encode_path(backup, None)
+                    if game.meta.get("steam") != steam_meta:
+                        game.meta["steam"] = steam_meta
+                        _write_manifest(game)
             return appid
         appid, _ = compute_shortcut_appid(f'"{game.exe_path}"', game.name)
         if any(entry.appid_u32 == appid for entry in entries):

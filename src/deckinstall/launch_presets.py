@@ -2,7 +2,7 @@
 
 Every preset is one UMU-Proton 11 (the default Proton) really reads: checked in its `proton` script,
 its protonfixes, wineserver/win32u and the DXVK/VKD3D-Proton DLLs, and in Valve's Proton 11 README
-("Runtime Config Options"). GE-Proton's own variables are gone (see OBSOLETE_KEYS).
+("Runtime Config Options").
 
 One place to read the presets out of a launch-options string, re-apply them after a change
 and describe them; the single presets dialog and every caller go through here.
@@ -57,23 +57,13 @@ TOGGLES: tuple[Toggle, ...] = (
     Toggle("no_ntsync", ("PROTON_NO_NTSYNC=1",), "compat"),
 )
 TOGGLE_TOKENS = frozenset(tok for toggle in TOGGLES for tok in (*toggle.tokens, *toggle.off_tokens))
-# Variables UMU-Proton 11 does not read (GE-Proton's upscaler upgrades, Wayland, HDR and SDL switches;
-# NVAPI and esync flags; large address, on by default): dropped whenever a launch line is rewritten.
-OBSOLETE_KEYS = frozenset({
-    "PROTON_DLSS_UPGRADE", "PROTON_FSR3_UPGRADE", "PROTON_FSR4_UPGRADE", "PROTON_FSR4_RDNA3_UPGRADE",
-    "PROTON_XESS_UPGRADE", "PROTON_ENABLE_WAYLAND", "PROTON_ENABLE_HDR", "PROTON_PREFER_SDL",
-    "PROTON_ENABLE_NVAPI", "DXVK_ENABLE_NVAPI", "PROTON_NO_ESYNC",
-    "DXVK_FRAME_RATE", "VKD3D_FRAME_RATE",
-})
 # The GPU is always automatic (DXVK and VKD3D-Proton pick the dedicated GPU of a hybrid laptop):
 # the removed "dedicated GPU" option's variables are cut out of saved lines, nothing else is touched.
 _PRIME_RE = re.compile(
     r"(?:__NV_PRIME_RENDER_OFFLOAD|__GLX_VENDOR_LIBRARY_NAME|__VK_LAYER_NV_optimus|DRI_PRIME)=\S*\s*"
 )
 _ENV_TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=\S*\s*")
-OBSOLETE_TOKENS = frozenset({"PROTON_FORCE_LARGE_ADDRESS_AWARE=1"})  # =0 still turns it off: kept
-_OBSOLETE_DXVK_KEYS = ("dxgi.maxFrameRate", "d3d9.maxFrameRate")
-_DXVK_MANAGED = frozenset((*_OBSOLETE_DXVK_KEYS, *(t.dxvk.split("=", 1)[0] for t in TOGGLES if t.dxvk)))
+_DXVK_MANAGED = frozenset(t.dxvk.split("=", 1)[0] for t in TOGGLES if t.dxvk)
 _MANAGED_KEYS = ("DXVK_CONFIG",)
 FLAGS = FLAGS + tuple(toggle.key for toggle in TOGGLES)
 _DEFAULT_ON = frozenset(toggle.key for toggle in TOGGLES if toggle.off_tokens)
@@ -253,8 +243,8 @@ def apply_presets(
         mangohud_position=str(merged.get("mh_position") or ""),
         debug_log=flag("debug_log"),
         extra_envs=extra,
-        managed_tokens=TOGGLE_TOKENS | OBSOLETE_TOKENS,
-        managed_keys=(*_MANAGED_KEYS, *OBSOLETE_KEYS),
+        managed_tokens=TOGGLE_TOKENS,
+        managed_keys=_MANAGED_KEYS,
     )
 
 
@@ -275,23 +265,8 @@ def _drop_prime(opts: str) -> str:
 
 
 def migrate_launch_options(opts: str) -> str:
-    """Rewrite options saved by older versions: drop obsolete keys and legacy frame caps.
-    Anything else is kept."""
-    opts = _drop_prime(opts)
-    markers = (
-        *OBSOLETE_TOKENS,
-        *(f"{key}=" for key in OBSOLETE_KEYS),
-        *(f"{key}=" for key in _OBSOLETE_DXVK_KEYS),
-        "fps_limit=",
-    )
-    if not any(marker in opts for marker in markers):
-        return opts
-    try:
-        return apply_presets(opts)
-    except ValueError:
-        return opts
-
-
+    """Drop obsolete PRIME environment variables from saved launch options."""
+    return _drop_prime(opts)
 
 
 def active_flags(opts: str) -> list[str]:

@@ -1,12 +1,9 @@
-"""Per-game manifest (schema v2) with library-relative paths, plus read support for schema v1.
+"""Per-game manifest (schema v2) with library-relative paths.
 
 Schema v2 lives in ``<game dir>/.deckinstall.json``. Relative paths are relative to the
 library root, i.e. the directory obtained by stripping ``game.dir`` from the manifest's
 own folder, so a library keeps working when its disk is mounted somewhere else. Paths
 outside the library are stored as ``~/...`` when under $HOME, else absolute.
-
-Schema v1 (``.deckinstall_standalone.json``, absolute paths only) is read and normalized
-into the same flat field dict; it is only rewritten as v2 by an explicit migration.
 """
 
 from __future__ import annotations
@@ -23,8 +20,6 @@ from . import __version__
 from .fsutil import atomic_write_text, is_within
 
 MANIFEST_V2 = ".deckinstall.json"
-MANIFEST_V1 = ".deckinstall_standalone.json"
-MANIFEST_NAMES = (MANIFEST_V2, MANIFEST_V1)
 SCHEMA_VERSION = 2
 # How the game runs: "steam" (Steam runs it) or "standalone" (umu-run). Absent in older manifests.
 RUN_MODES = ("steam", "standalone")
@@ -54,17 +49,14 @@ def now_iso() -> str:
 
 
 def find_manifest(game_dir: Path) -> Path | None:
-    """Return the game's manifest file (v2 preferred over v1), ignoring symlinks."""
-    for name in MANIFEST_NAMES:
-        cand = game_dir / name
-        if cand.is_file() and not cand.is_symlink():
-            return cand
-    return None
+    """Return the game's manifest file, ignoring symlinks."""
+    candidate = game_dir / MANIFEST_V2
+    return candidate if candidate.is_file() and not candidate.is_symlink() else None
 
 
 def is_manifest_name(name: str) -> bool:
     """Return True if name is a recognized manifest filename."""
-    return name in MANIFEST_NAMES
+    return name == MANIFEST_V2
 
 
 def encode_path(path: Path, root: Path | None) -> str:
@@ -152,37 +144,6 @@ def _section(raw: dict[str, Any], key: str) -> dict[str, Any]:
     return val if isinstance(val, dict) else {}
 
 
-def _v1_fields(raw: dict[str, Any], game_dir: Path) -> dict[str, Any]:
-    sa = raw.get("steam_appid")
-    ds = _str(raw.get("desktop_shortcut")).strip()
-    cd = _str(raw.get("cache_dir")).strip()
-    df = _str(raw.get("desktop_file")).strip()
-    meta: dict[str, Any] = {}
-    proton_mode = _str(raw.get("proton_mode")).strip()
-    if proton_mode:
-        meta["proton_mode"] = proton_mode
-    proton_previous = _str(raw.get("proton_previous")).strip()
-    if proton_previous:
-        meta["proton_previous"] = proton_previous
-    return {
-        "schema": 1,
-        "uid": "",
-        "name": _str(raw.get("name")) or game_dir.name,
-        "game_dir": game_dir,
-        "exe_path": Path(str(raw["exe_path"])),
-        "prefix_dir": Path(str(raw["prefix_dir"])),
-        "proton_name": _str(raw.get("proton_name")),
-        "steam_appid": sa if isinstance(sa, int) and not isinstance(sa, bool) else None,
-        "winedlloverrides": _str(raw.get("winedlloverrides")),
-        "launch_options": _str(raw.get("launch_options")),
-        "launch_script": Path(_str(raw.get("launch_script")) or str(game_dir / "launch.sh")),
-        "desktop_file": Path(df) if df else None,
-        "desktop_shortcut": Path(ds) if ds else None,
-        "cache_dir": Path(cd) if cd else None,
-        "meta": meta,
-    }
-
-
 _KNOWN_V2_TOP_KEYS = frozenset({
     "schema", "id", "name", "created_at", "updated_at", "app_version",
     "game", "source", "runtime", "prefix", "cache", "created", "logs", "meta",
@@ -268,7 +229,7 @@ def _v2_fields(raw: dict[str, Any], game_dir: Path, *, schema_version: int = SCH
 
 
 def read_manifest_fields(manifest_path: Path) -> dict[str, Any] | None:
-    """Read a v1, v2, or forward-compatible future manifest into a flat dict of absolute paths.
+    """Read a v2 or forward-compatible future manifest into a flat dict of absolute paths.
 
     Keys: schema, uid, name, game_dir, exe_path, prefix_dir, proton_name, steam_appid,
     winedlloverrides, launch_options, launch_script, desktop_file, desktop_shortcut,
@@ -280,7 +241,7 @@ def read_manifest_fields(manifest_path: Path) -> dict[str, Any] | None:
             return None
         game_dir = manifest_path.parent.resolve()
         schema = raw.get("schema")
-        game = raw if schema is None else _section(raw, "game")
+        game = _section(raw, "game")
         if game.get("native_linux") is True:
             logging.warning("Ignoring unsupported native Linux game in manifest %s", manifest_path)
             return None
@@ -290,8 +251,6 @@ def read_manifest_fields(manifest_path: Path) -> dict[str, Any] | None:
             # Conservative forward-compatible read: keeps the game visible and its prefix protected
             # when a shared microSD moves between a newer Steam Machine and an older DeckInstall.
             return _v2_fields(raw, game_dir, schema_version=schema)
-        if schema is None and "exe_path" in raw:
-            return _v1_fields(raw, game_dir)
         logging.warning("Unsupported manifest schema %r in %s", schema, manifest_path)
         return None
     except Exception as exc:

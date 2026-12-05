@@ -36,8 +36,8 @@ def _reload(game: StandaloneGame) -> StandaloneGame:
 
 
 def _require_managed(game: StandaloneGame) -> None:
-    if game.schema < 2 or not game.uid:
-        raise ValueError("This game uses an old manifest; open it once in the Library to update it first.")
+    if not game.uid:
+        raise ValueError("The game manifest is missing a valid game ID.")
 
 
 def switch_to_steam(paths: SteamPaths, game: StandaloneGame) -> StandaloneGame:

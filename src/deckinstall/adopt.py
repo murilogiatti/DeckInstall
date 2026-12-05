@@ -50,7 +50,7 @@ from .fsutil import (
     unique_dir,
 )
 from .launcher_scan import ExternalLauncherGame, scan_external_launcher_games
-from .manifest import MANIFEST_V1, MANIFEST_V2, encode_path, find_manifest, new_uid
+from .manifest import MANIFEST_V2, encode_path, find_manifest, new_uid
 from .scanner import _BIN_DIR_NAMES, clean_game_name, is_native_linux_exe, scan_game_folder
 from .standalone import (
     StandaloneGame,
@@ -1355,8 +1355,7 @@ def adopt(
                     os.replace(backup_path, launch_sh)
 
             undo.push(f"restore {launch_sh}", restore_launch)
-        for manifest_name in (MANIFEST_V1, MANIFEST_V2):
-            _track_install_file(undo, plan.game_dir / manifest_name)
+        _track_install_file(undo, plan.game_dir / MANIFEST_V2)
         index_path = _library_index_path(plan.game_dir)
         if not index_path.parent.is_symlink():
             _track_install_file(undo, index_path)

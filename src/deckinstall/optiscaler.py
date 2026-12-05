@@ -1150,7 +1150,7 @@ def _record_in_game_manifest(exe_dir: Path, state: OptiScalerState | None) -> No
             if found is not None:
                 game = _load_manifest(found)
                 break
-        if game is None or game.schema < 2:
+        if game is None:
             return
 
         def rel(path: Path) -> str:

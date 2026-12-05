@@ -132,38 +132,6 @@ def test_import_links_records_and_uninstall_unlinks(tmp_path: Path) -> None:
     assert not game.prefix_dir.exists()
 
 
-def test_v1_game_keeps_copy_behavior(tmp_path: Path) -> None:
-    paths = _steam(tmp_path / "Steam")
-    game_dir = tmp_path / "Games" / "Old"
-    game_dir.mkdir(parents=True)
-    (game_dir / "game.exe").write_bytes(b"MZ")
-    prefix = tmp_path / "Games" / ".prefixes" / "Old"
-    (prefix / "drive_c").mkdir(parents=True)
-    game = standalone.StandaloneGame(
-        name="Old",
-        game_dir=game_dir,
-        exe_path=game_dir / "game.exe",
-        prefix_dir=prefix,
-        proton_name="",
-        steam_appid=None,
-        winedlloverrides="",
-        launch_options="",
-        launch_script=game_dir / "launch.sh",
-        desktop_file=tmp_path / "x.desktop",
-    )
-    with (
-        mock.patch.object(standalone, "resolve_game_icon", return_value=None),
-        mock.patch.object(standalone, "add_or_update_shortcut", return_value=APPID),
-        mock.patch.object(standalone, "set_shortcut_proton"),
-        mock.patch.object(standalone, "sync_prefix_symlinks"),
-    ):
-        standalone.import_standalone_to_steam(paths, game)
-    compat = paths.compatdata_dir / str(APPID)
-    assert not compat.is_symlink()
-    assert (compat / "pfx" / "drive_c").is_dir()
-    assert (prefix / "drive_c").is_dir()
-
-
 def test_restore_and_sync_work_with_pfx_dot_and_compatdata_symlink(tmp_path: Path) -> None:
     paths = _steam(tmp_path)
     prefix = tmp_path / "DeckInstall" / "Prefixes" / "uid123"

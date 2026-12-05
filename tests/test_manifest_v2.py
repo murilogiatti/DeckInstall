@@ -14,7 +14,6 @@ import pytest
 from deckinstall import artwork, library, manifest, standalone, steam_paths
 from deckinstall.cleanup import find_cleanup_candidates
 from deckinstall.manifest import (
-    MANIFEST_V1,
     MANIFEST_V2,
     decode_path,
     encode_path,
@@ -54,7 +53,6 @@ def test_install_writes_v2_with_relative_paths(tmp_path: Path) -> None:
         )
         manifest = game.game_dir / MANIFEST_V2
         assert manifest.is_file()
-        assert not (game.game_dir / MANIFEST_V1).exists()
         data = json.loads(manifest.read_text(encoding="utf-8"))
         assert data["schema"] == 2
         assert data["game"] == {"dir": "My Game", "exe": "game.exe"}
@@ -79,22 +77,15 @@ def test_install_writes_v2_with_relative_paths(tmp_path: Path) -> None:
         assert again["runtime"]["launch_options"] == "gamemoderun %command%"
 
 
-@pytest.mark.parametrize("filename", [MANIFEST_V1, MANIFEST_V2])
-def test_list_ignores_legacy_native_linux_manifest(tmp_path: Path, caplog: pytest.LogCaptureFixture, filename: str) -> None:
+def test_list_ignores_native_linux_manifest(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     games_dir = tmp_path / "Games"
     src = _make_source_game(tmp_path)
     with _library(games_dir, tmp_path / "applications"):
         game = standalone.install_standalone_game("My Game", src / "game.exe", src)
-        current = game.game_dir / MANIFEST_V2
-        manifest = game.game_dir / filename
+        manifest = game.game_dir / MANIFEST_V2
         assert [g.uid for g in standalone.list_standalone_games()] == [game.uid]
-        if filename == MANIFEST_V1:
-            current.unlink()
-            data = {"name": game.name, "exe_path": str(game.exe_path), "prefix_dir": str(game.prefix_dir)}
-            data["native_linux"] = True
-        else:
-            data = json.loads(current.read_text(encoding="utf-8"))
-            data["game"]["native_linux"] = True
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data["game"]["native_linux"] = True
         manifest.write_text(json.dumps(data), encoding="utf-8")
         assert standalone.list_standalone_games() == []
         assert any(
@@ -118,30 +109,6 @@ def test_v2_library_survives_new_mount_point(tmp_path: Path) -> None:
     assert loaded is not None
     assert loaded.exe_path == (new_games / "My Game" / "game.exe").resolve()
     assert loaded.prefix_dir == (new_games / ".prefixes" / "My Game").resolve()
-
-
-def test_v1_manifest_still_loads_and_stays_v1(tmp_path: Path) -> None:
-    games_dir = tmp_path / "Games"
-    game_dir = games_dir / "Old Game"
-    game_dir.mkdir(parents=True)
-    (game_dir / "game.exe").write_bytes(b"MZ")
-    prefix = games_dir / ".prefixes" / "Old Game"
-    prefix.mkdir(parents=True)
-    (game_dir / MANIFEST_V1).write_text(
-        json.dumps({
-            "name": "Old Game",
-            "exe_path": str(game_dir / "game.exe"),
-            "prefix_dir": str(prefix),
-            "launch_script": str(game_dir / "launch.sh"),
-        }),
-        encoding="utf-8",
-    )
-    with _library(games_dir, tmp_path / "applications"):
-        listed = standalone.list_standalone_games()
-        assert len(listed) == 1 and listed[0].schema == 1
-        standalone.update_standalone_launch_options(game_dir, launch_options="%command% -x")
-    assert (game_dir / MANIFEST_V1).is_file()
-    assert not (game_dir / MANIFEST_V2).exists()
 
 
 def test_cleanup_protects_prefix_recorded_only_in_v2(tmp_path: Path) -> None:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import errno
+import json
 import os
 import shlex
 import subprocess
@@ -68,13 +68,7 @@ def _make_steam_paths(root: Path, user_id: str = "123456") -> SteamPaths:
 
 
 class RuntimeManagerTests(unittest.TestCase):
-    """Tests for legacy GE-Proton parsing, steamrt4 integrity, umu env, and bwrap checks."""
-
-    def test_parse_ge_proton_version(self) -> None:
-        self.assertEqual(runtime_manager._parse_ge_proton_version("GE-Proton11-12"), (11, 12))
-        self.assertEqual(runtime_manager._parse_ge_proton_version("GE-Proton12-1"), (12, 1))
-        self.assertEqual(runtime_manager._parse_ge_proton_version("GE-Proton10-34"), (10, 34))
-        self.assertIsNone(runtime_manager._parse_ge_proton_version("Proton Experimental"))
+    """Tests for steamrt4 integrity, umu env, and bwrap checks."""
 
     def test_safe_extract_tar_allows_internal_relative_symlinks_and_blocks_escapes(self) -> None:
         import io
@@ -442,8 +436,13 @@ class StandaloneAndVdfTests(unittest.TestCase):
             active_game_dir.mkdir(parents=True)
             active_prefix = prefixes_dir / "ActiveGame"
             (active_prefix / "drive_c" / "users").mkdir(parents=True)
-            (active_game_dir / ".deckinstall_standalone.json").write_text(
-                f'{{"name": "ActiveGame", "exe_path": "{active_game_dir / "game.exe"}", "prefix_dir": "{active_prefix}"}}',
+            (active_game_dir / ".deckinstall.json").write_text(
+                json.dumps({
+                    "schema": 2,
+                    "name": "ActiveGame",
+                    "game": {"dir": str(active_game_dir), "exe": "game.exe"},
+                    "prefix": {"path": str(active_prefix)},
+                }),
                 encoding="utf-8",
             )
 
@@ -762,7 +761,7 @@ def test_refresh_launcher_ignores_valid_subfolder_exe_and_rewrites_stale(tmp_pat
         winedlloverrides="",
         launch_options="",
         launch_script=script,
-        desktop_file=None,
+        desktop_file=gdir / "game.desktop",
         uid="g1",
     )
     assert standalone.refresh_launcher_if_outdated(game) is False
@@ -781,72 +780,15 @@ def test_refresh_launcher_ignores_valid_subfolder_exe_and_rewrites_stale(tmp_pat
         m_write.assert_called_once()
 
 
-def _legacy_game_and_steam(base: Path) -> tuple[standalone.StandaloneGame, SteamPaths]:
-    game_dir = base / "game"
+def test_import_reuses_original_appid(tmp_path: Path) -> None:
+    game_dir = tmp_path / "game"
     game_dir.mkdir()
     exe = game_dir / "game.exe"
     exe.write_bytes(b"MZ")
-    prefix = base / "legacy-prefix"
-    (prefix / "drive_c").mkdir(parents=True)
-    (prefix / "drive_c" / "save").write_bytes(b"standalone")
-    game = standalone.StandaloneGame(
-        name="Legacy Game", game_dir=game_dir, exe_path=exe, prefix_dir=prefix,
-        proton_name="GE-Proton11-1", steam_appid=None, winedlloverrides="",
-        launch_options="", launch_script=game_dir / "launch.sh", desktop_file=game_dir / "game.desktop",
-        schema=1,
-    )
-    root = base / "Steam"
-    userdata = root / "userdata" / "42"
-    cfg = userdata / "config"
-    cfg.mkdir(parents=True)
-    (root / "config").mkdir()
-    (root / "config" / "config.vdf").write_text('"InstallConfigStore" {}\n', encoding="utf-8")
-    paths = SteamPaths(
-        steam_root=root, user_id="42", userdata_dir=userdata, shortcuts_vdf=cfg / "shortcuts.vdf",
-        config_vdf=root / "config" / "config.vdf", grid_dir=cfg / "grid",
-        compatdata_dir=root / "steamapps" / "compatdata",
-    )
-    return game, paths
-
-
-@pytest.mark.parametrize("stage", ["copy", "publish"])
-def test_legacy_import_rolls_back_steam_files_and_keeps_both_prefixes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str,
-) -> None:
-    game, paths = _legacy_game_and_steam(tmp_path)
-    old_exe = tmp_path / "former-location" / game.exe_path.name
-    appid = steam_vdf.add_or_update_shortcut(paths, game.name, old_exe)
-    compat = paths.compatdata_dir / str(appid)
-    old_file = compat / "pfx" / "drive_c" / "save"
-    old_file.parent.mkdir(parents=True)
-    old_file.write_bytes(b"steam")
-    saved = {p: p.read_bytes() for p in (paths.shortcuts_vdf, paths.config_vdf)}
-    replace = os.replace
-
-    def fail_publish(src: Path, dst: Path) -> None:
-        if dst == compat and Path(src).parent.name.startswith(".deckinstall-import-"):
-            raise OSError(errno.ENOSPC, "publish failed")
-        replace(src, dst)
-
-    def fail_copy(_source: Path, dest: Path, *, move: bool) -> None:
-        assert not move
-        (dest / "drive_c" / "save").write_bytes(b"partial")
-        raise OSError(errno.ENOSPC, "copy failed")
-
-    if stage == "copy":
-        monkeypatch.setattr(standalone, "copy_or_move_dir_contents", fail_copy)
-    else:
-        monkeypatch.setattr(standalone.os, "replace", fail_publish)
-    with pytest.raises(OSError, match=f"{stage} failed"):
-        standalone.import_standalone_to_steam(paths, game)
-    assert all(path.read_bytes() == data for path, data in saved.items())
-    assert old_file.read_bytes() == b"steam"
-    assert (game.prefix_dir / "drive_c" / "save").read_bytes() == b"standalone"
-    assert list(paths.compatdata_dir.iterdir()) == [compat]
-
-
-def test_legacy_import_reuses_original_appid(tmp_path: Path) -> None:
-    game, paths = _legacy_game_and_steam(tmp_path)
+    game = standalone.install_standalone_game("Game", exe, game_dir)
+    (game.prefix_dir / "drive_c").mkdir(parents=True, exist_ok=True)
+    (game.prefix_dir / "drive_c" / "save").write_bytes(b"standalone")
+    paths = _make_steam_paths(tmp_path / "Steam")
     appid = steam_vdf.add_or_update_shortcut(paths, game.name, tmp_path / "moved" / "game.exe")
     assert standalone.import_standalone_to_steam(paths, game) == appid
     assert steam_vdf.load_shortcuts(paths.shortcuts_vdf, strict=True)[0].exe == f'"{game.exe_path}"'
@@ -888,7 +830,7 @@ def test_import_standalone_to_steam_drops_the_old_prime_variables(tmp_path: Path
         winedlloverrides="",
         launch_options="DRI_PRIME=1 %command%",
         launch_script=gdir / "launch.sh",
-        desktop_file=None,
+        desktop_file=gdir / "game.desktop",
         uid="g-prime",
     )
     paths = sp.SteamPaths(

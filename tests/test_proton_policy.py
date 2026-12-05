@@ -11,7 +11,7 @@ import pytest
 
 from deckinstall import proton_policy, runtime_manager, standalone
 from deckinstall import runtime_manager as rm
-from deckinstall.manifest import MANIFEST_V1, MANIFEST_V2
+from deckinstall.manifest import MANIFEST_V2
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 
@@ -146,8 +146,6 @@ def test_legacy_default_launcher_moves_from_ge_to_umu_proton(tmp_path: Path) -> 
     assert proton_policy.previous_proton_name(by_name["Alpha"]) == ge.name
     assert _protonpath(by_name["Beta"]) == str(ge) and pinned.proton_name == ge.name
     assert proton_policy.retarget_stale_default_games() == 0  # once only
-    # Every GE-Proton DeckInstall installed is superseded now (Cleanup keeps the ones a game uses).
-    assert ge in runtime_manager.superseded_managed_compat_tools()
     assert older in runtime_manager.superseded_managed_compat_tools()
     assert umu not in runtime_manager.superseded_managed_compat_tools()
 
@@ -245,60 +243,6 @@ def test_retarget_skips_read_only_future_manifest(tmp_path: Path) -> None:
     assert proton_policy.retarget_stale_default_games() == 0
     assert manifest_path.read_text(encoding="utf-8") == before_manifest
     assert game.launch_script.read_text(encoding="utf-8") == before_script
-
-
-def test_v1_manifest_round_trip_preserves_proton_history_and_loads_legacy(tmp_path: Path) -> None:
-    old = _proton("GE-Proton11-14")
-    new = _proton("UMU-Proton-11.0-2")
-    game_dir = standalone.get_games_dir() / "LegacyV1"
-    game_dir.mkdir(parents=True)
-    exe = game_dir / "Game.exe"
-    exe.write_bytes(PE)
-    prefix_dir = game_dir / "prefix"
-    prefix_dir.mkdir()
-    launch_script = game_dir / "launch.sh"
-    launch_script.write_text("#!/bin/sh\n", encoding="utf-8")
-
-    # Legacy v1 manifest without proton_mode / proton_previous still loads cleanly.
-    v1_path = game_dir / MANIFEST_V1
-    v1_path.write_text(json.dumps({
-        "name": "LegacyV1",
-        "game_dir": str(game_dir),
-        "exe_path": str(exe),
-        "prefix_dir": str(prefix_dir),
-        "proton_name": "",
-        "steam_appid": None,
-        "winedlloverrides": "",
-        "launch_options": "",
-        "launch_script": str(launch_script),
-        "desktop_file": "",
-        "desktop_shortcut": "",
-        "cache_dir": "",
-    }, indent=2) + "\n", encoding="utf-8")
-
-    loaded = standalone._load_manifest(v1_path)
-    assert loaded is not None
-    assert loaded.schema == 1
-    assert loaded.meta == {}
-
-    # Changing Proton writes proton_mode/proton_previous into v1 and reloads them.
-    updated = proton_policy.set_game_proton(game_dir, old.name)
-    assert updated.schema == 1
-    raw = json.loads(v1_path.read_text(encoding="utf-8"))
-    assert raw["proton_mode"] == "pinned"
-    assert raw["proton_previous"] == new.name
-
-    reloaded = standalone._load_manifest(v1_path)
-    assert reloaded is not None
-    assert reloaded.meta["proton_mode"] == "pinned"
-    assert reloaded.meta["proton_previous"] == new.name
-
-    reverted = proton_policy.use_previous_proton(game_dir)
-    assert reverted.proton_name == new.name
-    assert proton_policy.previous_proton_name(reverted) == old.name
-    on_disk = standalone._load_manifest(v1_path)
-    assert on_disk is not None
-    assert on_disk.proton_name == new.name and on_disk.meta["proton_previous"] == old.name
 
 
 @pytest.mark.parametrize("legacy", [False, True], ids=["apply", "legacy"])
