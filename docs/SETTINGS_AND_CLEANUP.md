@@ -36,6 +36,8 @@ In **System**, check the selected Steam installation (native or Flatpak) and use
 
 Hover over the hardware summary for CPU, GPU and driver details. Use **About** for version information or **Copy diagnostics** to copy a masked `--doctor --share` report for a bug report.
 
+**System** also shows whether NTSync is active, available, inaccessible or unsupported. On mutable systems, **Enable NTSync** can load the available module, configure it to load at boot and grant all local users read and write access to `/dev/ntsync`. SteamOS and other immutable systems show only the status. If `pkexec` is missing, DeckInstall shows a command you can run in a terminal.
+
 ## Cleanup
 
 ![The Cleanup card after a scan](screenshots/settings_cleanup.png)
@@ -65,5 +67,7 @@ Set up Standalone games in Sunshine's web interface and connect from Moonlight. 
 ## Remove DeckInstall from this PC
 
 At the bottom of **Settings**, open **Remove DeckInstall from this PC** and choose what to remove. The options include managed runtimes, caches, logs, settings and Flatpak Steam overrides. For recorded system changes that need root to undo, such as the `/etc/apparmor.d/bwrap` profile, the dialog shows the undo commands from `system-changes.json`.
+
+For NTSync activation through DeckInstall, the undo command removes the boot configuration and the udev rule. The module stays loaded until you reboot.
 
 This leaves your games, prefixes and saves on disk. When the dialog finishes, you can delete the AppImage yourself.

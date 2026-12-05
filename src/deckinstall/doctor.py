@@ -66,13 +66,16 @@ def _app() -> list[dict[str, str]]:
 
 def _system() -> list[dict[str, str]]:
     from .modes import _os_release_fields, is_immutable_os, is_steamos
+    from .runtime_manager import check_ntsync
 
     fields = _os_release_fields()
     pretty = fields.get("PRETTY_NAME") or fields.get("NAME") or "unknown"
     session = os.environ.get("XDG_SESSION_TYPE", "") or ("wayland" if os.environ.get("WAYLAND_DISPLAY") else "")
+    ntsync = check_ntsync()
     return [
         _check("os", INFO, f"{pretty} (ID={fields.get('ID', '?')})"),
         _check("kernel", INFO, platform.release()),
+        _check("ntsync", {"active": OK, "no_access": WARN}.get(ntsync, INFO), ntsync),
         _check("steamos", INFO, "yes" if is_steamos() else "no"),
         _check(
             "immutable",

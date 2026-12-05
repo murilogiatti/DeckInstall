@@ -2,7 +2,7 @@
 
 ## Run `--doctor` first
 
-Run this command to check your OS, FUSE, GPU, `bwrap` user namespaces, Steam installs, runtimes, libraries and helper tools.
+Run this command to check your OS, NTSync, FUSE, GPU, `bwrap` user namespaces, Steam installs, runtimes, libraries and helper tools.
 
 ```bash
 ./DeckInstall-*-x86_64.AppImage --doctor
@@ -15,6 +15,8 @@ Add `--share` before posting the report in a GitHub issue. It masks your home fo
 ```
 
 The command returns `0` when the checks pass, `1` for warnings and `2` for failures.
+
+Under `system / ntsync`, `active` means you can read and write `/dev/ntsync`. If you see `available` or `no_access`, check **Settings > System** for **Enable NTSync**.
 
 ## The AppImage fails with a FUSE error
 

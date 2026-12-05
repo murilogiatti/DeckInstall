@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -37,7 +38,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import __app_name__
 from .i18n import available_languages, tr
+from .modes import is_immutable_os
+from .runtime_manager import check_ntsync, enable_ntsync
 from .standalone import (
     uses_library_layout,
 )
@@ -51,6 +55,7 @@ from .ui_cards import (
     _setting_bool,
     action_grid,
     action_row,
+    ask_yes_no,
     note_label,
     page_layout,
     section_card,
@@ -915,6 +920,55 @@ def build_settings_page(win: MainWindow) -> QWidget:
 
     build_hardware_rows(win, sys_form)
     refresh_hardware_card(win)
+    ntsync_status = QLabel()
+    btn_ntsync = QPushButton(tr("ntsync.enable"))
+    ntsync_row = QHBoxLayout()
+    ntsync_row.addWidget(ntsync_status)
+    ntsync_row.addWidget(btn_ntsync)
+    ntsync_row.addStretch()
+    sys_form.addRow(tr("ntsync.label"), ntsync_row)
+
+    def refresh_ntsync() -> str:
+        state = check_ntsync()
+        ntsync_status.setText({
+            "active": tr("ntsync.active"),
+            "no_access": tr("ntsync.no_access"),
+            "available": tr("ntsync.available"),
+            "unsupported": tr("ntsync.unsupported"),
+        }[state])
+        btn_ntsync.setVisible(state in {"available", "no_access"} and not is_immutable_os())
+        btn_ntsync.setEnabled(True)
+        return state
+
+    def ntsync_error(err: str) -> None:
+        refresh_ntsync()
+        if win._closing_pending:
+            return
+        box = QMessageBox(win)
+        box.setWindowTitle(__app_name__)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(err)
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        box.setStandardButtons(QMessageBox.StandardButton.Ok)
+        box.exec()
+
+    def ntsync_done(ok: bool, out: str) -> None:
+        if not ok:
+            ntsync_error(out)
+        elif refresh_ntsync() != "active":
+            ntsync_error(tr("ntsync.inactive"))
+        elif not win._closing_pending:
+            win.notify(tr("ntsync.enabled"), "success")
+
+    def activate_ntsync() -> None:
+        if not ask_yes_no(win, tr("ntsync.confirm")):
+            return
+        btn_ntsync.setEnabled(False)
+        win._run_pkexec(lambda: enable_ntsync(confirmed=True), on_result=ntsync_done, on_error=ntsync_error)
+
+    btn_ntsync.clicked.connect(activate_ntsync)
+    refresh_ntsync()
     system_layout.addLayout(sys_form)
     btn_about = QPushButton(tr("header.about"))
     btn_about.setToolTip(tr("settings.about_hint"))

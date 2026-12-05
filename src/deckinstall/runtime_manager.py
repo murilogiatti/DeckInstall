@@ -13,6 +13,7 @@ import os
 import platform
 import re
 import select
+import shlex
 import shutil
 import signal
 import socket
@@ -43,6 +44,7 @@ from .fsutil import (
     open_regular_fd,
 )
 from .i18n import tr
+from .modes import is_immutable_os
 from .steam_paths import dir_size_bytes as _dir_size_bytes
 
 if TYPE_CHECKING:
@@ -1972,6 +1974,97 @@ def validate_steamrt4_integrity() -> bool:
         shutil.rmtree(steamrt4_dir, ignore_errors=True)
         return False
     return True
+
+
+_NTSYNC_DEVICE = Path("/dev/ntsync")
+_NTSYNC_MODULE = Path("/sys/module/ntsync")
+_KERNEL_MODULES = Path("/lib/modules")
+_NTSYNC_MODULE_CONF = "/etc/modules-load.d/deckinstall-ntsync.conf"
+_NTSYNC_UDEV_RULE = "/etc/udev/rules.d/60-deckinstall-ntsync.rules"
+_NTSYNC_MARKER = "# Written by DeckInstall to enable NTSync"
+
+
+def check_ntsync() -> str:
+    """NTSync for this user: "active", "no_access", "available" (can be enabled) or "unsupported".
+
+    Reads only files (no subprocess), so the Settings page can call it on the UI thread.
+    """
+    try:
+        is_char = stat.S_ISCHR(_NTSYNC_DEVICE.stat().st_mode)
+    except OSError:
+        is_char = False
+    if is_char:
+        return "active" if os.access(_NTSYNC_DEVICE, os.R_OK | os.W_OK) else "no_access"
+    if _NTSYNC_MODULE.exists():  # loaded or built in, but no device node yet: udev can create it
+        return "available"
+    modules = _KERNEL_MODULES / platform.release()
+    for index in ("modules.dep", "modules.builtin"):
+        try:
+            text = (modules / index).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if re.search(r"(^|/)ntsync\.ko(\.\w+)?(:|$)", text, re.MULTILINE):
+            return "available"
+    return "unsupported"
+
+
+def enable_ntsync(confirmed: bool = False) -> tuple[bool, str]:
+    """Configure NTSync for this boot and subsequent boots via pkexec."""
+    if not confirmed:
+        return False, tr("ntsync.confirm_required")
+    if is_immutable_os():
+        return False, tr("ntsync.immutable")
+
+    module_conf = shlex.quote(_NTSYNC_MODULE_CONF)
+    udev_rule = shlex.quote(_NTSYNC_UDEV_RULE)
+    script = (
+        "set -e\n"
+        f"for file in {module_conf} {udev_rule}; do\n"
+        '  if [ -L "$file" ] || { [ -e "$file" ] && '
+        f'{{ [ ! -f "$file" ] || ! grep -Fxq {shlex.quote(_NTSYNC_MARKER)} "$file"; }}; }}; then\n'
+        '    printf "%s\\n" "$file: refusing to replace a file not written by DeckInstall" >&2\n'
+        "    exit 3\n"
+        "  fi\n"
+        "done\n"
+        f"mkdir -p {shlex.quote(str(Path(_NTSYNC_MODULE_CONF).parent))} "
+        f"{shlex.quote(str(Path(_NTSYNC_UDEV_RULE).parent))}\n"
+        f"cat >{module_conf} <<'EOF'\n"
+        f"{_NTSYNC_MARKER}\nntsync\nEOF\n"
+        f"cat >{udev_rule} <<'EOF'\n"
+        f'{_NTSYNC_MARKER}\nKERNEL=="ntsync", MODE="0666"\nEOF\n'
+        "udevadm control --reload && modprobe ntsync && "
+        "udevadm trigger --action=add --sysname-match=ntsync --settle || exit 4\n"
+    )
+    pkexec = shutil.which("pkexec")
+    if not pkexec:
+        return False, tr("ntsync.manual", cmd=f"sudo sh -c {shlex.quote(script)}")
+    try:
+        proc = subprocess.run(
+            [pkexec, "sh", "-c", script], capture_output=True, text=True,
+            check=False, timeout=120, env=clean_child_env(),
+        )
+    except subprocess.TimeoutExpired:
+        return False, tr("ntsync.timeout")
+    except OSError as exc:
+        return False, str(exc)
+
+    # The files persist even if applying the settings to the running kernel fails.
+    if proc.returncode in (0, 4):
+        from .system_changes import KIND_NTSYNC, record_change
+
+        try:
+            record_change(
+                KIND_NTSYNC,
+                f"{_NTSYNC_MODULE_CONF}, {_NTSYNC_UDEV_RULE}",
+                f"sudo rm -f -- {module_conf} {udev_rule}",
+                needs_root=True,
+            )
+        except OSError as exc:
+            return False, tr("ntsync.ledger_error", err=exc)
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip() or str(proc.returncode)
+        return False, tr("ntsync.failed", err=detail)
+    return True, ""
 
 
 def check_ubuntu_bwrap_userns() -> str | None:
