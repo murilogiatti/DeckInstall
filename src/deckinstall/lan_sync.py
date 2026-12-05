@@ -222,6 +222,9 @@ def parse_address(address: str) -> tuple[str, int]:
 
 
 def format_address(host: str, port: int) -> str:
+    """The address to show and type: the default port is left out, so it is just the IP."""
+    if port == DEFAULT_PORT:
+        return host
     return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
 
 

@@ -399,8 +399,8 @@ def test_lan_edit_and_forget_saved_peer(
 
     def forget(dialog: QDialog) -> bool:
         peers = dialog.findChild(QListWidget, "lan_peers")
-        assert lan_sync.list_trusted_peers()[peer_id] == {**before, "address": f"new-host:{lan_sync.DEFAULT_PORT}"}
-        assert f"new-host:{lan_sync.DEFAULT_PORT}" in peers.currentItem().text()
+        assert lan_sync.list_trusted_peers()[peer_id] == {**before, "address": "new-host"}
+        assert "(new-host)" in peers.currentItem().text()
         QTimer.singleShot(0, dialog, _button(dialog, "lan_sync.btn_forget").click)
         return True
 

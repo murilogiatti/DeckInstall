@@ -1631,3 +1631,13 @@ def test_revision_temp_cleanup_errors_never_block_the_server(
         peer_id = _pair(srv, tmp_path / "client.json")
         result = lan_sync.sync_with_peer(peer_id, client, trusted_path=tmp_path / "client.json")
     assert result.pulled == 1
+
+
+def test_address_shows_the_default_port_only_when_it_is_not_the_default() -> None:
+    """The user types what the other screen shows: a plain IP for the default port."""
+    assert lan_sync.format_address("192.168.0.31", lan_sync.DEFAULT_PORT) == "192.168.0.31"
+    assert lan_sync.format_address("192.168.0.31", 5000) == "192.168.0.31:5000"
+    assert lan_sync.format_address("fe80::1", 5000) == "[fe80::1]:5000"
+    for host, port in (("192.168.0.31", lan_sync.DEFAULT_PORT), ("fe80::1", lan_sync.DEFAULT_PORT),
+                       ("deck.local", 5000), ("fe80::1", 5000)):
+        assert lan_sync.parse_address(lan_sync.format_address(host, port)) == (host, port)

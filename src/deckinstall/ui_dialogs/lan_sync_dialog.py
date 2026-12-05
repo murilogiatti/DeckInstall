@@ -483,6 +483,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             )
         elif act.sent or act.recv:
             lbl_share_stats.setText(tr("lan_sync.share_stats", sent=act.sent, recv=act.recv))
+        elif act.pending_pair_id:
+            lbl_share_stats.setText("")  # the pairing prompt below says what is happening
         else:
             lbl_share_stats.setText(
                 tr("lan_sync.prepare_partial") if failures else tr("lan_sync.share_waiting")

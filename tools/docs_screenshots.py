@@ -611,7 +611,7 @@ def shoot_lan_host(out: Path) -> None:
     from deckinstall.i18n import tr
     from deckinstall.ui_dialogs import lan_sync_dialog
 
-    lan_sync_dialog.DEFAULT_PORT = 0  # The two screenshot processes share a network namespace.
+    # The Deck listens on the real default port, so its address reads as users see it.
     _non_blocking_dialogs()
     app, win = main_window()
     win._show_page(ui.PAGE_SAVES)
@@ -622,7 +622,7 @@ def shoot_lan_host(out: Path) -> None:
     def address() -> str:
         for label in dlg.findChildren(QLabel):
             for line in label.text().splitlines():
-                if line.startswith("192.168.0.31:"):
+                if line.split(":")[0] == "192.168.0.31":
                     return line
         return ""
 
@@ -708,7 +708,10 @@ def shoot_lan_client(out: Path) -> None:
     from deckinstall.i18n import tr
     from deckinstall.ui_dialogs import lan_sync_dialog
 
+    # The two screenshot processes share a network namespace: the PC listens on a free port but
+    # shows the address it would have on its own machine (the default port, left out).
     lan_sync_dialog.DEFAULT_PORT = 0
+    lan_sync_dialog.format_address = lambda host, _port: host  # type: ignore[assignment]
 
     # The Deck "lives" at 192.168.0.31 in the screenshots; really it listens on 127.0.0.1.
     real_conn = http.client.HTTPSConnection
