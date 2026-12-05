@@ -105,6 +105,7 @@ from .play_monitor import (
 from .runtime_manager import (
     fix_bwrap_userns,
     get_umu_run_path,
+    is_network_available,
     is_win32_prefix,
     list_default_proton_dirs,
     list_umu_proton_dirs,
@@ -117,6 +118,7 @@ from .scanner import (
     default_scan_roots,
     is_native_linux_exe,
     is_proton_exe,
+    mounted_disks,
     scan_all_games,
     scan_game_folder,
 )
@@ -328,6 +330,7 @@ class MainWindow(QMainWindow):
     lbl_scan_folders_count: QLabel
     lbl_shortcuts_note: QLabel
     lbl_vdf_queue: QLabel
+    lbl_library_details: QLabel
     library_loading_state: QWidget
     library_search_input: QLineEdit
     preview_label: QLabel
@@ -708,6 +711,9 @@ class MainWindow(QMainWindow):
         mount_timer = getattr(self, "_mount_refresh_timer", None)
         if mount_timer is not None:
             mount_timer.stop()
+        mount_poll = getattr(self, "_mount_poll_timer", None)
+        if mount_poll is not None:
+            mount_poll.stop()
         updates_cd = getattr(self, "_updates_cooldown", None)
         if updates_cd is not None:
             updates_cd.stop()
@@ -752,8 +758,11 @@ class MainWindow(QMainWindow):
         self.nav_tabs.setObjectName("NavTabs")
         self.nav_tabs.setExpanding(False)
         self.nav_tabs.setDrawBase(False)
-        for label in (tr("nav.library"), tr("nav.install"), tr("nav.saves"), tr("nav.settings")):
+        self.nav_tabs.setAccessibleName(tr("nav.tabs_accessible_name"))
+        self.nav_tabs.setAccessibleDescription(tr("nav.tabs_accessible_desc"))
+        for idx, label in enumerate((tr("nav.library"), tr("nav.install"), tr("nav.saves"), tr("nav.settings"))):
             self.nav_tabs.addTab(label)
+            self.nav_tabs.setAccessibleTabName(idx, label)
         right_layout.addWidget(self.nav_tabs)
         self.message_bar = MessageBar()  # inline news that needs no answer (instead of a modal box)
         right_layout.addWidget(self.message_bar)
@@ -1013,6 +1022,84 @@ class MainWindow(QMainWindow):
         if dirs:
             self._mount_watcher.addPaths(dirs)
         self._mount_watcher.directoryChanged.connect(lambda _p: self._mount_refresh_timer.start())
+
+        self._known_mounted_disks: tuple[Path, ...] = self._snapshot_mounted_disks()
+        self._known_external_libraries: frozenset[Path] = self._snapshot_external_libraries()
+        self._mount_poll_timer = QTimer(self)
+        self._mount_poll_timer.setInterval(5000)
+        self._mount_poll_timer.timeout.connect(self._poll_mounted_disks)
+        self._mount_poll_timer.start()
+
+    def _snapshot_mounted_disks(self) -> tuple[Path, ...]:
+        try:
+            return tuple(mounted_disks())
+        except OSError:
+            return ()
+
+    def _snapshot_external_libraries(self) -> frozenset[Path]:
+        try:
+            return frozenset(
+                lib.root
+                for lib in discover_libraries(self._mount_search_roots)
+                if not lib.internal and lib.available
+            )
+        except Exception:
+            return frozenset()
+
+    def _poll_mounted_disks(self) -> None:
+        """Lightweight 5s poll of mounted_disks() to detect SD/USB removal or return."""
+        if self._closing_pending or self._closed or self._steam_busy:
+            return
+        current_disks = self._snapshot_mounted_disks()
+        if current_disks == self._known_mounted_disks:
+            return
+        self._known_mounted_disks = current_disks
+        current_libs = self._snapshot_external_libraries()
+        lost = self._known_external_libraries - current_libs
+        returned = current_libs - self._known_external_libraries
+        self._known_external_libraries = current_libs
+        if not lost and not returned:
+            return
+        self._refresh_shortcuts()
+        if lost and not returned:
+            self.notify(tr("library.disk_removed_notice"), "warning")
+        elif returned and not lost:
+            self.notify(tr("library.disk_added_notice"), "info")
+        else:
+            self.notify(tr("library.disks_changed_notice"), "info")
+
+    def _check_standalone_runtime_online(
+        self,
+        *,
+        require_proton: bool = True,
+        require_umu: bool = True,
+        any_default_proton: bool = False,
+    ) -> bool:
+        """Warn immediately if UMU-Proton / umu-run is missing and the device is offline."""
+        from .runtime_manager import find_system_umu_run
+
+        has_umu = (not require_umu) or find_system_umu_run() is not None or get_umu_run_path().is_file()
+        if not require_proton:
+            has_proton = True
+        elif any_default_proton:
+            has_proton = bool(list_default_proton_dirs())
+        else:
+            has_proton = bool(list_umu_proton_dirs())
+        if has_umu and has_proton:
+            return True
+        if is_network_available():
+            return True
+        missing_parts: list[str] = []
+        if not has_proton:
+            missing_parts.append("UMU-Proton")
+        if not has_umu:
+            missing_parts.append("umu-launcher")
+        QMessageBox.warning(
+            _dialog_parent(self),
+            __app_name__,
+            tr("standalone.offline_runtime_missing", missing=" + ".join(missing_parts)),
+        )
+        return False
 
     def _refresh_libraries(self) -> None:
         """Rebuild the install-target library list and the absent-disk banner."""
@@ -1532,6 +1619,8 @@ class MainWindow(QMainWindow):
         src = Path(self.extract_src.text().strip())
         if not src.is_file():
             QMessageBox.warning(_dialog_parent(self), __app_name__, tr("install.invalid_file"))
+            return
+        if src.suffix.lower() in (".exe", ".msi") and not self._check_standalone_runtime_online():
             return
         name = self.add_name.text().strip()
         # Installers and archives go to the library chosen in step 3 (the game name comes from step 2).
@@ -2148,6 +2237,8 @@ class MainWindow(QMainWindow):
             from .runtime_manager import find_system_umu_run
 
             steam_only = mode == STEAM  # Steam runs it: no umu-run / UMU-Proton download
+            if not steam_only and not self._check_standalone_runtime_online():
+                return
             has_umu = find_system_umu_run() is not None or get_umu_run_path().is_file()
             has_proton = bool(list_umu_proton_dirs())
             if (
@@ -2698,6 +2789,42 @@ class MainWindow(QMainWindow):
         self.act_ext_import_saves.setEnabled(idle and has_ext_prefix)
         self.act_remove_game.setEnabled((is_steam and can_write_vdf) or (idle and is_standalone))
         self.act_remove_game.setVisible(not is_external)
+        self._update_library_details(sel)
+
+    def _update_library_details(self, sel: tuple[str, object] | None = None) -> None:
+        """Show selected game's graphics API, engine, executable and playtime below the list/grid."""
+        lbl = getattr(self, "lbl_library_details", None)
+        if lbl is None:
+            return
+        if sel is None:
+            sel = self._selected_library_item()
+        row = self.shortcuts_list.currentRow()
+        if sel is None or row < 0:
+            lbl.clear()
+            lbl.setVisible(False)
+            return
+        parts: list[str] = []
+        play_txt = self._playtime_tooltip(*sel)
+        if play_txt:
+            parts.append(play_txt)
+        meta = " · ".join(
+            txt
+            for col in (3, 4)
+            if (it := self.shortcuts_list.item(row, col)) is not None
+            and (txt := it.text().strip())
+            and txt != "-"
+        )
+        if meta:
+            parts.append(meta)
+        exe_item = self.shortcuts_list.item(row, 6)
+        if exe_item is not None and (exe_txt := exe_item.text().strip()):
+            parts.append(exe_txt)
+        if parts:
+            lbl.setText(" · ".join(parts))
+            lbl.setVisible(True)
+        else:
+            lbl.clear()
+            lbl.setVisible(False)
 
     def should_queue_vdf_edits(self) -> bool:
         """Queue Steam VDF edits whenever Steam is running (Gaming Mode or Desktop Mode).
@@ -3400,6 +3527,8 @@ class MainWindow(QMainWindow):
             data = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
             if item is not None and isinstance(data, tuple) and self._play_key(*data) == key:
                 item.setToolTip(self._playtime_tooltip(*data))
+                if row == self.shortcuts_list.currentRow():
+                    self._update_library_details(data)
 
     def _on_play_changed(self, key: str) -> None:
         sel = self._selected_library_item()
@@ -3504,6 +3633,8 @@ class MainWindow(QMainWindow):
                 self._play.stop(key)
             return
         if state != "idle":
+            return
+        if isinstance(obj, StandaloneGame) and not self._check_standalone_runtime_online(any_default_proton=True):
             return
         if not self._confirm_play_with_low_memory(obj.app_name if isinstance(obj, ShortcutEntry) else obj.name):
             return
@@ -4028,6 +4159,8 @@ class MainWindow(QMainWindow):
             if target == STEAM
             else tr("mode.switch_confirm_standalone", name=game.name)
         )
+        if target == STANDALONE and not self._check_standalone_runtime_online():
+            return
         if not ask_yes_no(parent, question):
             return
         paths = self.paths

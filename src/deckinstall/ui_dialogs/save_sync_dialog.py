@@ -1195,31 +1195,53 @@ def _ludusavi_pick(win: MainWindow, *, export: bool) -> None:
     _pick_dir_async(_dialog_parent(win), tr("saves.pick_export"), start, _picked)
 
 
-def _localize_sync_reason(reason: str) -> str:
-    """Translate standard English sync plan reasons produced by save_sync.plan_sync_all."""
-    exact = {
-        "Local and remote save digests match": tr("save_sync.reason_match"),
-        "Local saves present; no remote sync archive yet": tr("save_sync.reason_local_only"),
-        "Remote sync archive available; no local saves": tr("save_sync.reason_remote_only"),
-        "Only local saves changed since last sync": tr("save_sync.reason_local_changed"),
-        "Only remote saves changed since last sync": tr("save_sync.reason_remote_changed"),
-        "Both local and remote saves changed since last sync": tr("save_sync.reason_both_changed"),
-        "No previous sync recorded on this device; choose which saves to keep": tr("save_sync.reason_no_base"),
-        "No saves found locally or remotely": tr("save_sync.reason_none"),
-        "Remote metadata missing or unreadable (the old archive could not be verified)": tr(
-            "save_sync.reason_unverified"
-        ),
-        "Older shared versions are still arriving; wait for the transfer to finish (or choose)": tr(
-            "save_sync.reason_arriving"
-        ),
-        "The shared saves do not continue the version this device synced last": tr("save_sync.reason_diverged"),
-    }
-    if reason in exact:
-        return exact[reason]
-    if reason.endswith("different shared versions (made offline on different devices)"):
-        count = reason.split(" ", 1)[0]
-        return tr("save_sync.reason_multi_heads", count=count)
-    return reason
+_SYNC_REASON_TRANSLATORS: dict[str, Callable[[dict[str, str]], str]] = {
+    "match": lambda _p: tr("save_sync.reason_match"),
+    "local_only": lambda _p: tr("save_sync.reason_local_only"),
+    "remote_only": lambda _p: tr("save_sync.reason_remote_only"),
+    "local_changed": lambda _p: tr("save_sync.reason_local_changed"),
+    "remote_changed": lambda _p: tr("save_sync.reason_remote_changed"),
+    "both_changed": lambda _p: tr("save_sync.reason_both_changed"),
+    "no_base": lambda _p: tr("save_sync.reason_no_base"),
+    "none": lambda _p: tr("save_sync.reason_none"),
+    "unverified": lambda _p: tr("save_sync.reason_unverified"),
+    "arriving": lambda _p: tr("save_sync.reason_arriving"),
+    "diverged": lambda _p: tr("save_sync.reason_diverged"),
+    "multi_heads": lambda p: tr("save_sync.reason_multi_heads", count=p.get("count", "")),
+    "identity_save_id": lambda _p: tr("save_sync.reason_identity_save_id"),
+    "identity_appid": lambda p: tr(
+        "save_sync.reason_identity_appid",
+        appids=p.get("appids", ""),
+        steam_appid=p.get("steam_appid", ""),
+    ),
+    "sync_root_unavailable": lambda p: tr("save_sync.reason_sync_root_unavailable", detail=p.get("detail", "")),
+}
+
+
+def _localize_sync_reason(
+    reason_or_item: SyncPlanItem | str,
+    reason_code: str = "",
+    reason_params: tuple[tuple[str, str], ...] = (),
+) -> str:
+    """Translate sync plan reasons using stable reason codes produced by save_sync."""
+    if isinstance(reason_or_item, SyncPlanItem):
+        code = reason_or_item.reason_code
+        params = dict(reason_or_item.reason_params)
+        fallback = reason_or_item.reason
+        waiting = reason_or_item.waiting
+        action = reason_or_item.action
+    else:
+        code = reason_code
+        params = dict(reason_params)
+        fallback = reason_or_item
+        waiting = 0
+        action = ""
+
+    translator = _SYNC_REASON_TRANSLATORS.get(code)
+    text = translator(params) if translator is not None else fallback
+    if waiting and action in ("IN_SYNC", "PUSH", "NO_SAVES"):
+        text = f"{text} {tr('save_sync.reason_waiting_note', count=waiting)}"
+    return text
 
 
 def _ask_conflict_choice(parent: QWidget, item: SyncPlanItem) -> str:
@@ -1238,7 +1260,7 @@ def _ask_conflict_choice(parent: QWidget, item: SyncPlanItem) -> str:
     lay.setContentsMargins(16, 14, 16, 14)
     lay.setSpacing(10)
 
-    prompt = QLabel(tr("save_sync.conflict_prompt", name=item.game_name, reason=_localize_sync_reason(item.reason)))
+    prompt = QLabel(tr("save_sync.conflict_prompt", name=item.game_name, reason=_localize_sync_reason(item)))
     prompt.setWordWrap(True)
     lay.addWidget(prompt)
 
@@ -1506,7 +1528,7 @@ def open_save_sync_dialog(
             plan_list.setItem(row, 1, origin_cell)
             order = action_order.get(item.action, len(action_order))
             plan_list.setItem(row, 2, _SortableTableItem(action_labels.get(item.action, ""), sort_key=order))
-            localized_reason = _localize_sync_reason(item.reason)
+            localized_reason = _localize_sync_reason(item)
             reason = QTableWidgetItem(localized_reason)
             reason.setToolTip(localized_reason)
             plan_list.setItem(row, 3, reason)

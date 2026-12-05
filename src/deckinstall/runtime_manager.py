@@ -15,6 +15,7 @@ import re
 import select
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import tarfile
@@ -788,6 +789,15 @@ def superseded_managed_compat_tools() -> list[Path]:
     superseded = [path for path in (ge if umu else ge[1:]) if is_managed_ge_proton(path)]
     superseded += [path for path in umu[1:] if is_managed_compat_tool(path)]
     return superseded
+
+
+def is_network_available(timeout: float = 2.5) -> bool:
+    """Fast TCP reachability check to GitHub before starting a runtime download."""
+    try:
+        with socket.create_connection(("api.github.com", 443), timeout=timeout):
+            return True
+    except OSError:
+        return False
 
 
 def _parse_umu_proton_version(name: str) -> tuple[int, int, int, str] | None:

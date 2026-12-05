@@ -446,7 +446,23 @@ class FlowLayout(QLayout):
         self._do_layout(rect, False)
 
     def sizeHint(self) -> QSize:
-        return self.minimumSize()
+        total_w = 0
+        max_h = 0
+        count = 0
+        for item in self._items:
+            widget = item.widget()
+            if widget is not None and not widget.isVisibleTo(self.parentWidget()):
+                continue
+            hint = item.sizeHint()
+            if count:
+                total_w += self._spacing
+            total_w += hint.width()
+            max_h = max(max_h, hint.height())
+            count += 1
+        m = self.contentsMargins()
+        return QSize(total_w + m.left() + m.right(), max_h + m.top() + m.bottom()).expandedTo(
+            self.minimumSize()
+        )
 
     def minimumSize(self) -> QSize:
         size = QSize()
