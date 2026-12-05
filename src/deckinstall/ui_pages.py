@@ -82,7 +82,11 @@ def build_extract_page(win: MainWindow) -> QWidget:
     src_row = QHBoxLayout()
     win.extract_src = QLineEdit()
     win.extract_src.setPlaceholderText(tr("install.source_placeholder"))
+    win.extract_src.setAccessibleName(tr("install.source_title"))
+    win.extract_src.setAccessibleDescription(tr("install.source_hint"))
     btn_src = QPushButton(tr("install.browse"))
+    btn_src.setAccessibleName(tr("install.browse"))
+    btn_src.setAccessibleDescription(tr("install.source_hint"))
     btn_src.clicked.connect(win._pick_archive_or_installer)
     src_row.addWidget(win.extract_src, 1)
     src_row.addWidget(btn_src)
@@ -92,12 +96,18 @@ def build_extract_page(win: MainWindow) -> QWidget:
     btn_row = FlowLayout(spacing=8)
     win.btn_extract = QPushButton(tr("install.btn_extract"))
     win.btn_extract.setObjectName("primaryBtn")
+    win.btn_extract.setAccessibleName(tr("install.btn_extract"))
+    win.btn_extract.setAccessibleDescription(tr("install.btn_extract_desc"))
     win.btn_extract.clicked.connect(win._start_extract)
     win.btn_cancel_extract = ShownWhenEnabledButton(tr("install.btn_cancel"))
     win.btn_cancel_extract.setEnabled(False)
+    win.btn_cancel_extract.setAccessibleName(tr("install.btn_cancel"))
+    win.btn_cancel_extract.setAccessibleDescription(tr("install.btn_cancel_desc"))
     win.btn_cancel_extract.clicked.connect(win._cancel_extract)
     win.btn_use_extracted = ShownWhenEnabledButton(tr("install.btn_continue_add"))
     win.btn_use_extracted.setEnabled(False)
+    win.btn_use_extracted.setAccessibleName(tr("install.btn_continue_add"))
+    win.btn_use_extracted.setAccessibleDescription(tr("install.btn_continue_add_desc"))
     win.btn_use_extracted.clicked.connect(win._send_extracted_to_add_tab)
     btn_row.addWidget(win.btn_extract)
     btn_row.addWidget(win.btn_cancel_extract)
@@ -157,6 +167,8 @@ def build_add_page(win: MainWindow) -> QWidget:
     list_layout.addLayout(scan_row)
 
     win.games_list = QTableWidget(1, 2)
+    win.games_list.setAccessibleName(tr("install.detected_title"))
+    win.games_list.setAccessibleDescription(tr("install.detected_desc"))
     win.games_list.setHorizontalHeaderLabels(
         [tr("add.detected_name_column"), tr("add.detected_folder_column")]
     )
@@ -203,6 +215,8 @@ def build_add_page(win: MainWindow) -> QWidget:
     win._match_install_timer.timeout.connect(win._update_remove_existing_state)
     win.add_exe_combo = QComboBox()
     win.add_exe_combo.setEditable(True)
+    win.add_exe_combo.setAccessibleName(tr("install.exe_label"))
+    win.add_exe_combo.setAccessibleDescription(tr("install.exe_desc"))
     win.add_exe_combo.setSizeAdjustPolicy(
         QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
     )
@@ -212,11 +226,15 @@ def build_add_page(win: MainWindow) -> QWidget:
 
     win.add_name = QLineEdit()
     win.add_name.setPlaceholderText(tr("install.dest_placeholder"))
+    win.add_name.setAccessibleName(tr("install.folder_label"))
+    win.add_name.setAccessibleDescription(tr("install.dest_placeholder"))
     win.add_name.textChanged.connect(lambda: win._match_install_timer.start())
     win.add_name.textEdited.connect(win._on_add_name_edited)
     form.addRow(tr("install.folder_label"), win.add_name)
 
     win.steam_match_combo = QComboBox()
+    win.steam_match_combo.setAccessibleName(tr("add.match_label"))
+    win.steam_match_combo.setAccessibleDescription(tr("add.match_desc"))
     win.steam_match_combo.setSizeAdjustPolicy(
         QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
     )
@@ -226,8 +244,12 @@ def build_add_page(win: MainWindow) -> QWidget:
     art_row = QHBoxLayout()
     win.steam_search_input = QLineEdit()
     win.steam_search_input.setPlaceholderText(tr("install.game_name_placeholder"))
+    win.steam_search_input.setAccessibleName(tr("install.search_steam"))
+    win.steam_search_input.setAccessibleDescription(tr("install.game_name_placeholder"))
     win.steam_search_input.returnPressed.connect(win._search_steam_art)
     btn_search = QPushButton(tr("install.search_steam"))
+    btn_search.setAccessibleName(tr("install.search_steam"))
+    btn_search.setAccessibleDescription(tr("install.search_steam_desc"))
     btn_search.clicked.connect(win._search_steam_art)
     art_row.addWidget(win.steam_match_combo, 3)
     art_row.addWidget(win.steam_search_input, 2)
@@ -240,6 +262,8 @@ def build_add_page(win: MainWindow) -> QWidget:
 
     win.add_library_combo = QComboBox()
     win.add_library_combo.setToolTip(tr("add.library_tooltip"))
+    win.add_library_combo.setAccessibleName(tr("add.library"))
+    win.add_library_combo.setAccessibleDescription(tr("add.library_tooltip"))
     win.add_library_combo.currentIndexChanged.connect(win._remember_library_choice)
     run_form.addRow(tr("add.library"), win.add_library_combo)
     if not uses_library_layout():
@@ -250,13 +274,19 @@ def build_add_page(win: MainWindow) -> QWidget:
 
     win.chk_keep_in_place = QCheckBox(tr("add.keep_in_place"))
     win.chk_keep_in_place.setChecked(False)
+    win.chk_keep_in_place.setAccessibleName(tr("add.keep_in_place"))
+    win.chk_keep_in_place.setAccessibleDescription(tr("add.keep_in_place_desc"))
     run_form.addRow("", win.chk_keep_in_place)
 
     # Who runs the game: Steam (Steam mode) or DeckInstall itself (Standalone mode).
     mode_row = QHBoxLayout()
     mode_row.setSpacing(8)
     win.btn_mode_steam = shortcut_target_button(tr("mode.steam"))
+    win.btn_mode_steam.setAccessibleName(tr("mode.steam"))
+    win.btn_mode_steam.setAccessibleDescription(tr("mode.desc_steam"))
     win.btn_mode_standalone = shortcut_target_button(tr("mode.standalone"))
+    win.btn_mode_standalone.setAccessibleName(tr("mode.standalone"))
+    win.btn_mode_standalone.setAccessibleDescription(tr("mode.desc_standalone"))
     win._install_mode_group = QButtonGroup(win)
     win._install_mode_group.setExclusive(True)
     for button in (win.btn_mode_steam, win.btn_mode_standalone):
@@ -294,14 +324,20 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.btn_shortcut_menu = shortcut_check(
         tr("add.shortcut_menu"), _setting_bool(win.settings, SHORTCUT_MENU_KEY, True)
     )
+    win.btn_shortcut_menu.setAccessibleName(tr("add.shortcut_menu"))
+    win.btn_shortcut_menu.setAccessibleDescription(tr("add.shortcuts_label"))
     win.btn_shortcut_desktop = shortcut_check(
         tr("add.shortcut_desktop"), _setting_bool(win.settings, SHORTCUT_DESKTOP_KEY, False)
     )
+    win.btn_shortcut_desktop.setAccessibleName(tr("add.shortcut_desktop"))
+    win.btn_shortcut_desktop.setAccessibleDescription(tr("add.shortcuts_label"))
     for box, key in ((win.btn_shortcut_menu, SHORTCUT_MENU_KEY), (win.btn_shortcut_desktop, SHORTCUT_DESKTOP_KEY)):
         box.toggled.connect(lambda on, k=key: win._remember_shortcut_choice(k, on))
     # Shows where a Steam-mode game goes; follows the mode, never clicked on its own.
     win.btn_shortcut_steam = shortcut_check(tr("add.shortcut_steam"))
     win.btn_shortcut_steam.setEnabled(False)
+    win.btn_shortcut_steam.setAccessibleName(tr("add.shortcut_steam"))
+    win.btn_shortcut_steam.setAccessibleDescription(tr("mode.note_shortcuts_steam"))
     for target_box in (win.btn_shortcut_steam, win.btn_shortcut_menu, win.btn_shortcut_desktop):
         targets_row.addWidget(target_box)
     win.lbl_shortcuts_note = QLabel()
@@ -318,6 +354,8 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.chk_restart = QCheckBox(tr("add.reopen_steam"))
     win.chk_restart.setChecked(True)
     win.chk_restart.setToolTip(tr("add.reopen_steam_tooltip"))
+    win.chk_restart.setAccessibleName(tr("add.reopen_steam"))
+    win.chk_restart.setAccessibleDescription(tr("add.reopen_steam_tooltip"))
     run_form.addRow("", win.chk_restart)
 
     cfg_split.addWidget(form_widget)
@@ -344,6 +382,8 @@ def build_add_page(win: MainWindow) -> QWidget:
     actions_row = FlowLayout(spacing=8)
     win.btn_install = QPushButton(tr("install.btn_install"))
     win.btn_install.setObjectName("primaryBtn")
+    win.btn_install.setAccessibleName(tr("install.btn_install"))
+    win.btn_install.setAccessibleDescription(tr("install.btn_install_desc"))
     win.btn_install.clicked.connect(win._install_selected)
     actions_row.addWidget(win.btn_install)
     win.chk_keep_in_place.toggled.connect(win._update_install_label)
@@ -351,6 +391,8 @@ def build_add_page(win: MainWindow) -> QWidget:
 
     win.btn_remove_existing = QPushButton(tr("add.btn_remove_existing"))
     win.btn_remove_existing.setObjectName("dangerBtn")
+    win.btn_remove_existing.setAccessibleName(tr("add.btn_remove_existing"))
+    win.btn_remove_existing.setAccessibleDescription(tr("add.btn_remove_existing_desc"))
     win.btn_remove_existing.clicked.connect(win._remove_existing_from_add)
     win.btn_remove_existing.setVisible(False)
     actions_row.addWidget(win.btn_remove_existing)
@@ -474,6 +516,8 @@ def build_library_page(win: MainWindow) -> QWidget:
     lib_card, lib_layout, top = section_card(tr("library.shortcuts_title"))
     win.btn_reload = QPushButton(tr("save_sync.btn_refresh"))
     win.btn_reload.setToolTip(tr("library.btn_reload_tip"))
+    win.btn_reload.setAccessibleName(tr("save_sync.btn_refresh"))
+    win.btn_reload.setAccessibleDescription(tr("library.btn_reload_tip"))
     win.btn_reload.clicked.connect(win._refresh_shortcuts)
     top.addWidget(win.btn_reload)
 
@@ -522,6 +566,8 @@ def build_library_page(win: MainWindow) -> QWidget:
         pill = QPushButton(label)
         pill.setObjectName("FilterPill")
         pill.setCheckable(True)
+        pill.setAccessibleName(label)
+        pill.setAccessibleDescription(tr("library.filter_pill_desc", filter=label))
         if key == "all":
             pill.setChecked(True)
         pill.clicked.connect(
@@ -559,9 +605,14 @@ def build_library_page(win: MainWindow) -> QWidget:
 
     win.btn_view_list = QPushButton(tr("library.view_list"))
     win.btn_view_grid = QPushButton(tr("library.view_grid"))
-    for btn, view in ((win.btn_view_list, "list"), (win.btn_view_grid, "grid")):
+    for btn, view, desc in (
+        (win.btn_view_list, "list", tr("library.list_accessible_desc")),
+        (win.btn_view_grid, "grid", tr("library.grid_accessible_desc")),
+    ):
         btn.setObjectName("FilterPill")
         btn.setCheckable(True)
+        btn.setAccessibleName(btn.text())
+        btn.setAccessibleDescription(desc)
         btn.clicked.connect(lambda _=False, v=view: set_view(win, v))
         filter_row.addWidget(btn)
     lib_layout.addLayout(filter_row)
@@ -608,9 +659,12 @@ def build_library_page(win: MainWindow) -> QWidget:
     del_grid_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), win.library_grid)
     del_grid_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
     del_grid_shortcut.activated.connect(win._remove_selected_shortcut)
-    win.shortcuts_list.setAccessibleName(tr("nav.library"))
-    win.library_grid.setAccessibleName(tr("nav.library"))
+    win.shortcuts_list.setAccessibleName(tr("library.list_accessible_name"))
+    win.shortcuts_list.setAccessibleDescription(tr("library.list_accessible_desc"))
+    win.library_grid.setAccessibleName(tr("library.grid_accessible_name"))
+    win.library_grid.setAccessibleDescription(tr("library.grid_accessible_desc"))
     win.library_search_input.setAccessibleName(tr("library.search_placeholder"))
+    win.library_search_input.setAccessibleDescription(tr("library.search_desc"))
     lib_layout.addWidget(grid_widget, 1)
     lib_layout.addWidget(_build_library_loading_state(win), 1)
     lib_layout.addWidget(_build_library_empty_state(win), 1)
@@ -618,6 +672,8 @@ def build_library_page(win: MainWindow) -> QWidget:
 
     win.btn_play_game = QPushButton(tr("library.btn_play"))
     win.btn_play_game.setObjectName("primaryBtn")
+    win.btn_play_game.setAccessibleName(tr("library.btn_play"))
+    win.btn_play_game.setAccessibleDescription(tr("library.btn_play_desc"))
     win.btn_play_game.clicked.connect(win._play_selected_game)
 
 
@@ -626,6 +682,8 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.act_ext_import_saves = QAction(tr("library.btn_ext_import_saves"), win)
     win.act_ext_import_saves.triggered.connect(win._external_import_saves)
     win.btn_configure_game = QPushButton(tr("library.btn_configure_game"))
+    win.btn_configure_game.setAccessibleName(tr("library.btn_configure_game"))
+    win.btn_configure_game.setAccessibleDescription(tr("library.btn_configure_desc"))
     win.btn_configure_game.clicked.connect(win._open_configure_game_dialog)
     find_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Find), win)
     find_shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
@@ -648,21 +706,40 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.act_bulk_optiscaler.triggered.connect(win._open_bulk_optiscaler)
     from .ui_library_art import fetch_missing_art, fetch_selected_art
 
+    win.lbl_library_details = QLabel()
+    win.lbl_library_details.setObjectName("MutedText")
+    win.lbl_library_details.setWordWrap(True)
+    win.lbl_library_details.setVisible(False)
+    win.lbl_library_details.setAccessibleName(tr("library.details_accessible_name"))
+    lib_layout.addWidget(win.lbl_library_details)
+
     win.act_game_art.triggered.connect(lambda: fetch_selected_art(win))
-    footer = FlowLayout(spacing=8)
+    footer = QHBoxLayout()
+    footer.setSpacing(8)
     lib_layout.addLayout(footer)
     footer.addWidget(win.btn_play_game)
     footer.addWidget(win.btn_configure_game)
+    action_descs = {
+        win.act_favorite: tr("library.btn_favorite_desc"),
+        win.act_game_art: tr("art.btn_selected_desc"),
+        win.act_move_game: tr("library.btn_move_disk_desc"),
+        win.act_ext_to_steam: tr("library.btn_ext_to_steam_desc"),
+        win.act_ext_import_saves: tr("library.btn_ext_import_saves_desc"),
+        win.act_remove_game: tr("library.btn_uninstall_desc"),
+    }
     win.game_action_buttons = {}
     for action in (
         win.act_favorite, win.act_game_art, win.act_move_game,
         win.act_ext_to_steam, win.act_ext_import_saves, win.act_remove_game,
     ):
         btn = action_button(action, "dangerBtn" if action is win.act_remove_game else "")
+        btn.setAccessibleDescription(action_descs[action])
         footer.addWidget(btn)
         win.game_action_buttons[action] = btn
-    win.shortcuts_list.setMinimumHeight(420)
-    win.library_grid.setMinimumHeight(420)
+    footer.addStretch(1)
+    win.shortcuts_list.setVisible(False)
+    win.shortcuts_list.setMinimumHeight(160)
+    win.library_grid.setMinimumHeight(160)
 
     # 2. Every game at once (games are added on the Install tab).
     all_card, all_layout, _all_top = section_card(tr("library.section_all"))
@@ -687,6 +764,7 @@ def action_button(action: QAction, object_name: str = "") -> QPushButton:
 
     def sync() -> None:
         btn.setText(action.text())
+        btn.setAccessibleName(action.text().replace("&", ""))
         btn.setToolTip(action.toolTip() if action.toolTip() != action.text().replace("&", "") else "")
         btn.setEnabled(action.isEnabled())
         btn.setCheckable(action.isCheckable())
