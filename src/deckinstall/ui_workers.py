@@ -612,7 +612,7 @@ class WinetricksWorker(QThread):
 
 
 class RunExeInPrefixWorker(QThread):
-    """Background worker to execute an .exe/.msi inside a Wine/Proton prefix."""
+    """Run an interactive .exe/.msi in a prefix, with cancellation and no inactivity timeout."""
 
     status = Signal(str)
     finished_ok = Signal()
@@ -634,7 +634,10 @@ class RunExeInPrefixWorker(QThread):
     def run(self) -> None:
         try:
             self.status.emit(tr("run_exe.running", exe=self.exe_path.name))
-            kwargs: dict[str, Any] = {"proton_path": self.proton_dir}
+            kwargs: dict[str, Any] = {
+                "proton_path": self.proton_dir,
+                "cancel_flag": self.isInterruptionRequested,
+            }
             if not self.allow_download:
                 kwargs["allow_download"] = False
             rc = run_exe_in_prefix(

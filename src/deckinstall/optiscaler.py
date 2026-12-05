@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
@@ -14,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from .fsutil import atomic_copy_file, atomic_write_text, prune_empty_parents
+from .fsutil import atomic_copy_file, atomic_write_text, file_sha256, prune_empty_parents
 from .gameinfo import is_unreal_binary_name, safe_scan_root
 from .runtime_manager import ProgressCb, _load_versions, ensure_optiscaler, get_optiscaler_dir
 from .scanner import detect_exe_kind, detect_pe_arch
@@ -500,14 +499,6 @@ def _read_state_manifest(exe_dir: Path) -> OptiScalerState | None:
     )
 
 
-def _file_sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 _OPTISCALER_HASHED_SUFFIXES = (".dll", ".asi", ".so", ".exe")
 
 
@@ -521,7 +512,7 @@ def _write_state_manifest(state: OptiScalerState) -> None:
             rel = _serialize_manifest_path(exe_dir, p)
             if rel not in hashes and p.is_file() and not p.is_symlink():
                 try:
-                    hashes[rel] = _file_sha256(p)
+                    hashes[rel] = file_sha256(p)
                 except OSError:
                     pass
     manifest_data = {
@@ -1082,7 +1073,7 @@ def _remove_state_files(
             expected_hash = state.installed_hashes.get(rel)
             if expected_hash and installed.is_file() and not installed.is_symlink():
                 try:
-                    if _file_sha256(installed) != expected_hash:
+                    if file_sha256(installed) != expected_hash:
                         logging.warning(
                             "Preserving %s during OptiScaler removal: file changed since install",
                             installed,

@@ -993,7 +993,8 @@ def test_run_exe_in_prefix_worker_fails_on_nonzero_and_steam_fallback(
     (umu_dir / "umu-run").write_text("#!/bin/sh\n", encoding="utf-8")
     with (
         mock.patch("deckinstall.steam_paths.find_steam_root", return_value=steam_root),
-        mock.patch.object(rm.subprocess, "run", return_value=SimpleNamespace(returncode=2)) as m_sub,
+        mock.patch.object(rm.subprocess, "Popen") as m_sub,
+        mock.patch.object(rm, "drain_stream_lines", return_value=2),
     ):
         rc = rm.run_exe_in_prefix(exe, pfx, allow_download=False)
     assert rc == 2
@@ -1044,7 +1045,7 @@ class TestRuntimeRegressions(unittest.TestCase):
             self.assertFalse(is_win32_prefix(win64_pfx))
             self.assertFalse(is_win32_prefix(missing_pfx))
 
-    def test_run_exe_in_prefix_invokes_umu_and_subprocess_run(self) -> None:
+    def test_run_exe_in_prefix_invokes_umu_and_popen(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             game_dir = root / "game"
@@ -1055,11 +1056,10 @@ class TestRuntimeRegressions(unittest.TestCase):
             proton_dir = root / "GE-Proton10-25"
             proton_dir.mkdir()
             fake_umu = Path("/usr/bin/umu-run")
-            fake_proc = mock.Mock(returncode=42)
-
             with (
                 mock.patch("deckinstall.runtime_manager.ensure_umu_run", return_value=fake_umu) as mock_umu,
-                mock.patch("deckinstall.runtime_manager.subprocess.run", return_value=fake_proc) as mock_run,
+                mock.patch.object(rm.subprocess, "Popen") as mock_run,
+                mock.patch.object(rm, "drain_stream_lines", return_value=42) as drain,
             ):
                 rc = run_exe_in_prefix(
                     exe_path=exe_path,
@@ -1076,7 +1076,114 @@ class TestRuntimeRegressions(unittest.TestCase):
             call_args, call_kwargs = mock_run.call_args
             self.assertEqual(call_args[0], [str(fake_umu), str(exe_path)])
             self.assertEqual(call_kwargs["cwd"], str(game_dir))
-            self.assertFalse(call_kwargs["check"])
+            self.assertTrue(call_kwargs["start_new_session"])
+            self.assertEqual(call_kwargs["stdin"], subprocess.DEVNULL)
+            self.assertIs(drain.call_args.args[0], mock_run.return_value)
             self.assertEqual(call_kwargs["env"]["WINEPREFIX"], str(prefix_dir))
             self.assertEqual(call_kwargs["env"]["PROTONPATH"], str(proton_dir))
             self.assertEqual(call_kwargs["env"]["GAMEID"], "umu-1234")
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_run_exe_in_prefix_stops_process_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancel: bool,
+) -> None:
+    umu = tmp_path / "umu-run"
+    umu.write_text("#!/bin/sh\nsleep 2 &\nprintf '%s' \"$!\" > child.pid\nwait\n")
+    umu.chmod(0o755)
+    monkeypatch.setattr(rm, "ensure_umu_run", lambda: umu)
+    child_pid = tmp_path / "child.pid"
+
+    def child_started() -> bool:
+        return child_pid.is_file() and bool(child_pid.read_text())
+
+    with pytest.raises(RuntimeError, match="cancelled" if cancel else "inactivity timeout"):
+        rm.run_exe_in_prefix(
+            tmp_path / "setup.exe", tmp_path / "pfx", tmp_path / "proton",
+            cancel_flag=child_started if cancel else None,
+            idle_timeout=None if cancel else 0.5,
+        )
+
+    child_stat = Path("/proc") / child_pid.read_text() / "stat"
+    deadline = time.monotonic() + 0.5
+    while time.monotonic() < deadline:
+        try:
+            if child_stat.read_text().split(") ", 1)[1].split()[0] == "Z":
+                break
+        except FileNotFoundError:
+            break
+        time.sleep(0.01)
+    else:
+        pytest.fail("The executable's child is still running")
+
+
+def test_run_exe_in_prefix_output_resets_idle_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    umu = tmp_path / "umu-run"
+    umu.write_text("#!/bin/sh\nfor i in 1 2 3 4 5; do printf .; sleep 0.2; done\nexit 7\n")
+    umu.chmod(0o755)
+    monkeypatch.setattr(rm, "ensure_umu_run", lambda: umu)
+
+    with caplog.at_level("DEBUG"):
+        assert rm.run_exe_in_prefix(
+            tmp_path / "setup.exe", tmp_path / "pfx", tmp_path / "proton", idle_timeout=0.75,
+        ) == 7
+    assert "....." in caplog.messages
+
+
+def test_github_cache_write_prunes_old_and_excess_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    cache = rm.github_cache_dir()
+    cache.mkdir(parents=True)
+    now = time.time()
+    expired = rm._github_cache_file("https://api.github.com/repos/test/expired")
+    expired.touch()
+    old_time = now - 31 * 24 * 60 * 60
+    os.utime(expired, (old_time, old_time))
+    url = "https://api.github.com/repos/test/new"
+
+    rm._write_github_cache(url, '"etag"', {})
+    assert not expired.exists()
+
+    files = []
+    for i in range(205):
+        path = rm._github_cache_file(f"https://api.github.com/repos/test/{i}")
+        path.write_text("{}")
+        future = now + 600 + i
+        os.utime(path, (future, future))
+        files.append(path)
+    unrelated = cache / "notes.txt"
+    unrelated.touch()
+
+    rm._write_github_cache(url, '"etag"', {"tag_name": "new"})
+
+    assert set(cache.glob("*.json")) == {*files[-199:], rm._github_cache_file(url)}
+    assert unrelated.exists()
+    assert rm._read_github_cache(url) == {"url": url, "etag": '"etag"', "body": {"tag_name": "new"}}
+
+
+def test_github_cache_revalidation_refreshes_mtime_without_rewriting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    url = "https://api.github.com/repos/test/keep"
+    body = {"tag_name": "cached"}
+    rm._write_github_cache(url, '"same"', body)
+    target = rm._github_cache_file(url)
+    old_time = time.time() - 31 * 24 * 60 * 60
+    os.utime(target, (old_time, old_time))
+    original = target.stat()
+    request = mock.MagicMock()
+    request.return_value.__enter__.return_value.status_code = 304
+    monkeypatch.setattr(rm, "_request_github_with_validated_redirects", request)
+
+    assert rm._fetch_json(url) == body
+    assert request.call_args.kwargs["headers"]["If-None-Match"] == '"same"'
+    refreshed = target.stat()
+    assert refreshed.st_mtime > original.st_mtime
+    assert refreshed.st_ino == original.st_ino
+    rm._write_github_cache("https://api.github.com/repos/test/other", '"new"', {})
+    assert target.exists()

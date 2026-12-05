@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import csv
+import hashlib
 import io
 import logging
 import os
@@ -31,7 +32,9 @@ from pathlib import Path
 
 from .fsutil import atomic_write_text
 
-PROTONFIXES_URL = "https://codeload.github.com/Open-Wine-Components/umu-protonfixes/tar.gz/refs/heads/master"
+PROTONFIXES_URL = "https://codeload.github.com/Open-Wine-Components/umu-protonfixes/tar.gz"
+PROTONFIXES_COMMIT = "53c907fdb1faa294fbe6be1606a4539e88a85e5a"
+PROTONFIXES_SHA256 = "883428132e365dcaabafdd66173985b02ac1e56166987a1086e177a222117e27"
 PROTONFIXES_MAX_AGE_S = 7 * 24 * 3600
 _MAX_ARCHIVE_BYTES = 8 << 20
 _ARCHIVE_MEMBER = re.compile(r"^[^/]+/(gamefixes-[a-z]+/[A-Za-z0-9_.-]+\.py|umu-database\.csv)$")
@@ -134,24 +137,32 @@ _ALLOWED_PROTONFIXES_HOSTS = frozenset({
 
 def refresh_protonfixes(
     cache: Path | None = None,
-    url: str = PROTONFIXES_URL,
+    url: str | None = None,
     opener: Callable[..., object] = urllib.request.urlopen,
     now: float | None = None,
 ) -> Path | None:
     """Download the protonfixes archive when the cached copy is older than a week; return the
-    folder (the old copy when the download fails, None when there is none)."""
+    folder (the last verified copy for the same pin when the download fails)."""
     from .fsutil import file_lock
 
+    if "PIN_ME" in (PROTONFIXES_COMMIT, PROTONFIXES_SHA256):
+        logging.info("protonfixes download skipped: commit and SHA-256 must be pinned")
+        return None
+    url = url or f"{PROTONFIXES_URL}/{PROTONFIXES_COMMIT}"
     cache = cache or protonfixes_cache_dir()
-    stamp = cache / ".fetched"
-    try:
-        fresh = (now or time.time()) - float(stamp.read_text().strip()) < PROTONFIXES_MAX_AGE_S
-    except (OSError, ValueError):
-        fresh = False
-    if fresh and (cache / "gamefixes-steam").is_dir():
-        return cache
+    fetched_at = time.time() if now is None else now
+    pin = f"{PROTONFIXES_COMMIT} {PROTONFIXES_SHA256}"
     cache.parent.mkdir(parents=True, exist_ok=True)
     with file_lock(cache.with_name(cache.name + ".lock")):
+        verified_cache = False
+        try:
+            timestamp, cached_pin = (cache / ".fetched").read_text().splitlines()
+            age = fetched_at - float(timestamp)
+            verified_cache = cached_pin == pin and (cache / "gamefixes-steam").is_dir()
+            if verified_cache and age < PROTONFIXES_MAX_AGE_S:
+                return cache
+        except (OSError, ValueError):
+            pass
         staging: Path | None = None
         backup: Path | None = None
         try:
@@ -180,6 +191,8 @@ def refresh_protonfixes(
                     data = response.read(_MAX_ARCHIVE_BYTES + 1)
                 if len(data) > _MAX_ARCHIVE_BYTES:
                     raise ValueError("protonfixes archive too large")
+            if hashlib.sha256(data).hexdigest() != PROTONFIXES_SHA256:
+                raise ValueError("protonfixes archive SHA-256 mismatch")
             staging = cache.with_name(f"{cache.name}.new.{os.getpid()}")
             shutil.rmtree(staging, ignore_errors=True)
             extracted_bytes = 0
@@ -201,7 +214,7 @@ def refresh_protonfixes(
                         target.write_bytes(content)
             if not (staging / "gamefixes-steam").is_dir():
                 raise ValueError("unexpected protonfixes archive")
-            atomic_write_text(staging / ".fetched", str(now or time.time()))
+            atomic_write_text(staging / ".fetched", f"{fetched_at}\n{pin}\n")
             if cache.exists():
                 backup = cache.with_name(f"{cache.name}.old.{os.getpid()}")
                 shutil.rmtree(backup, ignore_errors=True)
@@ -215,11 +228,12 @@ def refresh_protonfixes(
                 raise
             if backup is not None:
                 shutil.rmtree(backup, ignore_errors=True)
+            return cache
         except Exception as exc:  # offline, GitHub down, a changed layout: keep what we have
             logging.info("protonfixes not refreshed: %s", exc)
             if staging is not None:
                 shutil.rmtree(staging, ignore_errors=True)
-    return cache if (cache / "gamefixes-steam").is_dir() else None
+    return cache if verified_cache else None
 
 
 def umu_id_for(root: Path, store: str, codename: str) -> str:

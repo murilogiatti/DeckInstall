@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from threading import Event
 from time import monotonic
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 from PySide6.QtCore import QSettings, Qt, QTimer
@@ -191,7 +191,7 @@ def test_game_tools_run_exe_uses_active_parent(
 
     _modal(lambda: configure_game_dialog.open_configure_game_dialog(window),
            [run_exe, wait_for_run])
-    runner.assert_called_once_with(game.exe_path, game.prefix_dir, proton_path=None)
+    runner.assert_called_once_with(game.exe_path, game.prefix_dir, proton_path=None, cancel_flag=ANY)
 
 
 def test_launch_presets_applies_checkbox_with_real_dialog(

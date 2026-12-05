@@ -27,7 +27,7 @@ from typing import Any
 import vdf
 
 from .extractor import check_disk_space
-from .fsutil import atomic_write_bytes, file_identity, file_sha256, needs_zip64, open_regular_fd
+from .fsutil import atomic_write_bytes, atomic_write_text, file_identity, file_sha256, needs_zip64, open_regular_fd
 from .fsutil import file_lock as _file_lock
 from .library import NON_UNIX_FS, fs_type_of
 from .manifest import read_manifest_fields
@@ -187,16 +187,6 @@ def _entry_appid_u32(item: dict) -> int | None:
 def _quote_path(path: str) -> str:
     stripped = path.strip().strip('"')
     return f'"{stripped}"'
-
-
-def _atomic_write_bytes(path: Path, data: bytes) -> None:
-    """Atomically write bytes to path."""
-    atomic_write_bytes(path, data)
-
-
-def _atomic_write_text(path: Path, text: str) -> None:
-    """Write UTF-8 text to a temp file in the same directory and atomically replace target."""
-    _atomic_write_bytes(path, text.encode("utf-8"))
 
 
 def _backup_file(path: Path, keep: int = 5, backup_dir: Path | None = None) -> Path | None:
@@ -593,7 +583,7 @@ def add_or_update_shortcut(
         }
         filtered.append(new_entry)
         data["shortcuts"] = {str(i): entry for i, entry in enumerate(filtered)}
-        _atomic_write_bytes(paths.shortcuts_vdf, vdf.binary_dumps(data))
+        atomic_write_bytes(paths.shortcuts_vdf, vdf.binary_dumps(data))
 
         if enable_proton:
             proton_by_appid = get_compat_tool_map(paths.config_vdf)
@@ -616,7 +606,7 @@ def add_or_update_shortcut(
                     )
                 except Exception:
                     if existed_before and raw_before is not None:
-                        _atomic_write_bytes(paths.shortcuts_vdf, raw_before)
+                        atomic_write_bytes(paths.shortcuts_vdf, raw_before)
                     else:
                         paths.shortcuts_vdf.unlink(missing_ok=True)
                     raise
@@ -727,7 +717,7 @@ def update_shortcut_launch_options(
         if not updated:
             return False
         _backup_file(paths.shortcuts_vdf)
-        _atomic_write_bytes(paths.shortcuts_vdf, vdf.binary_dumps(data))
+        atomic_write_bytes(paths.shortcuts_vdf, vdf.binary_dumps(data))
         return True
 
 
@@ -770,7 +760,7 @@ def update_shortcut_paths(
         item[exe_key] = _quote_path(str(exe_path))
         item[start_key] = _quote_path(str(start_dir))
         _backup_file(paths.shortcuts_vdf)
-        _atomic_write_bytes(paths.shortcuts_vdf, vdf.binary_dumps(data))
+        atomic_write_bytes(paths.shortcuts_vdf, vdf.binary_dumps(data))
         return True
 
 
@@ -813,12 +803,12 @@ def remove_shortcut(paths: SteamPaths, appid_u32: int) -> bool:
         if not removed:
             return False
         data["shortcuts"] = {str(i): entry for i, entry in enumerate(kept)}
-        _atomic_write_bytes(paths.shortcuts_vdf, vdf.binary_dumps(data))
+        atomic_write_bytes(paths.shortcuts_vdf, vdf.binary_dumps(data))
         try:
             if _other_steam_user_has_shortcut(paths, appid_u32) is False:
                 remove_compat_tool(paths.config_vdf, appid_u32)
         except Exception:
-            _atomic_write_bytes(paths.shortcuts_vdf, old_shortcuts_bytes)
+            atomic_write_bytes(paths.shortcuts_vdf, old_shortcuts_bytes)
             raise
         return True
 
@@ -837,7 +827,7 @@ def _load_vdf_mapping(config_vdf: Path) -> Any:
 
 def _dump_vdf_mapping(config_vdf: Path, data: Any) -> None:
     dumped = vdf.dumps(data, pretty=True)
-    _atomic_write_bytes(config_vdf, dumped.encode("utf-8", errors="surrogateescape"))
+    atomic_write_bytes(config_vdf, dumped.encode("utf-8", errors="surrogateescape"))
 
 
 def _get_vdf_section(mapping: Any, key: str) -> Any | None:
@@ -2659,7 +2649,7 @@ def sync_prefix_symlinks(
         created += 1
 
     try:
-        _atomic_write_text(
+        atomic_write_text(
             manifest_file,
             json.dumps(sorted(managed_now), indent=2, ensure_ascii=False),
         )
