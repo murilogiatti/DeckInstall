@@ -14,6 +14,7 @@ from PySide6.QtCore import QThread, Signal
 from . import classify
 from . import runtime_manager as _rm
 from .app_updater import (
+    AppUpdateCancelledError,
     AppUpdateInfo,
     download_and_replace_appimage,
 )
@@ -28,6 +29,7 @@ from .extractor import (
     run_windows_installer,
     sanitize_folder_name,
 )
+from .fsutil import CopyCancelledError
 from .i18n import tr
 from .library import Library
 from .runtime_manager import (
@@ -165,6 +167,7 @@ class ExtractWorker(QThread):
 class SteamSearchWorker(QThread):
     """Background worker for Steam Store search."""
 
+    read_only = True
     results = Signal(int, list)
     failed = Signal(int, str)
 
@@ -183,6 +186,7 @@ class SteamSearchWorker(QThread):
 class PreviewWorker(QThread):
     """Background worker to fetch a Steam header preview image."""
 
+    read_only = True
     loaded = Signal(int, bytes)
     failed = Signal(int)
 
@@ -235,13 +239,24 @@ class SteamOpWorker(QThread):
         fn: Callable[[], object],
         need_steam_closed: bool = False,
         restart_if_was_running: bool = True,
+        *,
+        op_name: str = "",
     ) -> None:
         super().__init__()
         self.fn = fn
         self.need_steam_closed = need_steam_closed
         self.restart_if_was_running = restart_if_was_running
+        self.op_name = op_name
         self.closed_steam = False  # True once this worker shut Steam down (the window may offer a restart)
         self.restart_failed = False
+        self._cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+        self.requestInterruption()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set() or self.isInterruptionRequested()
 
     def run(self) -> None:
         try:
@@ -455,19 +470,31 @@ class AppUpdateDownloadWorker(QThread):
 
     progress = Signal(int)
     finished_ok = Signal(Path)
+    cancelled = Signal()
     failed = Signal(str)
 
     def __init__(self, info: AppUpdateInfo) -> None:
         super().__init__()
         self.info = info
+        self._cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+        self.requestInterruption()
+
+    def _is_cancelled(self) -> bool:
+        return self._cancel_event.is_set() or self.isInterruptionRequested()
 
     def run(self) -> None:
         try:
             updated_path = download_and_replace_appimage(
                 self.info,
                 progress_cb=self.progress.emit,
+                cancel_cb=self._is_cancelled,
             )
             self.finished_ok.emit(updated_path)
+        except AppUpdateCancelledError:
+            self.cancelled.emit()
         except Exception as exc:
             self.failed.emit(_format_worker_error(exc))
 
@@ -476,7 +503,9 @@ class StandaloneInstallWorker(QThread):
     """Background worker to prepare runtimes and install a game in standalone mode."""
 
     status = Signal(str)
+    progress = Signal(int)  # -1 = indeterminate, 0..100 = determinate copy progress
     finished_ok = Signal(object, str)
+    cancelled = Signal()
     failed = Signal(str)
 
     def __init__(
@@ -511,17 +540,34 @@ class StandaloneInstallWorker(QThread):
         self.single_exe_only = single_exe_only
         self.prepare_standalone_runtime = prepare_standalone_runtime
         self.proton_name = proton_name
+        self._cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+        self.requestInterruption()
+
+    def _is_cancelled(self) -> bool:
+        return self._cancel_event.is_set() or self.isInterruptionRequested()
 
     def run(self) -> None:
         try:
             if is_native_linux_exe(self.exe_path):
                 raise RuntimeError(tr("install.native_not_supported"))
+            if self._is_cancelled():
+                raise CopyCancelledError("Installation cancelled")
             if self.prepare_standalone_runtime:
+                self.progress.emit(-1)
                 self.status.emit(tr("add.preparing_runtime"))
                 ensure_umu_run(progress_cb=lambda msg, _pct: self.status.emit(msg))
+                if self._is_cancelled():
+                    raise CopyCancelledError("Installation cancelled")
                 # Best effort: GAMEID/STORE lookups (protonfixes) need the umu-database.
                 _rm.ensure_umu_database(timeout=15)
+                if self._is_cancelled():
+                    raise CopyCancelledError("Installation cancelled")
                 ensure_umu_proton(progress_cb=lambda msg, _pct: self.status.emit(msg))
+                if self._is_cancelled():
+                    raise CopyCancelledError("Installation cancelled")
 
             if self.game_dir is not None:
                 game_dir = self.game_dir
@@ -534,6 +580,16 @@ class StandaloneInstallWorker(QThread):
                     game_dir = self.exe_path.parent
                     if not self.keep_in_place:
                         single_exe_only = True
+
+            last_pct = -1
+
+            def _on_copy_progress(copied: int, total: int) -> None:
+                nonlocal last_pct
+                if total > 0:
+                    pct = min(100, int(copied * 100 / total))
+                    if pct != last_pct:
+                        last_pct = pct
+                        self.progress.emit(pct)
 
             game = install_standalone_game(
                 game_name=self.app_name,
@@ -550,9 +606,13 @@ class StandaloneInstallWorker(QThread):
                 single_exe_only=single_exe_only,
                 source={"kind": "folder", "origin": str(game_dir)},
                 library=self.library,
+                progress_cb=_on_copy_progress,
+                cancel_cb=self._is_cancelled,
             )
             bwrap_warn = check_ubuntu_bwrap_userns() or ""
             self.finished_ok.emit(game, bwrap_warn)
+        except CopyCancelledError:
+            self.cancelled.emit()
         except Exception as exc:
             self.failed.emit(_format_worker_error(exc))
 

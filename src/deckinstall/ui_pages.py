@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QTableWidget,
+    QTableWidgetItem,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -155,7 +156,7 @@ def build_add_page(win: MainWindow) -> QWidget:
     scan_row.addWidget(win.btn_adopt_games)
     list_layout.addLayout(scan_row)
 
-    win.games_list = QTableWidget(0, 2)
+    win.games_list = QTableWidget(1, 2)
     win.games_list.setHorizontalHeaderLabels(
         [tr("add.detected_name_column"), tr("add.detected_folder_column")]
     )
@@ -164,6 +165,10 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.games_list.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
     win.games_list.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     win.games_list.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+    win.games_list.setSpan(0, 0, 1, 2)
+    games_loading = QTableWidgetItem(tr("library.loading"))
+    games_loading.setFlags(Qt.ItemFlag.ItemIsEnabled)
+    win.games_list.setItem(0, 0, games_loading)
     win.games_list.setSortingEnabled(True)
     win.games_list.horizontalHeader().setSectionResizeMode(
         0, QHeaderView.ResizeMode.ResizeToContents
@@ -362,6 +367,21 @@ def _page_install() -> int:
     from .ui import PAGE_INSTALL  # ui imports this module
 
     return PAGE_INSTALL
+
+
+def _build_library_loading_state(win: MainWindow) -> QWidget:
+    """Shown while the initial library scan is running."""
+    box = QWidget()
+    box.setObjectName("LibraryLoadingState")
+    lay = QVBoxLayout(box)
+    lay.addStretch(1)
+    lbl = QLabel(tr("library.loading"))
+    lbl.setObjectName("MutedText")
+    lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    lay.addWidget(lbl)
+    lay.addStretch(1)
+    win.library_loading_state = box
+    return box
 
 
 def _build_library_empty_state(win: MainWindow) -> QWidget:
@@ -577,7 +597,7 @@ def build_library_page(win: MainWindow) -> QWidget:
         lambda *_args: QTimer.singleShot(0, win, win._filter_library_list)
     )
     win.shortcuts_list.currentCellChanged.connect(lambda *_args: win._update_library_action_states())
-    win.shortcuts_list.cellDoubleClicked.connect(lambda *_args: win._open_configure_game_dialog())
+    win.shortcuts_list.activated.connect(lambda *_args: win._open_configure_game_dialog())
     del_shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Delete), win.shortcuts_list)
     del_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
     del_shortcut.activated.connect(win._remove_selected_shortcut)
@@ -592,6 +612,7 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.library_grid.setAccessibleName(tr("nav.library"))
     win.library_search_input.setAccessibleName(tr("library.search_placeholder"))
     lib_layout.addWidget(grid_widget, 1)
+    lib_layout.addWidget(_build_library_loading_state(win), 1)
     lib_layout.addWidget(_build_library_empty_state(win), 1)
     lib_layout.addWidget(_build_library_no_results_state(win), 1)
 

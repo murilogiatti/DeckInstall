@@ -12,7 +12,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,6 +29,7 @@ from .fsutil import (
     desktop_exec_tokens,
     is_within,
     move_dir_safely,
+    move_file_safely,
     prune_empty_parents,
     remove_path_or_tree,
     sanitize_dir_name,
@@ -1561,6 +1562,8 @@ def install_standalone_game(
     source: dict[str, Any] | None = None,
     library: Library | None = None,
     uid: str = "",
+    progress_cb: Callable[[int, int], None] | None = None,
+    cancel_cb: Callable[[], bool] | None = None,
 ) -> StandaloneGame:
     """Standardize a game in ~/Games/<name>/ (or keep in place), create launch.sh + .desktop + manifest.
 
@@ -1621,7 +1624,12 @@ def install_standalone_game(
                 target_game_dir.mkdir(parents=True, exist_ok=True)
                 target_exe_path = target_game_dir / exe_path.name
                 if src_exe != target_exe_path.resolve():
-                    shutil.move(str(exe_path), str(target_exe_path))
+                    move_file_safely(
+                        exe_path,
+                        target_exe_path,
+                        progress_cb=progress_cb,
+                        cancel_cb=cancel_cb,
+                    )
             elif target_game_dir.resolve() != src_dir:
                 if _is_protected_dir(src_dir):
                     raise ValueError(
@@ -1633,7 +1641,12 @@ def install_standalone_game(
                     rel_exe = Path(src_exe.name)
                 if src_dir.stat().st_dev != games_dir.stat().st_dev:
                     check_disk_space(games_dir, estimate_dir_size(src_dir))
-                move_dir_safely(game_dir, target_game_dir)
+                move_dir_safely(
+                    game_dir,
+                    target_game_dir,
+                    progress_cb=progress_cb,
+                    cancel_cb=cancel_cb,
+                )
                 target_exe_path = target_game_dir / rel_exe
             else:
                 target_exe_path = exe_path

@@ -12,7 +12,7 @@ import shutil
 import stat
 import tempfile
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -332,14 +332,83 @@ def prune_empty_parents(path: Path, roots: list[Path]) -> None:
         parent = parent.parent
 
 
-def _copytree_portable(src: Path, dst: Path) -> None:
+class CopyCancelledError(InterruptedError):
+    """Raised when a cross-device directory copy is cancelled by the user."""
+
+
+_COPY_CHUNK_BYTES = 1024 * 1024
+
+
+def _dir_regular_bytes(src: Path) -> int:
+    total = 0
+    for root_s, _dirs_s, files_s in os.walk(src, followlinks=False):
+        root_p = Path(root_s)
+        for name in files_s:
+            fp = root_p / name
+            try:
+                if not fp.is_symlink():
+                    total += fp.lstat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def _make_copy_fn(
+    total_bytes: int,
+    progress_cb: Callable[[int, int], None] | None,
+    cancel_cb: Callable[[], bool] | None,
+    *,
+    with_stat: bool,
+) -> Callable[[str | os.PathLike[str], str | os.PathLike[str]], None]:
+    copied = 0
+
+    def _copy_file(src_f: str | os.PathLike[str], dst_f: str | os.PathLike[str]) -> None:
+        nonlocal copied
+        if cancel_cb is not None and cancel_cb():
+            raise CopyCancelledError("Copy cancelled")
+        st = os.lstat(src_f)
+        if stat.S_ISLNK(st.st_mode):
+            os.symlink(os.readlink(src_f), dst_f)
+            return
+        if not stat.S_ISREG(st.st_mode):
+            logging.warning("Skipping special file during copy: %s", src_f)
+            return
+        with open(src_f, "rb") as fin, open(dst_f, "wb") as fout:
+            while True:
+                if cancel_cb is not None and cancel_cb():
+                    raise CopyCancelledError("Copy cancelled")
+                buf = fin.read(_COPY_CHUNK_BYTES)
+                if not buf:
+                    break
+                fout.write(buf)
+                copied += len(buf)
+                if progress_cb is not None:
+                    progress_cb(copied, total_bytes)
+        if with_stat:
+            shutil.copystat(src_f, dst_f, follow_symlinks=True)
+
+    return _copy_file
+
+
+def _copytree_portable(
+    src: Path,
+    dst: Path,
+    *,
+    copy_fn: Callable[[str | os.PathLike[str], str | os.PathLike[str]], None] | None = None,
+    cancel_cb: Callable[[], bool] | None = None,
+) -> None:
     """Copy a directory tree cross-device, tolerating non-Unix chmod/copystat/symlink limits."""
     src_resolved = src.resolve()
     visited: set[Path] = {src_resolved}
+    do_copy = copy_fn or shutil.copyfile
 
     def _copy_dir(cur_src: Path, cur_dst: Path) -> None:
+        if cancel_cb is not None and cancel_cb():
+            raise CopyCancelledError("Copy cancelled")
         cur_dst.mkdir(parents=True, exist_ok=True)
         for item in cur_src.iterdir():
+            if cancel_cb is not None and cancel_cb():
+                raise CopyCancelledError("Copy cancelled")
             target = cur_dst / item.name
             if item.is_symlink():
                 try:
@@ -356,7 +425,7 @@ def _copytree_portable(src: Path, dst: Path) -> None:
                         logging.warning("Skipping external/cyclic symlink %s on non-Unix filesystem", item)
                         continue
                     if resolved.is_file():
-                        shutil.copyfile(resolved, target)
+                        do_copy(resolved, target)
                         _safe_copystat(resolved, target, follow_symlinks=True)
                     elif resolved.is_dir():
                         visited.add(resolved)
@@ -377,9 +446,11 @@ def _copytree_portable(src: Path, dst: Path) -> None:
                 finally:
                     visited.discard(r_dir)
                 _safe_copystat(item, target, follow_symlinks=False)
-            elif item.is_file():
-                shutil.copyfile(item, target)
+            elif stat.S_ISREG(item.lstat().st_mode):
+                do_copy(item, target)
                 _safe_copystat(item, target, follow_symlinks=False)
+            else:
+                logging.warning("Skipping special file during copy: %s", item)
         _safe_copystat(cur_src, cur_dst, follow_symlinks=False)
 
     _copy_dir(src, dst)
@@ -406,7 +477,14 @@ def sync_filesystem(path: Path) -> None:
         os.close(fd)
 
 
-def move_dir_safely(src: Path, dst: Path) -> None:
+def move_dir_safely(
+    src: Path,
+    dst: Path,
+    *,
+    progress_cb: Callable[[int, int], None] | None = None,
+    cancel_cb: Callable[[], bool] | None = None,
+    total_bytes: int | None = None,
+) -> None:
     """Move a directory without ever leaving the only full copy at risk.
 
     Same filesystem: atomic rename. Across filesystems: copy everything first, publish
@@ -415,6 +493,8 @@ def move_dir_safely(src: Path, dst: Path) -> None:
     the source is only logged: the destination is already complete, so leftovers are
     preferable to data loss.
     """
+    if cancel_cb is not None and cancel_cb():
+        raise CopyCancelledError("Copy cancelled")
     try:
         os.rename(src, dst)
         return
@@ -424,13 +504,35 @@ def move_dir_safely(src: Path, dst: Path) -> None:
     stage_dir = Path(tempfile.mkdtemp(prefix=".deckinstall-move-", dir=dst.parent))
     try:
         staged = stage_dir / "tree"
+        use_chunked = progress_cb is not None or cancel_cb is not None
+        expected_bytes = (
+            total_bytes
+            if total_bytes is not None
+            else (_dir_regular_bytes(src) if progress_cb is not None else 0)
+        )
+        if progress_cb is not None:
+            progress_cb(0, expected_bytes)
         try:
-            shutil.copytree(src, staged, symlinks=True)
+            if use_chunked:
+                copy_with_stat = _make_copy_fn(expected_bytes, progress_cb, cancel_cb, with_stat=True)
+                shutil.copytree(src, staged, symlinks=True, copy_function=copy_with_stat)
+            else:
+                shutil.copytree(src, staged, symlinks=True)
         except OSError as exc:
+            if isinstance(exc, CopyCancelledError):
+                raise
             if exc.errno not in _NON_UNIX_PERM_ERRNOS and not isinstance(exc, shutil.Error):
                 raise
             _rmtree_force(staged)
-            _copytree_portable(src, staged)
+            copy_no_stat = (
+                _make_copy_fn(expected_bytes, progress_cb, cancel_cb, with_stat=False)
+                if use_chunked
+                else None
+            )
+            _copytree_portable(src, staged, copy_fn=copy_no_stat, cancel_cb=cancel_cb)
+        if cancel_cb is not None and cancel_cb():
+            raise CopyCancelledError("Copy cancelled")
+        # Point of no return: publishing dst commits the move; never cancel or leave src deleted after this.
         os.replace(staged, dst)
     finally:
         _rmtree_force(stage_dir, ignore_errors=True)
@@ -439,6 +541,57 @@ def move_dir_safely(src: Path, dst: Path) -> None:
         _rmtree_force(src)
     except OSError:
         logging.warning("Moved %s to %s but could not fully remove the source", src, dst, exc_info=True)
+
+
+def move_file_safely(
+    src: Path,
+    dst: Path,
+    *,
+    progress_cb: Callable[[int, int], None] | None = None,
+    cancel_cb: Callable[[], bool] | None = None,
+) -> None:
+    """Move a single regular file safely with optional progress and cooperative cancellation."""
+    if cancel_cb is not None and cancel_cb():
+        raise CopyCancelledError("Copy cancelled")
+    try:
+        os.rename(src, dst)
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    total_bytes = src.lstat().st_size
+    if progress_cb is not None:
+        progress_cb(0, total_bytes)
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{dst.name}.", suffix=".tmp", dir=str(dst.parent))
+    tmp_path = Path(tmp_name)
+    copied = 0
+    try:
+        with open(src, "rb") as fin, os.fdopen(tmp_fd, "wb") as fout:
+            while True:
+                if cancel_cb is not None and cancel_cb():
+                    raise CopyCancelledError("Copy cancelled")
+                buf = fin.read(_COPY_CHUNK_BYTES)
+                if not buf:
+                    break
+                fout.write(buf)
+                copied += len(buf)
+                if progress_cb is not None:
+                    progress_cb(copied, total_bytes)
+            fout.flush()
+            os.fsync(fout.fileno())
+        _safe_copystat(src, tmp_path, follow_symlinks=True)
+        if cancel_cb is not None and cancel_cb():
+            raise CopyCancelledError("Copy cancelled")
+        # Point of no return: once dst is replaced, finish without cancelling and unlink src.
+        os.replace(tmp_path, dst)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    sync_filesystem(dst.parent)
+    try:
+        src.unlink()
+    except OSError:
+        logging.warning("Moved %s to %s but could not remove the source", src, dst, exc_info=True)
 
 
 def copy_dir_no_symlinks(src_dir: Path, dst_dir: Path) -> None:

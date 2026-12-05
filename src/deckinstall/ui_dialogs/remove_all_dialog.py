@@ -6,13 +6,16 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
+    QFrame,
     QLabel,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
 
 from .. import remove_all as ra
 from ..i18n import tr
+from ..ui_cards import clamp_dialog_size
 
 
 def _part_label(part: ra.RemovalPart) -> str:
@@ -35,24 +38,34 @@ class RemoveAllDialog(QDialog):
         intro = QLabel(tr("remove_all.intro", games=games))
         intro.setWordWrap(True)
         lay.addWidget(intro)
+        body = QWidget()
+        body_lay = QVBoxLayout(body)
+        body_lay.setContentsMargins(0, 0, 0, 0)
         self._boxes: list[tuple[QCheckBox, ra.RemovalPart]] = []
         for part in parts:
             box = QCheckBox(_part_label(part))
             box.setChecked(part.default_on)
             if part.paths:
                 box.setToolTip("\n".join(str(p) for p in part.paths))
-            lay.addWidget(box)
+            body_lay.addWidget(box)
             self._boxes.append((box, part))
         if kept:
             note = QLabel(tr("remove_all.kept", files="\n".join(kept)))
             note.setObjectName("MutedText")
             note.setWordWrap(True)
-            lay.addWidget(note)
+            body_lay.addWidget(note)
+        body_lay.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(body)
+        lay.addWidget(scroll, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
         self._ok = buttons.addButton(tr("remove_all.btn"), QDialogButtonBox.ButtonRole.DestructiveRole)
         self._ok.clicked.connect(self.accept)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
+        clamp_dialog_size(self, 560, 440, parent)
         for box, _ in self._boxes:
             box.toggled.connect(self._sync)
         self._sync()

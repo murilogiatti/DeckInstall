@@ -60,29 +60,38 @@ def fetch_missing_art(win: MainWindow) -> None:
     if not _ensure_key(win):
         return
     jobs = [job for row in range(win.shortcuts_list.rowCount()) if (job := _job_at(win, row)) is not None]
-    jobs = [job for job in jobs if not has_all_art(job)]
     if not jobs:
         win.notify(tr("art.nothing_missing"), "info")
         return
-    _run(win, jobs, replace=False)
+    _run(win, jobs, replace=False, filter_missing=True)
 
 
-def _run(win: MainWindow, jobs: list[ArtJob], *, replace: bool) -> None:
-    win._begin_busy()
+def _run(win: MainWindow, jobs: list[ArtJob], *, replace: bool, filter_missing: bool = False) -> None:
+    win._begin_busy("library")
     win.status_label.setText(tr("art.running", count=len(jobs)))
     steam_art = any(job.kinds is None for job in jobs)
 
     def _job() -> object:
+        todo = jobs
+        if filter_missing:
+            todo = []
+            for job in jobs:
+                if worker.isInterruptionRequested():
+                    return 0, 0, []
+                if not has_all_art(job):
+                    todo.append(job)
+            if not todo:
+                return 0, 0, []
         try:
-            return fetch_artwork(jobs, replace=replace, cancelled=worker.isInterruptionRequested)
+            return fetch_artwork(todo, replace=replace, cancelled=worker.isInterruptionRequested)
         except requests.HTTPError:
             return None  # the key was refused
 
-    worker = SteamOpWorker(_job)
+    worker = SteamOpWorker(_job, op_name=tr("art.btn_missing") if filter_missing else tr("art.btn_selected"))
     win._track_worker(worker)
 
     def _done(result: object) -> None:
-        win._end_busy()
+        win._end_busy("library")
         if win._closing_pending:
             return
         win.status_label.setText(tr("status.ready"))
@@ -101,7 +110,7 @@ def _run(win: MainWindow, jobs: list[ArtJob], *, replace: bool) -> None:
         sync_views(win, win.shortcuts_list.rowCount() == 0)
 
     def _err(err: str) -> None:
-        win._end_busy()
+        win._end_busy("library")
         if not win._closing_pending:
             win.status_label.setText(tr("status.ready"))
             win.notify(tr("art.error", err=err), "error")

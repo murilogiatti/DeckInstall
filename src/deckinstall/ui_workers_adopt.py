@@ -23,6 +23,7 @@ from .ui_cards import _format_worker_error
 class AdoptScanWorker(QThread):
     """find_adoption_candidates() off the UI thread. ready(req_id, list[AdoptionCandidate])."""
 
+    read_only = True
     ready = Signal(int, object)
     failed = Signal(int, str)
 
@@ -41,6 +42,7 @@ class AdoptScanWorker(QThread):
 class AdoptPlanWorker(QThread):
     """plan_adoption() (walks folders for sizes). ready(req_id, AdoptionPlan)."""
 
+    read_only = True
     ready = Signal(int, object)
     failed = Signal(int, str)
 

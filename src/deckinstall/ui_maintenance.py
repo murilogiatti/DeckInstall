@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -52,6 +53,10 @@ if TYPE_CHECKING:
 
 
 _GROUP_RANK = {group: idx for idx, group in enumerate(GROUP_ORDER)}
+
+
+class _MaintProgress(QObject):
+    progress = Signal(int, int)
 
 
 def build_maintenance_page(win: MainWindow) -> QWidget:
@@ -357,11 +362,18 @@ def offer_maintenance_review(
 
 def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None) -> None:
     """Scan for cleanup candidates in the background."""
-    win._begin_busy()
+    win._begin_busy("maint")
     win.status_label.setText(tr("cleanup.scanning"))
+    if win.maint_list.rowCount() == 0:
+        win.maint_list.setRowCount(1)
+        win.maint_list.setSpan(0, 0, 1, 3)
+        loading_item = QTableWidgetItem(tr("library.loading"))
+        loading_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        win.maint_list.setItem(0, 0, loading_item)
 
     def _on_found(candidates: list[CleanupCandidate], copied: int) -> None:
-        win._end_busy()
+        win._end_busy("maint")
+        win.maint_list.clearSpans()
         if win._closing_pending:
             return
         if appids:
@@ -378,7 +390,9 @@ def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None)
         )
 
     def _on_failed(err: str) -> None:
-        win._end_busy()
+        win._end_busy("maint")
+        win.maint_list.clearSpans()
+        win.maint_list.setRowCount(0)
         if win._closing_pending:
             return
         msg = tr("cleanup.scan_error", err=err)
@@ -426,7 +440,7 @@ def maint_delete_selected(win: MainWindow) -> None:
         preview_lines = "\n".join(f"• {c.label}" for c in unverified[:5])
         if len(unverified) > 5:
             preview_lines += f"\n• ... (+{len(unverified) - 5})"
-        box = QMessageBox(win)
+        box = QMessageBox(_dialog_parent(win))
         box.setIcon(QMessageBox.Icon.Warning)
         box.setWindowTitle(__app_name__)
         box.setText(
@@ -471,7 +485,7 @@ def _run_maint_delete(
     allow_unverified_saves: bool = False,
     backup_unverified: bool = False,
 ) -> None:
-    win._begin_busy()
+    win._begin_busy("maint")
     win.status_label.setText(tr("cleanup.deleting", count=len(items)))
 
     def _on_deleted(
@@ -481,7 +495,7 @@ def _run_maint_delete(
         new_cands: list[CleanupCandidate],
         backup_zip_str: str,
     ) -> None:
-        win._end_busy()
+        win._end_busy("maint")
         if win._closing_pending:
             return
         _apply_maint_scan_results(win, new_cands)
@@ -497,7 +511,7 @@ def _run_maint_delete(
             win.notify(msg, "success")
 
     def _on_failed(err: str) -> None:
-        win._end_busy()
+        win._end_busy("maint")
         if win._closing_pending:
             return
         msg = tr("cleanup.delete_error", err=err)
@@ -553,11 +567,11 @@ def maint_backup_selected_saves(win: MainWindow) -> None:
     cand = _selected_maint_candidate(win)
     if cand is None or not _can_backup_saves(cand):
         return
-    win._begin_busy()
+    win._begin_busy("maint")
     win.status_label.setText(tr("maint.backup_running"))
 
     def _on_backup_done(zip_str: str, files_backed: int) -> None:
-        win._end_busy()
+        win._end_busy("maint")
         win.status_label.setText(tr("status.ready"))
         if win._closing_pending:
             return
@@ -569,7 +583,7 @@ def maint_backup_selected_saves(win: MainWindow) -> None:
             win.notify(tr("maint.backup_empty"), "info")
 
     def _on_backup_failed(err: str) -> None:
-        win._end_busy()
+        win._end_busy("maint")
         win.status_label.setText(tr("status.ready"))
         if win._closing_pending:
             return
@@ -595,15 +609,16 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
     from .ui_workers import SteamOpWorker
     from .vdf_queue import QueuedVdfEdit
 
-    if win._steam_busy:
+    if win._scope_busy("maint"):
         return
-    win._begin_busy()
+    win._begin_busy("maint")
     win.status_label.setText(tr("runtime.uninstall_loading"))
     loader = SteamOpWorker(lambda: list_runtimes(win.paths))
+    loader.read_only = True  # type: ignore[attr-defined]
     win._track_worker(loader)
 
     def _show(res: object) -> None:
-        win._end_busy()
+        win._end_busy("maint")
         win.status_label.setText(tr("status.ready"))
         items = [i for i in res if isinstance(i, RuntimeItem)] if isinstance(res, list) else []
         if kinds is not None:
@@ -625,6 +640,8 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
         tbl = QTableWidget(0, 3)
         tbl.setHorizontalHeaderLabels([tr("table.name"), tr("table.size"), tr("runtime.uninstall_col_users")])
         tbl.verticalHeader().setVisible(False)
+        tbl.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        tbl.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         tbl.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         tbl.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         tbl.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
@@ -683,18 +700,44 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
             op_state["busy"] = True
             for b in (btn_all, btn_none, btn_remove, btn_close):
                 b.setEnabled(False)
-            win._begin_busy()
+            win._begin_busy("maint")
 
             paths_at_start = win.paths
             queued_now = win.should_queue_vdf_edits()
+            prog_dlg = QProgressDialog(
+                tr("runtime.uninstall_progress", current=0, total=len(chosen)),
+                tr("install.btn_cancel"),
+                0,
+                len(chosen),
+                dlg,
+            )
+            prog_dlg.setWindowTitle(__app_name__)
+            prog_dlg.setWindowModality(Qt.WindowModality.WindowModal)
+            prog_dlg.setAutoClose(False)
+            prog_dlg.setAutoReset(False)
+            prog_dlg.setValue(0)
+            prog_dlg.show()
 
-            def _uninstall() -> tuple[list[str], list[str], list[int]]:
+            relay = _MaintProgress(prog_dlg)
+
+            def _on_prog(cur: int, tot: int) -> None:
+                prog_dlg.setMaximum(max(1, tot))
+                prog_dlg.setValue(cur)
+                prog_dlg.setLabelText(tr("runtime.uninstall_progress", current=cur, total=tot))
+
+            relay.progress.connect(_on_prog)
+
+            def _uninstall() -> tuple[list[str], list[str], list[int], bool]:
                 if _is_wine_game_running():
                     raise RuntimeError(tr("runtime.uninstall_game_running"))
                 to_remove = []
                 blocked = []
                 affected_by_name: dict[str, list[int]] = {}
+                was_cancelled = False
                 for item in chosen:
+                    if worker.is_cancelled():
+                        was_cancelled = True
+                        break
                     if item.kind == PROTON:
                         tool_id = _read_compat_tool_id(item.path / "compatibilitytool.vdf", item.name)
                         ids = affected_steam_appids(paths_at_start, {item.name, tool_id})
@@ -703,23 +746,43 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
                             continue
                         affected_by_name[item.name] = ids
                     to_remove.append(item)
-                removed_names, errs = uninstall(to_remove)
+                removed_names: list[str] = []
+                errs: list[str] = []
+                for idx, item in enumerate(to_remove):
+                    if worker.is_cancelled():
+                        was_cancelled = True
+                        break
+                    r_names, r_errs = uninstall([item])
+                    removed_names.extend(r_names)
+                    errs.extend(r_errs)
+                    relay.progress.emit(idx + 1, len(to_remove))
+                if worker.is_cancelled():
+                    was_cancelled = True
                 affected = sorted({appid for name in removed_names for appid in affected_by_name.get(name, ())})
-                return removed_names, blocked + errs, affected
+                return removed_names, blocked + errs, affected, was_cancelled
 
-            worker = SteamOpWorker(_uninstall)
+            worker = SteamOpWorker(_uninstall, op_name=tr("runtime.uninstall_title"))
+            prog_dlg.canceled.connect(worker.cancel)
             win._track_worker(worker)
 
             def _done(result: object) -> None:
+                prog_dlg.close()
+                prog_dlg.deleteLater()
                 op_state["busy"] = False
-                win._end_busy()
-                removed, errors, affected = (
-                    result if isinstance(result, tuple) and len(result) == 3 else ([], [], [])
+                win._end_busy("maint")
+                removed, errors, affected, was_cancelled = (
+                    result if isinstance(result, tuple) and len(result) == 4 else ([], [], [], False)
                 )
-                msg = tr("runtime.uninstall_done", count=len(removed))
+                if was_cancelled:
+                    remaining_chosen = max(0, len(chosen) - len(removed))
+                    msg = tr("runtime.uninstall_cancelled", removed=len(removed), remaining=remaining_chosen)
+                    status_msg = msg
+                else:
+                    msg = tr("runtime.uninstall_done", count=len(removed))
+                    status_msg = msg
                 if errors:
                     msg += "\n\n" + "\n".join(errors)
-                win.status_label.setText(tr("runtime.uninstall_done", count=len(removed)))
+                win.status_label.setText(status_msg)
                 refresh_maintenance_health(win)
                 win._refresh_shortcuts()
 
@@ -727,7 +790,7 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
                     paths = win.paths
                     if not affected or paths is None or not removed or win._closing_pending:
                         return
-                    msg_parent = win
+                    msg_parent = _dialog_parent(win)
                     if win.should_queue_vdf_edits():
                         edit = QueuedVdfEdit(
                             f"bulk_migrate_compat::{','.join(map(str, affected))}",
@@ -792,7 +855,7 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
                     if not removed or win._closing_pending:
                         return
                     if any(item.kind == OPTISCALER and item.name in removed for item in chosen):
-                        if ask_yes_no(win, tr("runtime.offer_optiscaler_cleanup")):
+                        if ask_yes_no(_dialog_parent(win), tr("runtime.offer_optiscaler_cleanup")):
                             from .ui_dialogs.optiscaler_bulk_dialog import bulk_optiscaler_dialog
 
                             bulk_optiscaler_dialog(win, cleanup_only=True)
@@ -816,14 +879,16 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
                 for b in (btn_all, btn_none, btn_remove, btn_close):
                     b.setEnabled(True)
                 QMessageBox.information(dlg, __app_name__, msg)
-                if not errors:
+                if not errors and not was_cancelled:
                     dlg.accept()
                 _cleanup_steam_mappings()
                 _review()
 
             def _fail(err: str) -> None:
+                prog_dlg.close()
+                prog_dlg.deleteLater()
                 op_state["busy"] = False
-                win._end_busy()
+                win._end_busy("maint")
                 if not dlg_alive():
                     if not win._closing_pending:
                         QMessageBox.critical(_dialog_parent(win), __app_name__, tr("runtime.error", err=err))
@@ -844,7 +909,7 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
         dlg.deleteLater()
 
     def _err(err: str) -> None:
-        win._end_busy()
+        win._end_busy("maint")
         win.status_label.setText(tr("status.ready"))
         if not win._closing_pending:
             QMessageBox.critical(_dialog_parent(win), __app_name__, tr("runtime.error", err=err))

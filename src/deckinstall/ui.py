@@ -328,6 +328,7 @@ class MainWindow(QMainWindow):
     lbl_scan_folders_count: QLabel
     lbl_shortcuts_note: QLabel
     lbl_vdf_queue: QLabel
+    library_loading_state: QWidget
     library_search_input: QLineEdit
     preview_label: QLabel
     shortcuts_list: QTableWidget
@@ -431,9 +432,10 @@ class MainWindow(QMainWindow):
         self._closed = False
         self._relaunch_after_close: Path | None = None
         self._force_closing = False
+        self._force_cancelling = False
         self._hidden_for_close = False  # closed while only read-only work ran: quit when it ends
         self._close_force_timer: QTimer | None = None
-        self._busy_count = 0
+        self._busy_scopes: dict[str, int] = {}
         self._vdf_corrupt = False
         self._install_probe = 0
         self._vdf_queue = VdfEditQueue(vdf_queue.default_queue_file())
@@ -519,36 +521,88 @@ class MainWindow(QMainWindow):
                 if self._close_force_timer is not None:
                     self._close_force_timer.stop()
                 self._closing_pending = False
+                self._force_cancelling = False
                 self.close()
 
         worker.finished.connect(_cleanup)
         if hasattr(worker, "closed_steam") or hasattr(worker, "restart_failed"):
             worker.finished.connect(lambda: self._maybe_offer_steam_restart(worker))
 
+    _FORCE_CANCEL_GRACE_MS = 10000
+
+    def _active_write_op_names(self, running: list[QThread]) -> list[str]:
+        fallback = {
+            "ExtractWorker": tr("install.btn_extract"),
+            "StandaloneInstallWorker": tr("install.btn_install"),
+            "AppUpdateDownloadWorker": tr("updates.btn_check"),
+            "RuntimeUpdateWorker": tr("updates.btn_apply", count=1),
+            "WinetricksWorker": tr("library.btn_winetricks"),
+            "RunExeInPrefixWorker": tr("library.btn_run_exe_in_prefix"),
+            "MaintDeleteWorker": tr("maint.cleanup_title"),
+            "MaintBackupWorker": tr("maint.backup_running"),
+            "MaintScanWorker": tr("maint.btn_scan"),
+            "AdoptWorker": tr("adopt.btn_open"),
+            "PkexecWorker": tr("runtime.bwrap_fix_btn"),
+        }
+        names: list[str] = []
+        if self._vdf_applying:
+            names.append(tr("vdf_queue.btn_apply"))
+        for w in running:
+            if getattr(w, "read_only", False):
+                continue
+            label = str(getattr(w, "op_name", "") or fallback.get(type(w).__name__, "") or type(w).__name__)
+            if label not in names:
+                names.append(label)
+        return names
+
     def _on_close_force_timeout(self) -> None:
         if not self._closing_pending:
             return
         running = [w for w in list(self._active_workers) if w.isRunning()]
-        if not running:
+        if not running and not self._vdf_applying:
             self._closing_pending = False
+            self._force_cancelling = False
             self.close()
             return
-        hidden_read_only = not self.isVisible() and self._only_read_only_work()
-        if hidden_read_only:  # a scan stuck on a slow disk: it only reads, so stop it without asking
+        if self._force_cancelling:
+            ops_text = ", ".join(self._active_write_op_names(running)) or tr("status.closing_op_unknown")
+            if ask_yes_no(_dialog_parent(self), tr("status.closing_still_running_prompt", ops=ops_text)):
+                logging.warning(
+                    "User forced exit with write workers still running after %d ms: %s",
+                    self._FORCE_CANCEL_GRACE_MS,
+                    [type(w).__name__ for w in running],
+                )
+                self._force_closing = True
+                self._closing_pending = False
+                self._force_cancelling = False
+                self.close()
+            elif self._closing_pending and (any(w.isRunning() for w in self._active_workers) or self._vdf_applying):
+                if self._close_force_timer is not None:
+                    self._close_force_timer.start(self._FORCE_CANCEL_GRACE_MS)
+            return
+        if self._only_read_only_work():  # scans/checks only read, so abandon them without asking
             logging.warning("Read-only workers still running after close: %s", [type(w).__name__ for w in running])
-        should_force = hidden_read_only or ask_yes_no(_dialog_parent(self), tr("status.closing_force_prompt"))
-        if should_force:
-            for w in list(self._active_workers):
-                if w.isRunning():
-                    if hasattr(w, "cancel") and callable(w.cancel):
-                        w.cancel()
-                    else:
-                        w.requestInterruption()
-                    w.wait(250)
+            for w in running:
+                if hasattr(w, "cancel") and callable(w.cancel):
+                    w.cancel()
+                else:
+                    w.requestInterruption()
             self._force_closing = True
             self._closing_pending = False
             self.close()
-        elif self._closing_pending and any(w.isRunning() for w in self._active_workers):
+            return
+        ops_text = ", ".join(self._active_write_op_names(running)) or tr("status.closing_op_unknown")
+        if ask_yes_no(_dialog_parent(self), tr("status.closing_force_prompt", ops=ops_text)):
+            self._force_cancelling = True
+            self.status_label.setText(tr("status.cancelling"))
+            for w in running:
+                if hasattr(w, "cancel") and callable(w.cancel):
+                    w.cancel()
+                else:
+                    w.requestInterruption()
+            if self._close_force_timer is not None:
+                self._close_force_timer.start(self._FORCE_CANCEL_GRACE_MS)
+        elif self._closing_pending and (any(w.isRunning() for w in self._active_workers) or self._vdf_applying):
             if self._close_force_timer is not None:
                 self._close_force_timer.start(5000)
 
@@ -604,10 +658,11 @@ class MainWindow(QMainWindow):
             self._defer_close_for_workers(event)
             return
         for w in list(self._active_workers):
-            if hasattr(w, "cancel") and callable(w.cancel):
-                w.cancel()
-            else:
-                w.requestInterruption()
+            if getattr(w, "read_only", False):
+                if hasattr(w, "cancel") and callable(w.cancel):
+                    w.cancel()
+                else:
+                    w.requestInterruption()
         if any(w.isRunning() for w in self._active_workers):
             self._defer_close_for_workers(event)
             return
@@ -797,11 +852,32 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentIndex(NAV_PAGES[tab])
 
     def _on_stack_tab_changed(self, idx: int) -> None:
-        """Refresh Saves list or Maintenance metrics when their page opens."""
+        """Refresh Saves list or Maintenance metrics when their page opens, and move focus to the new page."""
         if idx == PAGE_SAVES:
             self._refresh_saves_list()
         elif idx == PAGE_SETTINGS:
             refresh_maintenance_health(self)
+        QTimer.singleShot(0, self, lambda i=idx: self._focus_page_panel(i))
+
+    def _focus_page_panel(self, idx: int) -> None:
+        if self._closing_pending or self.stack.currentIndex() != idx:
+            return
+        target: QWidget | None = None
+        if idx == PAGE_LIBRARY:
+            if self.library_grid.isVisible():
+                target = self.library_grid
+            elif self.shortcuts_list.isVisible():
+                target = self.shortcuts_list
+            else:
+                target = self.library_search_input
+        elif idx == PAGE_INSTALL:
+            target = self.add_name
+        elif idx == PAGE_SAVES:
+            target = getattr(self, "btn_save_sync", None)
+        elif idx == PAGE_SETTINGS:
+            target = getattr(self, "_settings_scroll", None)
+        if target is not None and target.isVisible() and target.isEnabled():
+            target.setFocus()
 
     def _format_steam_status_text(self) -> str:
         """Return localized sidebar status text for the current Steam detection state."""
@@ -1239,14 +1315,15 @@ class MainWindow(QMainWindow):
         if not comps:
             QMessageBox.information(_dialog_parent(self), __app_name__, tr("runtimes.nothing_to_update"))
             return
-        self._begin_busy()
+        scope = "library" if any("proton" in c.lower() for c in comps) else "updates"
+        self._begin_busy(scope)
         self.status_label.setText(tr("runtime.checking"))
         worker = RuntimeUpdateWorker(self.paths, comps)
         self._track_worker(worker)
         worker.status.connect(self.status_label.setText)
 
         def _ok(msg: str, bwrap_warn: str) -> None:
-            self._end_busy()
+            self._end_busy(scope)
             self.status_label.setText(msg)
             if self._closing_pending:
                 return
@@ -1272,7 +1349,7 @@ class MainWindow(QMainWindow):
                 done()
 
         def _err(err: str) -> None:
-            self._end_busy()
+            self._end_busy(scope)
             msg = tr("runtime.error", err=err)
             self.status_label.setText(msg)
             if self._closing_pending:
@@ -1322,10 +1399,15 @@ class MainWindow(QMainWindow):
     def _download_app_update(self, info: AppUpdateInfo, on_done: Callable[[Path | None, str], None]) -> None:
         """Download, verify and swap in the new AppImage with a progress box; then
         on_done(new_path, "") or on_done(None, error). The running copy keeps working until restart."""
-        self._begin_busy()
-        prog_dlg = QProgressDialog(tr("app_update.downloading", latest=info.latest_version), "", 0, 100, self)
+        self._begin_busy("updates")
+        prog_dlg = QProgressDialog(
+            tr("app_update.downloading", latest=info.latest_version),
+            tr("install.btn_cancel"),
+            0,
+            100,
+            self,
+        )
         prog_dlg.setWindowTitle(__app_name__)
-        prog_dlg.setCancelButton(None)
         prog_dlg.setWindowModality(Qt.WindowModality.WindowModal)
         prog_dlg.setAutoClose(False)
         prog_dlg.setAutoReset(False)
@@ -1334,15 +1416,21 @@ class MainWindow(QMainWindow):
         worker = AppUpdateDownloadWorker(info)
         self._track_worker(worker)
         worker.progress.connect(prog_dlg.setValue)
+        prog_dlg.canceled.connect(worker.cancel)
 
         def _finish(path: Path | None, err: str) -> None:
-            self._end_busy()
+            self._end_busy("updates")
             prog_dlg.close()
             prog_dlg.deleteLater()
             if not self._closing_pending:
                 on_done(path, err)
 
+        def _cancelled() -> None:
+            self.status_label.setText(tr("install.cancelled"))
+            _finish(None, "")
+
         worker.finished_ok.connect(lambda path: _finish(path, ""))
+        worker.cancelled.connect(_cancelled)
         worker.failed.connect(lambda err: _finish(None, err))
         worker.start()
 
@@ -1455,7 +1543,7 @@ class MainWindow(QMainWindow):
         self.extract_details_box.setVisible(True)
         self.extract_log.clear()
         self.extract_progress.setValue(0)
-        self._begin_busy()
+        self._begin_busy("install")
         self.btn_cancel_extract.setEnabled(True)
         self.btn_use_extracted.setEnabled(False)
 
@@ -1479,7 +1567,7 @@ class MainWindow(QMainWindow):
             self._extract_worker.cancel()
 
     def _on_extract_cancelled(self) -> None:
-        self._end_busy()
+        self._end_busy("install")
         self.btn_cancel_extract.setEnabled(False)
         msg = tr("install.cancelled")
         self.extract_log.append(msg)
@@ -1491,7 +1579,7 @@ class MainWindow(QMainWindow):
         self.status_label.setText(msg)
 
     def _on_extract_done(self, out_dir: str, _source_kind: str) -> None:
-        self._end_busy()
+        self._end_busy("install")
         self.btn_cancel_extract.setEnabled(False)
         self.btn_use_extracted.setEnabled(True)
         self._last_extracted_dir = Path(out_dir)
@@ -1503,8 +1591,9 @@ class MainWindow(QMainWindow):
             self._send_extracted_to_add_tab()
 
     def _on_extract_failed(self, err: str) -> None:
-        self._end_busy()
+        self._end_busy("install")
         self.btn_cancel_extract.setEnabled(False)
+        self.status_label.setText(tr("status.ready"))
         self.extract_log.append(tr("install.error_prefix", err=err))
         if not self._closing_pending:
             QMessageBox.critical(_dialog_parent(self), __app_name__, err)
@@ -2076,7 +2165,7 @@ class MainWindow(QMainWindow):
                 )
                 if ans != QMessageBox.StandardButton.Yes:
                     return
-            self._begin_busy()
+            self._begin_busy("install")
             worker = StandaloneInstallWorker(
                 app_name=app_name,
                 exe_path=exe_path,
@@ -2092,10 +2181,43 @@ class MainWindow(QMainWindow):
                 prepare_standalone_runtime=not steam_only,
             )
             self._track_worker(worker)
-            worker.status.connect(self.status_label.setText)
+            prog_dlg = QProgressDialog(
+                tr("add.installing_progress", name=app_name),
+                tr("install.btn_cancel"),
+                0,
+                100,
+                _dialog_parent(self),
+            )
+            prog_dlg.setWindowTitle(__app_name__)
+            prog_dlg.setWindowModality(Qt.WindowModality.WindowModal)
+            prog_dlg.setAutoClose(False)
+            prog_dlg.setAutoReset(False)
+            prog_dlg.setRange(0, 0)
+            prog_dlg.show()
+            prog_dlg.canceled.connect(worker.cancel)
+
+            def _on_progress(pct: int) -> None:
+                if pct < 0:
+                    prog_dlg.setRange(0, 0)
+                else:
+                    if prog_dlg.maximum() == 0:
+                        prog_dlg.setRange(0, 100)
+                    prog_dlg.setValue(pct)
+
+            def _on_status(msg: str) -> None:
+                self.status_label.setText(msg)
+                prog_dlg.setLabelText(msg)
+
+            worker.progress.connect(_on_progress)
+            worker.status.connect(_on_status)
+
+            def _close_prog() -> None:
+                prog_dlg.close()
+                prog_dlg.deleteLater()
 
             def _ok(game: StandaloneGame, bwrap_warn: str) -> None:
-                self._end_busy()
+                _close_prog()
+                self._end_busy("install")
                 self._refresh_shortcuts()
                 msg = tr("add.done_standalone", name=game.name, path=str(game.game_dir))
                 self.status_label.setText(msg)
@@ -2112,12 +2234,22 @@ class MainWindow(QMainWindow):
                 else:
                     offer_existing_saves(self, game)
 
+            def _cancelled() -> None:
+                _close_prog()
+                self._end_busy("install")
+                msg = tr("install.cancelled")
+                self.status_label.setText(msg)
+                if not self._closing_pending:
+                    self.notify(msg, "info")
+
             def _err(err: str) -> None:
-                self._end_busy()
+                _close_prog()
+                self._end_busy("install")
                 if not self._closing_pending:
                     QMessageBox.critical(_dialog_parent(self), __app_name__, err)
 
             worker.finished_ok.connect(_ok)
+            worker.cancelled.connect(_cancelled)
             worker.failed.connect(_err)
             worker.start()
 
@@ -2125,12 +2257,12 @@ class MainWindow(QMainWindow):
             _start_install(keep_in_place, single_exe_only)
             return
 
-        self._begin_busy()
+        self._begin_busy("install")
         stats_worker = DirStatsWorker(game_dir, exe_path, inferred_container)
         self._track_worker(stats_worker)
 
         def _on_stats_ready(item_count: int, total_bytes: int) -> None:
-            self._end_busy()
+            self._end_busy("install")
             if self._closing_pending:
                 return
             box = QMessageBox(self)
@@ -2267,32 +2399,41 @@ class MainWindow(QMainWindow):
             if not _inside_any(ext.exe_path, standalone_dirs)  # adopted: the DeckInstall row is the game
         )
         favs = library_extras.favorites(self.settings)
-        for row, (name, source, runner, executable, data, key) in enumerate(rows):
-            self.shortcuts_list.insertRow(row)
-            item = QTableWidgetItem(("★ " + name) if key in favs else name)
-            item.setData(Qt.ItemDataRole.UserRole, data)
-            api_txt = labels.get(("api", key), "-")
-            engine_txt = labels.get(("engine", key), "-")
-            tip_parts = [p for p in (self._playtime_tooltip(*data),) if p]
-            meta = " · ".join(p for p in (api_txt, engine_txt) if p and p != "-")
-            if meta:
-                tip_parts.append(meta)
-            if executable:
-                tip_parts.append(executable)
-            item.setToolTip("\n".join(tip_parts))
-            self.shortcuts_list.setItem(row, 0, item)
-            self.shortcuts_list.setItem(row, 1, QTableWidgetItem(source))
-            self.shortcuts_list.setItem(row, 2, QTableWidgetItem(runner))
-            self.shortcuts_list.setItem(row, 3, QTableWidgetItem(api_txt))
-            self.shortcuts_list.setItem(row, 4, QTableWidgetItem(engine_txt))
-            item.setData(Qt.ItemDataRole.UserRole + 1, key)
-            loading = _SortableTableItem(tr("library.size_loading"), -1)
-            loading.setToolTip(tr("library.size_hint"))
-            self.shortcuts_list.setItem(row, 5, loading)
-            exe_item = QTableWidgetItem(executable)
-            exe_item.setToolTip(executable)
-            self.shortcuts_list.setItem(row, 6, exe_item)
-        self.shortcuts_list.setSortingEnabled(True)
+        loading_txt = tr("library.size_loading")
+        loading_tip = tr("library.size_hint")
+        table = self.shortcuts_list
+        table.setUpdatesEnabled(False)
+        table.blockSignals(True)
+        try:
+            table.setRowCount(len(rows))
+            for row, (name, source, runner, executable, data, key) in enumerate(rows):
+                item = QTableWidgetItem(("★ " + name) if key in favs else name)
+                item.setData(Qt.ItemDataRole.UserRole, data)
+                api_txt = labels.get(("api", key), "-")
+                engine_txt = labels.get(("engine", key), "-")
+                tip_parts = [p for p in (self._playtime_tooltip(*data),) if p]
+                meta = " · ".join(p for p in (api_txt, engine_txt) if p and p != "-")
+                if meta:
+                    tip_parts.append(meta)
+                if executable:
+                    tip_parts.append(executable)
+                item.setToolTip("\n".join(tip_parts))
+                table.setItem(row, 0, item)
+                table.setItem(row, 1, QTableWidgetItem(source))
+                table.setItem(row, 2, QTableWidgetItem(runner))
+                table.setItem(row, 3, QTableWidgetItem(api_txt))
+                table.setItem(row, 4, QTableWidgetItem(engine_txt))
+                item.setData(Qt.ItemDataRole.UserRole + 1, key)
+                loading = _SortableTableItem(loading_txt, -1)
+                loading.setToolTip(loading_tip)
+                table.setItem(row, 5, loading)
+                exe_item = QTableWidgetItem(executable)
+                exe_item.setToolTip(executable)
+                table.setItem(row, 6, exe_item)
+            table.setSortingEnabled(True)
+        finally:
+            table.blockSignals(False)
+            table.setUpdatesEnabled(True)
         from .ui_pages import fit_library_columns
 
         fit_library_columns(self.shortcuts_list)
@@ -2321,17 +2462,23 @@ class MainWindow(QMainWindow):
                 return
             sizes = result if isinstance(result, dict) else {}
             table = self.shortcuts_list
+            table.setUpdatesEnabled(False)
+            table.blockSignals(True)
             table.setSortingEnabled(False)
-            for row in range(table.rowCount()):
-                name = table.item(row, 0)
-                if name is None:
-                    continue
-                size = sizes.get(name.data(Qt.ItemDataRole.UserRole + 1))
-                text = format_size_bytes(size) if size is not None else tr("library.size_unavailable")
-                cell = _SortableTableItem(text, size if size is not None else -1)
-                cell.setToolTip(tr("library.size_hint"))
-                table.setItem(row, 5, cell)
-            table.setSortingEnabled(True)
+            try:
+                for row in range(table.rowCount()):
+                    name = table.item(row, 0)
+                    if name is None:
+                        continue
+                    size = sizes.get(name.data(Qt.ItemDataRole.UserRole + 1))
+                    text = format_size_bytes(size) if size is not None else tr("library.size_unavailable")
+                    cell = _SortableTableItem(text, size if size is not None else -1)
+                    cell.setToolTip(tr("library.size_hint"))
+                    table.setItem(row, 5, cell)
+                table.setSortingEnabled(True)
+            finally:
+                table.blockSignals(False)
+                table.setUpdatesEnabled(True)
             from .ui_pages import fit_library_columns
 
             fit_library_columns(table, columns=(5,))
@@ -2474,13 +2621,16 @@ class MainWindow(QMainWindow):
             table.setCurrentCell(-1, -1)
         self._update_library_action_states()
         self.lbl_library_count.setText(tr("library.count_summary", shown=shown, total=total))
+        loading = not self._library_loaded
         empty = total == 0 and self._library_loaded  # not while the first detection still runs
-        no_results = not empty and total > 0 and shown == 0
+        no_results = not loading and not empty and total > 0 and shown == 0
+        if hasattr(self, "library_loading_state"):
+            self.library_loading_state.setVisible(loading)
         self.library_empty_state.setVisible(empty)
         self.library_no_results_state.setVisible(no_results)
         from .ui_library_grid import sync_views
 
-        sync_views(self, empty or no_results, skip_grid=skip_grid)
+        sync_views(self, loading or empty or no_results, skip_grid=skip_grid)
 
     def _clear_library_filters(self) -> None:
         """Reset search text and source filter back to All."""
@@ -3458,7 +3608,9 @@ class MainWindow(QMainWindow):
         """A background worker died with an error: say so instead of failing silently."""
         logging.warning("Background worker failed: %s", err)
         if not self._closing_pending:
-            self.status_label.setText(tr("worker.failed", err=err))
+            msg = tr("worker.failed", err=err)
+            self.status_label.setText(msg)
+            self.notify(msg, "error")
 
     def _set_vdf_write_enabled(self, enabled: bool) -> None:
         for w in (
@@ -3467,26 +3619,45 @@ class MainWindow(QMainWindow):
             w.setEnabled(enabled)
 
     @property
-    def _steam_busy(self) -> bool:
-        return self._busy_count > 0
+    def _busy_count(self) -> int:
+        return sum(self._busy_scopes.values())
 
-    def _begin_busy(self) -> None:
-        """Start one busy operation; the UI stays locked until every begin has its end."""
-        self._busy_count += 1
+    def _scope_busy(self, scope: str) -> bool:
+        return self._busy_scopes.get("global", 0) > 0 or self._busy_scopes.get(scope, 0) > 0
+
+    @property
+    def _steam_busy(self) -> bool:
+        return (
+            self._scope_busy("global")
+            or self._busy_scopes.get("library", 0) > 0
+            or self._busy_scopes.get("vdf", 0) > 0
+        )
+
+    def _begin_busy(self, scope: str = "global") -> None:
+        """Start one busy operation in *scope*; controls stay locked until every begin has its end."""
+        self._busy_scopes[scope] = self._busy_scopes.get(scope, 0) + 1
         self._apply_busy_state()
 
-    def _end_busy(self) -> None:
-        """Finish one busy operation (never goes below zero)."""
-        self._busy_count = max(0, self._busy_count - 1)
+    def _end_busy(self, scope: str = "global") -> None:
+        """Finish one busy operation in *scope* (never goes below zero)."""
+        cur = self._busy_scopes.get(scope, 0)
+        if cur <= 1:
+            self._busy_scopes.pop(scope, None)
+        else:
+            self._busy_scopes[scope] = cur - 1
         self._apply_busy_state()
 
     def _apply_busy_state(self) -> None:
-        enabled = self._busy_count == 0
-        self.busy_bar.setVisible(not enabled)
+        any_busy = self._busy_count > 0
+        global_idle = not self._scope_busy("global")
+        lib_idle = not self._scope_busy("library")
+        install_idle = not self._scope_busy("install")
+        saves_idle = not self._scope_busy("saves")
+        maint_idle = not self._scope_busy("maint")
+        self.busy_bar.setVisible(any_busy)
+        self.btn_redetect_steam.setEnabled(global_idle)
         for w in (
-            self.btn_redetect_steam,
             self.btn_reload,
-            self.btn_install,
             self.shortcuts_list,
             self.library_grid,
             self.btn_play_game,
@@ -3495,40 +3666,44 @@ class MainWindow(QMainWindow):
             self.act_move_game,
             self.act_remove_game,
             self.act_ext_import_saves,
-            self.btn_save_sync,
-            self.btn_save_refresh,
-            self.btn_adopt_games,
             self.btn_all_art,
             self.act_bulk_optiscaler,
             self.act_bulk_proton,
+        ):
+            w.setEnabled(lib_idle)
+        for w in (self.btn_install, self.btn_adopt_games):
+            w.setEnabled(install_idle)
+        for name in ("btn_extract",):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                widget.setEnabled(install_idle)
+        for w in (self.btn_save_sync, self.btn_save_refresh):
+            w.setEnabled(saves_idle)
+        for b in save_row_buttons(self):
+            b.setEnabled(saves_idle)
+        for w in (
             self.btn_maint_scan,
             self.btn_maint_clean_safe,
             self.btn_maint_delete_selected,
             self.btn_maint_toggle_filter,
         ):
-            w.setEnabled(enabled)
-        for name in (
-            "btn_extract",
-        ):
-            widget = getattr(self, name, None)
-            if widget is not None:
-                widget.setEnabled(enabled)
+            w.setEnabled(maint_idle)
         if hasattr(self, "_update_checks"):  # its buttons also depend on the selection and the check
             from .ui_updates import _sync_apply_button, _sync_check_button
 
             _sync_apply_button(self)
             _sync_check_button(self)
-        can_vdf = enabled and bool(self.paths) and not self._vdf_corrupt
+        can_vdf = global_idle and not self._scope_busy("vdf") and bool(self.paths) and not self._vdf_corrupt
         for name in ("btn_vdf_apply", "btn_vdf_clear"):
             widget = getattr(self, name, None)
             if widget is not None:
                 widget.setEnabled(can_vdf)
-        for b in save_row_buttons(self):
-            b.setEnabled(enabled)
         self._set_vdf_write_enabled(can_vdf)
-        if enabled:
+        if lib_idle:
             self._update_library_action_states()
+        if maint_idle:
             _update_maint_summary(self)
+        if saves_idle:
             self._update_saves_action_states()
         self._update_remove_existing_state()
 

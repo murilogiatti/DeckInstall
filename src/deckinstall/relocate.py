@@ -26,7 +26,7 @@ from . import library as _lib
 from . import save_sync
 from . import standalone as _sa
 from .adopt import SnapshotFn, _move_back, _move_tree
-from .fsutil import atomic_write_text, is_within, symlink_points_to, unique_dir
+from .fsutil import CopyCancelledError, atomic_write_text, is_within, move_dir_safely, symlink_points_to, unique_dir
 from .library import Library, find_library_root
 from .manifest import decode_path, encode_path, find_manifest, read_manifest_fields
 from .standalone import StandaloneGame
@@ -59,6 +59,10 @@ class RelocateError(RuntimeError):
     @property
     def rolled_back(self) -> bool:
         return not self.problems
+
+
+class RelocateCancelledError(RelocateError):
+    """The move was cancelled by the user and rolled back (unless problems is non-empty)."""
 
 
 @dataclass
@@ -391,10 +395,15 @@ def relocate_game(
     plan: RelocatePlan,
     progress: ProgressFn | None = None,
     snapshot_fn: SnapshotFn | None = None,
+    *,
+    byte_progress: Callable[[int, int], None] | None = None,
+    cancel_cb: Callable[[], bool] | None = None,
 ) -> StandaloneGame:
     """Run plan. Returns the game at its new location; raises RelocateError (everything undone) on failure."""
     if plan.blockers:
         raise RelocateError(f"Cannot move this game: {', '.join(plan.blockers)}")
+    if cancel_cb is not None and cancel_cb():
+        raise RelocateCancelledError("Relocation cancelled")
     game, target = plan.game, plan.target
     old_dir, new_dir = game.game_dir, plan.new_game_dir
     if new_dir.exists() or new_dir.is_symlink():
@@ -402,6 +411,8 @@ def relocate_game(
     say = progress or (lambda _step: None)
     if game.game_dir.is_dir():
         say("snapshot")
+        if cancel_cb is not None and cancel_cb():
+            raise RelocateCancelledError("Relocation cancelled")
         try:
             if snapshot_fn is not None:
                 snapshot_fn(game.prefix_dir, game.name, "relocate", "relocate")
@@ -437,6 +448,36 @@ def relocate_game(
         record["step"] = name
         _write_journal(journal, record)
 
+    total_cross = plan.cross_device_bytes
+    copied_base = 0
+
+    def _move_part(src: Path, dst: Path, part_bytes: int) -> None:
+        nonlocal copied_base
+        if cancel_cb is not None and cancel_cb():
+            raise CopyCancelledError("Relocation cancelled")
+        if byte_progress is None and cancel_cb is None:
+            _move_tree(src, dst)
+            return
+        if src.is_symlink() or not src.is_dir():
+            raise FileNotFoundError(f"Not a folder: {src}")
+        if dst.exists() or dst.is_symlink():
+            raise FileExistsError(f"Target already exists: {dst}")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        base = copied_base
+        part_cb: Callable[[int, int], None] | None = None
+        if byte_progress is not None and total_cross > 0:
+            def part_cb(done: int, _tot: int, b: int = base) -> None:
+                byte_progress(min(total_cross, b + done), total_cross)
+        move_dir_safely(
+            src,
+            dst,
+            progress_cb=part_cb,
+            cancel_cb=cancel_cb,
+            total_bytes=part_bytes if part_bytes > 0 else None,
+        )
+        if _dev(src) != _dev(dst.parent):
+            copied_base += part_bytes
+
     try:
         # Files rewritten below keep their old content and modes so a failure restores them.
         index_old = _sa._library_index_path(old_dir)
@@ -451,7 +492,7 @@ def relocate_game(
 
         step("game")
         target.games_dir.mkdir(parents=True, exist_ok=True)
-        _move_tree(old_dir, new_dir)
+        _move_part(old_dir, new_dir, plan.game_bytes)
         undo.append((f"move {new_dir} back", _move_back(old_dir, new_dir)))
 
         pfx_dst_root = target.root if target.unix_fs else _lib.internal_library_root()
@@ -462,14 +503,14 @@ def relocate_game(
         if plan.new_prefix_dir is not None:
             step("prefix")
             plan.new_prefix_dir.parent.mkdir(parents=True, exist_ok=True)
-            _move_tree(game.prefix_dir, plan.new_prefix_dir)
+            _move_part(game.prefix_dir, plan.new_prefix_dir, plan.prefix_bytes)
             undo.append((f"move {plan.new_prefix_dir} back", _move_back(game.prefix_dir, plan.new_prefix_dir)))
             new_prefix = plan.new_prefix_dir
         new_cache = game.cache_dir
         if plan.new_cache_dir is not None and game.cache_dir is not None:
             step("cache")
             plan.new_cache_dir.parent.mkdir(parents=True, exist_ok=True)
-            _move_tree(game.cache_dir, plan.new_cache_dir)
+            _move_part(game.cache_dir, plan.new_cache_dir, plan.cache_bytes)
             undo.append((f"move {plan.new_cache_dir} back", _move_back(game.cache_dir, plan.new_cache_dir)))
             new_cache = plan.new_cache_dir
 
@@ -517,6 +558,9 @@ def relocate_game(
             meta=meta,
         )
 
+        if cancel_cb is not None and cancel_cb():
+            raise CopyCancelledError("Relocation cancelled")
+        # Point of no return: all trees are moved; finish integration/manifest/registry without cancelling.
         step("integration")
         # Steam's compatdata link follows the prefix (the shortcut itself is only warned about).
         link_raw = str((game.meta.get("steam") or {}).get("compatdata_link") or "")
@@ -547,5 +591,7 @@ def relocate_game(
             _write_journal(journal, record)
         else:
             journal.unlink(missing_ok=True)
+        if isinstance(exc, CopyCancelledError):
+            raise RelocateCancelledError(str(exc), problems) from exc
         raise RelocateError(str(exc), problems) from exc
 

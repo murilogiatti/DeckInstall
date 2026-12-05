@@ -83,9 +83,14 @@ def _label(comp: str) -> str:
     return LABELS.get(comp, comp)
 
 
+def _updates_busy(win: MainWindow) -> bool:
+    scope_fn = getattr(win, "_scope_busy", None)
+    return bool(win._steam_busy or (callable(scope_fn) and scope_fn("updates") is True))
+
+
 def _sync_check_button(win: MainWindow) -> None:
     cooling = win._updates_cooldown.isActive()
-    win.btn_updates_check.setEnabled(not win._updates_checking and not cooling and not win._steam_busy)
+    win.btn_updates_check.setEnabled(not win._updates_checking and not cooling and not _updates_busy(win))
     win.btn_updates_check.setToolTip(tr("updates.wait") if cooling else "")
 
 
@@ -159,7 +164,7 @@ def render_updates(win: MainWindow) -> None:
 def _sync_apply_button(win: MainWindow) -> None:
     count = sum(1 for c in win._update_checks.values() if c.isChecked())
     win.btn_update_runtimes.setText(tr("updates.btn_apply", count=count))
-    win.btn_update_runtimes.setEnabled(count > 0 and not win._steam_busy and not win._updates_checking)
+    win.btn_update_runtimes.setEnabled(count > 0 and not _updates_busy(win) and not win._updates_checking)
     win.btn_update_runtimes.setVisible(bool(win._update_checks))  # only once there is something listed
 
 
@@ -252,7 +257,7 @@ def recheck_if_shown(win: MainWindow) -> None:
 
 def apply_selected_updates(win: MainWindow) -> None:
     """Runtimes first (with their follow-ups for the games), then the AppImage, then one summary."""
-    if win._steam_busy or win._updates_checking:
+    if _updates_busy(win) or win._updates_checking:
         return
     selected = [comp for comp, check in win._update_checks.items() if check.isChecked()]
     if not selected:
