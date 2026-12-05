@@ -261,15 +261,21 @@ class _Tree:
         queue: deque[tuple[Path, int]] = deque([(root, 0)])
         code_queue: deque[tuple[Path, int]] = deque()
         if must_list is not None and must_list != root:
-            code_queue.append((must_list, len(must_list.resolve().relative_to(root.resolve()).parts)))
-        # Code folders found while listing go to code_queue, which is always drained first.
+            try:
+                code_queue.append((must_list, len(must_list.resolve().relative_to(root.resolve()).parts)))
+            except (OSError, ValueError):
+                pass
+        # Code folders found while listing go to code_queue, which is always drained first. They also get a
+        # small reserve beyond the budget, so a root with thousands of loose files cannot hide Engine/Binaries.
         listed: set[Path] = set()
         while code_queue or queue:
+            from_code = bool(code_queue)
             cur, depth = (code_queue or queue).popleft()
             if cur in listed:
                 continue
+            limit = max_entries + (max_entries // 4 if from_code else 0)  # code folders: +25% reserve
             if (
-                count >= max_entries
+                count >= limit
                 or (should_stop is not None and should_stop())
                 or (deadline is not None and time.monotonic() >= deadline)
             ):
@@ -278,8 +284,20 @@ class _Tree:
             listed.add(cur)
             count += self._list(
                 cur, queue, code_queue, depth, max_depth,
-                remaining=max_entries - count, should_stop=should_stop, deadline=deadline,
+                remaining=limit - count, should_stop=should_stop, deadline=deadline,
             )
+            if cur == root and self.truncated and max_depth > 0:
+                # Only when the root alone used up the budget: look for the usual code folders by name
+                # (listing order is arbitrary, so they may not have been seen).
+                for name in sorted(_CODE_DIRS):
+                    for spelling in dict.fromkeys((name, name.capitalize(), name.upper())):
+                        path = root / spelling
+                        try:
+                            if path not in listed and not path.is_symlink() and path.is_dir():
+                                self.dirs.setdefault(name, path)
+                                code_queue.append((path, 1))
+                        except OSError:
+                            continue
 
     def _list(
         self,

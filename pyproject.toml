@@ -44,6 +44,8 @@ deckinstall = ["locales/*.json", "locales/qt/*.qm", "assets/icon.png"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# The LAN tests write revisions of hundreds of MB; on a RAM /tmp keeping every run's tmp_path adds GBs.
+tmp_path_retention_policy = "failed"
 filterwarnings = [
     "error::ResourceWarning",
     "error::pytest.PytestUnraisableExceptionWarning",

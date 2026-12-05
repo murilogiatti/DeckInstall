@@ -1054,7 +1054,9 @@ class MainWindow(QMainWindow):
         self._mount_poll_timer.setInterval(5000)
         self._mount_poll_timer.timeout.connect(self._poll_mounted_disks)
         # The first poll (it also fills the install-target libraries) starts after the Library's first load:
-        # running it alongside that load slowed big libraries by ~1 s.
+        # running it alongside that load slowed big libraries by ~1 s. If that load hangs (a slow disk),
+        # start anyway after 5 s so the install targets do not stay empty.
+        QTimer.singleShot(5000, self, self._start_mount_poll)
 
     def _start_mount_poll(self) -> None:
         if self._closing_pending or self._closed or self._mount_poll_timer.isActive():

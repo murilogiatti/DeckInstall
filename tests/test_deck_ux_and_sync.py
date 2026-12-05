@@ -492,3 +492,19 @@ def test_library_list_uses_the_screen_at_1280x800(tmp_path: Path, monkeypatch) -
         win._closing_pending = True
         win.close()
         app.processEvents()
+
+
+def test_tech_walk_reaches_code_folders_past_a_huge_root(tmp_path: Path) -> None:
+    # Thousands of loose files at the root used to use up the budget before Engine/Binaries was read.
+    from deckinstall import gameinfo
+
+    game = tmp_path / "game"
+    code = game / "Engine" / "Binaries"
+    code.mkdir(parents=True)
+    for i in range(80):
+        (game / f"loose{i:03}.dat").touch()
+    (code / "UnityPlayer.dll").touch()
+    exe = game / "Game.exe"
+    exe.write_bytes(b"MZ")
+    tree = gameinfo._Tree(game, max_depth=3, max_entries=60)
+    assert "unityplayer.dll" in tree.files

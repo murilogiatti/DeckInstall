@@ -119,7 +119,8 @@ def test_detect_game_tech_respects_entry_budget(tmp_path: Path, monkeypatch) -> 
     gfx, engine = detect_game_tech(exe, folder, max_entries=50)
     assert gfx == "-"
     assert engine in ("-", "Other")
-    assert counts["entries"] <= 55
+    # One shared budget, plus a 25% reserve that only code folders (bin/) may use.
+    assert counts["entries"] <= 50 + 50 // 4 + 5
 
 
 def test_mounted_steam_library_game_is_found(tmp_path: Path, monkeypatch) -> None:
