@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -424,3 +425,17 @@ def set_shortcut_proton(config_vdf: Path, appid_u32: int, tool_name: str) -> Non
         remove_compat_tool(config_vdf, appid_u32)
         return
     set_compat_tool(config_vdf, appid_u32, cleaned, create_if_missing=True)
+
+
+_VALVE_TOOL_RE = re.compile(r"proton_(\d+|experimental|hotfix)|steamlinuxruntime.*", re.IGNORECASE)
+
+
+def compat_tool_problem(tool: str, steam_root: Path | None) -> bool:
+    """A Steam shortcut forced onto a compatibility tool that is not installed. Valve's own tools
+    (proton_9, proton_experimental...) do not count: Steam downloads them by itself."""
+    from .steam_paths import resolve_proton_dir
+
+    tool = tool.strip()
+    if not tool or _VALVE_TOOL_RE.fullmatch(tool):
+        return False
+    return resolve_proton_dir(tool, steam_root) is None

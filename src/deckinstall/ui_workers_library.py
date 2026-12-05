@@ -18,6 +18,7 @@ from .fsutil import clean_child_env, sleep_inhibit_problem_cached
 from .gameinfo import detect_game_tech
 from .i18n import tr
 from .launcher_scan import ExternalLauncherGame, scan_external_launcher_games
+from .library import exe_problem
 from .manifest import find_manifest, read_manifest_fields
 from .optiscaler import inspect_optiscaler_state
 from .runtime_manager import (
@@ -40,7 +41,7 @@ from .standalone import (
     shortcut_game_dir,
     update_standalone_launch_options,
 )
-from .steam_compat import get_compat_tool_map
+from .steam_compat import compat_tool_problem, get_compat_tool_map
 from .steam_paths import (
     SteamPaths,
     find_proton_binary,
@@ -149,16 +150,25 @@ def compute_library_runner_labels(
     default_lbl = tr("proton.default_is", name=newest.name) if newest is not None else tr("proton.default_label")
     native_lbl = tr("library.tag_native_linux")
 
+    steam_root = paths.steam_root if paths is not None else None
     for entry in entries:
-        runner = compat_map.get(entry.appid_u32, "") or steam_default_lbl
+        tool = compat_map.get(entry.appid_u32, "")
+        runner = tool or steam_default_lbl
         exe_clean = _strip_vdf_quotes(entry.exe)
-        if exe_clean:
+        problem = exe_problem(Path(exe_clean)) if exe_clean else "exe_missing"
+        if exe_clean and not problem:
             runner += _opti_tag(Path(exe_clean))
+        if not problem and compat_tool_problem(tool, steam_root):
+            problem = "proton_missing"
         labels[("steam", str(entry.appid_u32))] = runner
+        if problem:
+            labels[("problem", f"steam:{entry.appid_u32}")] = problem
 
     for game in standalone_games:
         runner = (game.proton_name or default_lbl) + _opti_tag(game.exe_path)
         labels[("standalone", str(game.game_dir))] = runner
+        if problem := exe_problem(game.exe_path):
+            labels[("problem", f"standalone:{game.game_dir}")] = problem
 
     for ext in external_games:
         runner = native_lbl if ext.runner == "linux" else (ext.runner or default_lbl)

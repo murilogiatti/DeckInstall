@@ -56,6 +56,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSpinBox,
     QStackedWidget,
+    QStyle,
     QTabBar,
     QTableWidget,
     QTableWidgetItem,
@@ -128,6 +129,7 @@ from .scanner import (
 )
 from .standalone import (
     StandaloneGame,
+    change_standalone_exe,
     find_existing_installs,
     game_log_dir,
     get_games_dir,
@@ -219,6 +221,7 @@ from .vdf_queue import BatchApplyResult, QueuedVdfEdit, VdfEditQueue, VdfQueueSa
 
 INSTALL_MODE_KEY = "install/mode"  # the mode chosen last, offered first on the next install
 _VDF_WATCH_MS = 5000  # how often queued Steam edits check whether Steam has closed
+_PROBLEM_ROLE = Qt.ItemDataRole.UserRole + 2  # "exe_missing" / "disk_missing" / "proton_missing" / ""
 
 # How versions before 0.32 stored the last presets (one setting each); still read once.
 def _inside_any(path: Path, dirs: set[str] | list[str]) -> bool:
@@ -2614,6 +2617,11 @@ class MainWindow(QMainWindow):
                     tip_parts.append(meta)
                 if executable:
                     tip_parts.append(executable)
+                problem = labels.get(("problem", key), "")
+                if problem:
+                    item.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MessageBoxWarning))
+                    tip_parts.insert(0, self._problem_text(problem))
+                item.setData(_PROBLEM_ROLE, problem)
                 item.setToolTip("\n".join(tip_parts))
                 table.setItem(row, 0, item)
                 table.setItem(row, 1, QTableWidgetItem(source))
@@ -2915,6 +2923,9 @@ class MainWindow(QMainWindow):
             lbl.setVisible(False)
             return
         parts: list[str] = []
+        name_item = self.shortcuts_list.item(row, 0)
+        if name_item is not None and (problem := name_item.data(_PROBLEM_ROLE)):
+            parts.append("⚠ " + self._problem_text(problem))
         play_txt = self._playtime_tooltip(*sel)
         if play_txt:
             parts.append(play_txt)
@@ -3744,6 +3755,11 @@ class MainWindow(QMainWindow):
             return
         if state != "idle":
             return
+        row = self.shortcuts_list.currentRow()
+        name_item = self.shortcuts_list.item(row, 0) if row >= 0 else None
+        if name_item is not None and (problem := name_item.data(_PROBLEM_ROLE)):
+            self._offer_problem_fix(problem, kind, obj)
+            return
         if (
             isinstance(obj, StandaloneGame)
             and obj.proton_name.strip() in ("", "UMU-Proton")
@@ -3759,6 +3775,77 @@ class MainWindow(QMainWindow):
         if not self._confirm_play_with_low_memory(obj.app_name if isinstance(obj, ShortcutEntry) else obj.name):
             return
         self._close_stale_instance(key, obj, lambda: self._launch_library_game(key, kind, obj))
+
+    @staticmethod
+    def _problem_text(problem: str) -> str:
+        return {
+            "exe_missing": tr("library.problem_exe_missing"),
+            "disk_missing": tr("library.problem_disk_missing"),
+            "proton_missing": tr("library.problem_proton_missing"),
+        }.get(problem, problem)
+
+    def _offer_problem_fix(self, problem: str, kind: str, obj: object) -> None:
+        """Play on a broken game: say what is wrong and offer the fixes (Cancel is the default)."""
+        name = obj.app_name if isinstance(obj, ShortcutEntry) else getattr(obj, "name", "")
+        box = QMessageBox(_dialog_parent(self))
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle(__app_name__)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(tr("library.problem_title", name=name) + "\n\n" + self._problem_text(problem))
+        choose = remove = configure = None
+        if problem == "exe_missing" and kind in ("steam", "standalone"):
+            choose = box.addButton(tr("library.problem_choose_exe"), QMessageBox.ButtonRole.AcceptRole)
+            # Same words as the Library's own button: for a Standalone game it is the full uninstall.
+            remove = box.addButton(self.act_remove_game.text().replace("&", ""), QMessageBox.ButtonRole.DestructiveRole)
+        elif problem == "proton_missing":
+            configure = box.addButton(tr("library.problem_configure"), QMessageBox.ButtonRole.AcceptRole)
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(cancel)
+        box.exec()
+        clicked = box.clickedButton()
+        box.deleteLater()
+        if clicked is choose:
+            self._choose_new_exe(kind, obj)
+        elif clicked is remove:
+            self._remove_selected_shortcut()  # asks again before removing anything
+        elif clicked is configure:
+            self._open_configure_game_dialog()
+
+    def _choose_new_exe(self, kind: str, obj: object) -> None:
+        """Point a game whose .exe is gone at the file the user picks (AppID, artwork, playtime kept)."""
+        if isinstance(obj, StandaloneGame):
+            start = obj.game_dir
+        elif isinstance(obj, ShortcutEntry):
+            start = Path(_strip_vdf_quotes(obj.start_dir) or str(Path.home()))
+        else:
+            return
+        while not start.is_dir() and start != start.parent:
+            start = start.parent
+        _pick_file_async(
+            _dialog_parent(self), tr("library.problem_choose_exe"), start, tr("library.problem_exe_filter"),
+            lambda picked: self._apply_new_exe(obj, Path(picked)) if picked else None,
+        )
+
+    def _apply_new_exe(self, obj: object, new_exe: Path) -> None:
+        if isinstance(obj, StandaloneGame):
+            try:
+                change_standalone_exe(obj.game_dir, new_exe)
+            except (OSError, ValueError) as exc:
+                self.notify(tr("library.problem_fix_failed", err=exc), "error")
+                return
+            self.notify(tr("library.problem_fixed", name=obj.name), "success")
+        elif isinstance(obj, ShortcutEntry) and self.paths is not None:
+            queued = self.enqueue_vdf_edit(
+                QueuedVdfEdit(
+                    f"update_shortcut_paths:{self.paths.user_id}:{obj.appid_u32}", "update_shortcut_paths",
+                    obj.appid_u32, obj.app_name,
+                    {"exe_path": str(new_exe), "start_dir": str(new_exe.parent), "expected_exe": obj.exe,
+                     "user_id": self.paths.user_id, "steam_root": str(self.paths.steam_root)},
+                )
+            )
+            if not queued:
+                return
+        self._refresh_shortcuts()
 
     def _confirm_play_with_low_memory(self, name: str) -> bool:
         """Warn before Play when RAM + swap is low: the kernel would kill the game mid-play."""

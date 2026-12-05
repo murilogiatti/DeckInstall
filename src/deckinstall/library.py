@@ -438,3 +438,23 @@ def list_unavailable_games(libraries: list[Library] | None = None) -> list[dict[
                 out.append({"id": str(g.get("id") or ""), "name": str(g["name"]), "library": lib.label})
     out.sort(key=lambda g: g["name"].lower())
     return out
+
+
+def exe_problem(exe: Path) -> str:
+    """"" when the game file is there; "disk_missing" when it sits on a removable disk that is not
+    connected now; "exe_missing" when the file itself is gone (moved or deleted)."""
+    try:
+        if exe.is_file():
+            return ""
+    except OSError:
+        return "exe_missing"
+    mount_bases = set(default_mount_search_roots())
+    for parent in exe.parents:
+        try:
+            if parent.exists():
+                # The nearest folder that exists is a mount base (/run/media/<user>, /mnt...):
+                # the disk below it is not mounted.
+                return "disk_missing" if parent in mount_bases else "exe_missing"
+        except OSError:
+            continue
+    return "exe_missing"

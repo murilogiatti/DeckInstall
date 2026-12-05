@@ -1244,5 +1244,14 @@
   "save_sync.reason_identity_appid": "The shared saves were made for Steam AppID {appids}, not {steam_appid}",
   "save_sync.reason_sync_root_unavailable": "Sync folder unavailable: {detail}",
   "save_sync.reason_waiting_note": "({count} shared file(s) still arriving or damaged; not used)",
-  "ntsync.failed": "Could not enable NTSync: {err}"
+  "ntsync.failed": "Could not enable NTSync: {err}",
+  "library.problem_exe_missing": "The game file is no longer there. It may have been moved or deleted.",
+  "library.problem_disk_missing": "The disk with this game is not connected.",
+  "library.problem_proton_missing": "The compatibility tool chosen for this game is not installed.",
+  "library.problem_title": "{name} can't start.",
+  "library.problem_choose_exe": "Choose the new .exe…",
+  "library.problem_configure": "Configure…",
+  "library.problem_exe_filter": "Windows programs (*.exe *.bat *.msi);;All files (*)",
+  "library.problem_fix_failed": "Could not change the game file: {err}",
+  "library.problem_fixed": "{name} now starts from the new file."
 }

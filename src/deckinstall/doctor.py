@@ -199,8 +199,36 @@ def _steam() -> list[dict[str, str]]:
         out.append(_check("steam", OK, detail))
     if len(roots) > 1:
         out.append(_check("steam_choice", INFO, f"several Steams; choose one with {STEAM_ROOT_ENV}=<path>"))
+    out.extend(_broken_shortcuts())
     out.append(_check("steam_running", INFO, "yes" if is_steam_running() else "no"))
     out.append(_check("gaming_mode", INFO, "yes" if is_gamescope_session() else "no"))
+    return out
+
+
+def _broken_shortcuts() -> list[dict[str, str]]:
+    """Steam shortcuts that would fail on Play: the .exe is gone or a custom Proton is missing."""
+    from .library import exe_problem
+    from .steam_compat import compat_tool_problem, get_compat_tool_map
+    from .steam_paths import resolve_steam_paths
+    from .steam_vdf import _strip_vdf_quotes, load_shortcuts
+
+    try:
+        paths = resolve_steam_paths()
+        if paths is None or not paths.shortcuts_vdf.is_file():
+            return []
+        entries = load_shortcuts(paths.shortcuts_vdf)
+        tools = get_compat_tool_map(paths.config_vdf)
+    except Exception as exc:  # a diagnosis must not crash on a broken file
+        return [_check("shortcuts", WARN, f"could not read shortcuts: {exc}")]
+    out = []
+    for entry in entries:
+        exe = _strip_vdf_quotes(entry.exe)
+        problem = exe_problem(Path(exe)) if exe else "exe_missing"
+        if not problem and compat_tool_problem(tools.get(entry.appid_u32, ""), paths.steam_root):
+            problem = "proton_missing"
+        if problem:
+            status = INFO if problem == "disk_missing" else WARN
+            out.append(_check("shortcut", status, f"{entry.app_name}: {problem.replace('_', ' ')} ({exe})"))
     return out
 
 

@@ -1244,5 +1244,14 @@
   "save_sync.reason_identity_appid": "Os saves compartilhados foram feitos para o AppID {appids} da Steam, não para {steam_appid}",
   "save_sync.reason_sync_root_unavailable": "Pasta de sincronização indisponível: {detail}",
   "save_sync.reason_waiting_note": "({count} arquivo(s) compartilhado(s) ainda chegando ou danificado(s); não usado(s))",
-  "ntsync.failed": "Não foi possível ativar o NTSync: {err}"
+  "ntsync.failed": "Não foi possível ativar o NTSync: {err}",
+  "library.problem_exe_missing": "O arquivo do jogo não está mais lá. Ele pode ter sido movido ou apagado.",
+  "library.problem_disk_missing": "O disco com este jogo não está conectado.",
+  "library.problem_proton_missing": "A ferramenta de compatibilidade escolhida para este jogo não está instalada.",
+  "library.problem_title": "Não é possível iniciar {name}.",
+  "library.problem_choose_exe": "Escolher o novo .exe…",
+  "library.problem_configure": "Configurar…",
+  "library.problem_exe_filter": "Programas do Windows (*.exe *.bat *.msi);;Todos os arquivos (*)",
+  "library.problem_fix_failed": "Não foi possível trocar o arquivo do jogo: {err}",
+  "library.problem_fixed": "{name} agora inicia pelo novo arquivo."
 }
