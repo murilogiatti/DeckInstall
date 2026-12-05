@@ -103,15 +103,16 @@ elif phase == "lan":
     t_srv, t_cli = case / "t_srv.json", case / "t_cli.json"
     for p in (t_srv, t_cli):
         p.unlink(missing_ok=True)
-    with lan_sync.LanSyncServer(folder, "PC", bind_host="127.0.0.1", broadcast=False, trusted_path=t_srv) as srv:
+    with lan_sync.LanSyncServer(folder, "PC", bind_host="127.0.0.1", port=0, trusted_path=t_srv) as srv:
 
         def confirm(_device: str, sas: str) -> bool:
             a = srv.activity
             return sas == a.pending_sas and srv.confirm_pairing(a.pending_pair_id, True)
 
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
+        srv.open_pairing()
         try:
-            res = lan_sync.sync_with_peer(peer, srv.formatted_code, dest, trusted_path=t_cli, confirm_sas=confirm)
+            peer_id = lan_sync.pair_with_peer(f"127.0.0.1:{srv.port}", confirm, trusted_path=t_cli)
+            res = lan_sync.sync_with_peer(peer_id, dest, trusted_path=t_cli)
             out["result"] = "ok"
             out["pulled"] = res.pulled
             out["failures"] = [list(f) for f in getattr(res, "failures", ())]

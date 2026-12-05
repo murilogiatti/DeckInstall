@@ -21,7 +21,7 @@ You can switch a game to the other mode at any time in **Configure**.
 
 | Install game | LAN / Tailscale Save Sync |
 |---|---|
-| ![DeckInstall Install game tab](docs/screenshots/install_game.png) | ![DeckInstall LAN Save Sync dialog](docs/screenshots/lan_step3_pc_connect.png) |
+| ![DeckInstall Install game tab](docs/screenshots/install_game.png) | ![DeckInstall Save Sync review after a LAN exchange](docs/screenshots/lan_step5_pc_review.png) |
 
 | Saves | Settings (Updates and Components) |
 |---|---|
@@ -79,7 +79,7 @@ The built-in updater downloads from this repository's GitHub Releases over HTTPS
 | [Library and bulk actions](docs/LIBRARY.md) | List and Covers views, columns, search and filters, favorites, Play/Stop, artwork, moving and uninstalling, and Proton or OptiScaler changes for many games at once. |
 | [Installing and adopting games](docs/INSTALL_AND_ADOPT.md) | The 3-step Install game flow, Scan Folders, supported Windows installers (GOG, repacks, Inno/NSIS/MSI), which options a new install inherits, and the Adopt games wizard. |
 | [Configure Game and prefix tools](docs/CONFIGURE_GAME.md) | The Mode and Executable header, Proton and rollback, launch options, OptiScaler, switching modes, Winetricks and Wine tools. |
-| [Save sync and backups](docs/SAVE_SYNC.md) | Automatic save snapshots, direct LAN or Tailscale sync with a 6-digit code, folder sync (Syncthing, rclone, rsync, SFTP), conflicts, shared microSD cards and Ludusavi. |
+| [Save sync and backups](docs/SAVE_SYNC.md) | Automatic save snapshots, direct LAN or Tailscale sync with saved pairings, folder sync (Syncthing, rclone, rsync, SFTP), conflicts, shared microSD cards and Ludusavi. |
 | [Settings, components and cleanup](docs/SETTINGS_AND_CLEANUP.md) | Updates, components (Proton, `umu-run`, MangoHud, OptiScaler, system tools), preferences, cleanup and how to remove DeckInstall. |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | `--doctor --share`, FUSE, Flatpak Steam access, `bwrap` user namespaces, run logs, interrupted moves or adoptions, and turning off update checks. |
 
@@ -123,7 +123,7 @@ Save snapshots are taken before risky actions and after play sessions. They are 
 
 There are two ways to keep saves in sync between devices:
 
-- Direct sync with **Saves > Sync on LAN…**. Open the window on both devices: **This device (ready to connect)** starts sharing automatically with a 6-digit code. Under **Connect to another device**, pick the other device, enter its 6-digit code, click **Connect and sync**, and on the first pairing confirm that both screens show the same 6-digit confirmation number (cancel if they differ). Both devices need DeckInstall 0.48.0 or newer. The connection uses TLS 1.3 and works on your Wi-Fi or over Tailscale. Nothing extra needs to be installed, and the temporary server only runs while the window is open.
+- Direct sync with **Saves > Sync on LAN…** over Wi-Fi or Tailscale. Open the window on both devices running the same version of DeckInstall. On one, click **Enable pairing mode**. On the other, enter the address shown and click **Pair device**. Compare the six digits and confirm on both screens. Then choose the saved device and click **Sync**. The connection uses TLS 1.3 and pins both certificates. Use **Edit address** if an IP changes.
 - Folder sync with **Saves > Sync with a folder…**. Each revision is stored as its own ZIP under `<game>/revs/`, which works well with Syncthing, rclone, rsync and SFTP.
 
 Either way, sync never overwrites saves you made offline. Conflicts are shown clearly, with *Skip* as the default. Shared microSD cards get a sync base per device, and you can import and export Ludusavi backups. See [Save sync and backups](docs/SAVE_SYNC.md) for step-by-step instructions.
