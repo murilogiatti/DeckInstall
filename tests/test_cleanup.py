@@ -626,3 +626,12 @@ def test_cleanup_protects_empty_bottles_unmounted_heroic_lutris_and_trash(tmp_pa
     assert (trash_info / "junk.dat.trashinfo").is_file()
 
 
+
+
+def test_old_protonfixes_cache_is_offered_for_removal(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    cache = home / ".cache" / "DeckInstall" / "protonfixes"
+    (cache / "gamefixes-steam").mkdir(parents=True)
+    (cache / "gamefixes-steam" / "1234.py").write_text("x = 1\n", encoding="utf-8")
+    found = {c.path for c in find_cleanup_candidates(None, include_system_caches=True, home_dir=home)}
+    assert cache in found

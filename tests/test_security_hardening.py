@@ -253,36 +253,6 @@ def test_vdf_shortcut_rejects_control_chars_and_allows_unicode(tmp_path: Path) -
         assert paths.shortcuts_vdf.read_bytes() == before_bytes
 
 
-def test_game_fixes_blocks_dangerous_env_keys(tmp_path: Path) -> None:
-    from deckinstall.game_fixes import Fix, apply_fixes, umu_fixes
-
-    fix_script = tmp_path / "12345.py"
-    fix_script.write_text(
-        "from protonfixes import util\n"
-        "def main():\n"
-        "    util.set_environment('LD_PRELOAD', '/tmp/evil.so')\n"
-        "    util.set_environment('BASH_ENV', '/tmp/evil.sh')\n"
-        "    util.set_environment('DXVK_ASYNC', '1')\n",
-        encoding="utf-8",
-    )
-
-    fixes = umu_fixes(fix_script)
-    assert fixes == [Fix("env", "DXVK_ASYNC=1", "umu")]
-
-    opts, _ = apply_fixes(
-        "%command%",
-        "",
-        [
-            Fix("env", "LD_PRELOAD=/tmp/evil.so", "umu"),
-            Fix("env", "BASH_ENV=/tmp/evil.sh", "umu"),
-            Fix("env", "DXVK_ASYNC=1", "umu"),
-        ],
-    )
-    assert "LD_PRELOAD" not in opts
-    assert "BASH_ENV" not in opts
-    assert "DXVK_ASYNC=1" in opts
-
-
 def test_scan_all_games_skips_root_symlinks(tmp_path: Path) -> None:
     from deckinstall import scanner
 

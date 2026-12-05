@@ -23,13 +23,9 @@ Choose **Default** or pin an installed Proton build. In Steam mode, Default uses
 
 There is no GPU setting. On a laptop with integrated and dedicated graphics, DirectX games run on the dedicated card on their own: DXVK and VKD3D-Proton pick it. Since 0.48.1, the old PRIME offload variables are removed from existing games the next time their launcher is updated.
 
-## Fixes, OptiScaler and launch options
+## OptiScaler and launch options
 
 Expand **More options** to see the game-specific settings.
-
-### Valve and UMU game fixes
-
-DeckInstall reads known fixes from Valve's Proton `default_compat_config` and `umu-protonfixes` by parsing the files as data. `protonfixes` is downloaded from a pinned commit and verified by SHA-256. If it finds fixes for your game, you can review the environment variables, arguments and DLL rules and enable them individually.
 
 ### OptiScaler (DLSS, FSR, XeSS)
 

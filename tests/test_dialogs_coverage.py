@@ -597,7 +597,7 @@ def test_bulk_proton_previous_in_gaming_mode_persists_vdf_edit(
     row = proton_bulk_dialog.ProtonRow(game.name, "shortcut", "GE-Current", False, game.game_dir,
                                       ((2147483649, "GE-Current"),), True)
     options = ([("GE-Previous", "GE-Previous")], {}, False)
-    monkeypatch.setattr(proton_bulk_dialog, "collect_rows", lambda _: ([row], [], "GE-Current"))
+    monkeypatch.setattr(proton_bulk_dialog, "collect_rows", lambda _: ([row], "GE-Current"))
     monkeypatch.setattr(proton_bulk_dialog, "collect_target_options", lambda *_: options)
     previous = Mock(return_value=game)
     game.proton_name = "GE-Previous"
@@ -617,7 +617,7 @@ def test_bulk_proton_previous_in_gaming_mode_persists_vdf_edit(
             return False
         return _escape(dialog)
 
-    _modal(lambda: proton_bulk_dialog._show(window, [row], [], "GE-Current", options), [run, finish])
+    _modal(lambda: proton_bulk_dialog._show(window, [row], "GE-Current", options), [run, finish])
     previous.assert_called_once_with(game.game_dir)
     edit, = window._vdf_queue.list_pending()
     assert edit.payload["target_tool"] == "GE-Previous"

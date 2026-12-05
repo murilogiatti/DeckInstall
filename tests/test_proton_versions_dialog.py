@@ -47,8 +47,8 @@ def test_rows_mark_default_games_newest_and_pinned_ones_outdated(tmp_path: Path)
     alpha = _install(tmp_path, "Alpha")
     beta = _install(tmp_path, "Beta")
     proton_policy.set_game_proton(beta.game_dir, "UMU-Proton-11.0-1")
-    rows, orphans, newest = pbd.collect_rows(None)
-    assert newest == "UMU-Proton-11.0-2" and orphans == []
+    rows, newest = pbd.collect_rows(None)
+    assert newest == "UMU-Proton-11.0-2"
     by_name = {r.name: r for r in rows}
     assert by_name["Alpha"].newest and by_name["Alpha"].current == "UMU-Proton-11.0-2"
     assert not by_name["Beta"].newest and by_name["Beta"].current == "UMU-Proton-11.0-1"
@@ -68,16 +68,13 @@ def test_steam_shortcuts_owned_by_a_game_are_not_listed_twice(tmp_path: Path) ->
     with (
         mock.patch.object(pbd, "load_shortcuts", return_value=shortcuts),
         mock.patch.object(pbd, "get_compat_tool_map", return_value=compat),
-        mock.patch.object(pbd, "orphan_shortcut_mappings", return_value=[0x80000099]),
     ):
-        rows, orphans, _ = pbd.collect_rows(paths)
+        rows, _ = pbd.collect_rows(paths)
     assert [(r.name, r.source, r.current) for r in rows] == [
         ("Alpha", "shortcut", "proton_11"),
-        ("Other", "shortcut", "proton_9"),
     ]
     assert rows[0].steam_tools == ((0x80000001, "proton_11"),) and not rows[0].newest
     assert rows[0].game_dir == game.game_dir
-    assert orphans == [0x80000099]
 
 
 def test_update_downloads_a_newer_ge_proton_and_moves_default_games(tmp_path: Path) -> None:
@@ -126,10 +123,9 @@ def test_managed_windows_shortcut_pointing_to_launch_script_is_listed(
     monkeypatch.setattr(proton_bulk_dialog, "list_standalone_games", lambda: [game])
     monkeypatch.setattr(proton_bulk_dialog, "load_shortcuts", lambda _: [shortcut, other])
     monkeypatch.setattr(proton_bulk_dialog, "get_compat_tool_map", lambda _: {appid: "GE-Proton11"})
-    monkeypatch.setattr(proton_bulk_dialog, "orphan_shortcut_mappings", lambda _: [])
     monkeypatch.setattr(proton_bulk_dialog, "newest_default_proton", lambda: None)
 
-    rows, _, _ = proton_bulk_dialog.collect_rows(paths)
+    rows, _ = proton_bulk_dialog.collect_rows(paths)
 
     assert [(row.source, row.game_dir, row.steam_tools) for row in rows] == [
         ("shortcut", game_dir, ((appid, "GE-Proton11"),))
@@ -270,7 +266,7 @@ def test_bulk_proton_steamos_defaults_no_download_confirm_and_single_row_update(
             cb()
 
     win = _FakeWin()
-    rows, orphans, newest = pbd.collect_rows(paths)
+    rows, newest = pbd.collect_rows(paths)
     by_name = {r.name: r for r in rows}
     # Unified row keeps BOTH game_dir and steam_tools for managed Steam shortcuts.
     assert by_name["Alpha"].game_dir == game_a.game_dir
@@ -323,7 +319,7 @@ def test_bulk_proton_steamos_defaults_no_download_confirm_and_single_row_update(
             QTimer.singleShot(25, _close_when_written)
 
         QTimer.singleShot(50, _drive)
-        pbd._show(win, rows, orphans, newest, target_info)  # type: ignore[arg-type]
+        pbd._show(win, rows, newest, target_info)  # type: ignore[arg-type]
         for w in list(win._workers):
             if hasattr(w, "wait"):
                 w.wait(2000)
@@ -467,7 +463,7 @@ def test_proton_bulk_options_and_cancel_steam_preserves_manifests(
                 on_cancelled()
 
     win = _CancelSteamWin()
-    rows, orphans, newest = pbd.collect_rows(paths)
+    rows, newest = pbd.collect_rows(paths)
     target_info = pbd.collect_target_options(paths, newest)
 
     with (
@@ -483,7 +479,7 @@ def test_proton_bulk_options_and_cancel_steam_preserves_manifests(
             QTimer.singleShot(50, dlg.accept)
 
         QTimer.singleShot(30, _drive)
-        pbd._show(win, rows, orphans, newest, target_info)  # type: ignore[arg-type]
+        pbd._show(win, rows, newest, target_info)  # type: ignore[arg-type]
         for w in list(win._workers):
             if hasattr(w, "wait"):
                 w.wait(2000)
