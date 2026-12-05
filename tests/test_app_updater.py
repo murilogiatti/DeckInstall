@@ -260,7 +260,7 @@ def test_signed_release_manifest_controls_appimage_replacement(
     base_url = f"{app_updater.GITHUB_RELEASE_DOWNLOAD_PREFIX}v{latest}/"
     request = mock.Mock(side_effect=lambda url, **_: _make_raw_response(assets[url.removeprefix(base_url)]))
     monkeypatch.setattr(app_updater, "__version__", "0.47.1" if legacy else "0.48.0")
-    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEY", public_key)
+    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEYS", (public_key,))
     monkeypatch.setattr(app_updater, "get_running_appimage", lambda: target)
     monkeypatch.setattr(app_updater.platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(app_updater, "_request_github_with_validated_redirects", request)
@@ -346,7 +346,7 @@ def _sign(tmp_path: Path, payload: bytes, *, namespace: str = "deckinstall-relea
 @pytest.mark.parametrize("extra", [(), ("-O", "hashalg=sha256")])
 def test_release_signature_verified_without_ssh_keygen(tmp_path, monkeypatch, extra) -> None:
     pub, sig = _sign(tmp_path, b'{"version": "9.9.9"}', extra=extra)
-    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEY", pub)
+    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEYS", (pub,))
     monkeypatch.setenv("PATH", "")  # nothing external is run
     assert app_updater._verify_release_signature(b'{"version": "9.9.9"}', sig) == ""
     assert app_updater._verify_release_signature(b'{"version": "9.9.8"}', sig) == "bad_signature"
@@ -357,11 +357,11 @@ def test_release_signature_rejects_other_key_namespace_and_garbage(tmp_path, mon
     pub, _sig = _sign(tmp_path, payload)
     _other_pub, other_key_sig = _sign(tmp_path, payload)
     _pub3, wrong_ns_sig = _sign(tmp_path, payload, namespace="other")
-    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEY", pub)
+    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEYS", (pub,))
     assert app_updater._verify_release_signature(payload, other_key_sig) == "bad_signature"
     # A signature of the right key in another namespace: re-sign with the release key itself.
     pub_ns, ns_sig = _sign(tmp_path, payload, namespace="other")
-    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEY", pub_ns)
+    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEYS", (pub_ns,))
     assert app_updater._verify_release_signature(payload, ns_sig) == "bad_signature"
     for garbage in (b"", b"sig", wrong_ns_sig.replace(b"SSH SIGNATURE", b"SSH SIGNATUR"), b"\xff" * 10):
         assert app_updater._verify_release_signature(payload, garbage) == "bad_signature"
@@ -369,7 +369,7 @@ def test_release_signature_rejects_other_key_namespace_and_garbage(tmp_path, mon
 
 def test_release_signature_without_libcrypto_reports_no_verifier(tmp_path, monkeypatch) -> None:
     pub, sig = _sign(tmp_path, b"{}")
-    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEY", pub)
+    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEYS", (pub,))
     monkeypatch.setattr(app_updater, "_libcrypto", lambda: None)
     assert app_updater._verify_release_signature(b"{}", sig) == "no_verifier"
 
@@ -382,7 +382,7 @@ def test_verifier_self_test_uses_the_loaded_openssl(monkeypatch) -> None:
 
 def test_release_signature_rejects_text_after_the_armor_and_openssl_errors(tmp_path, monkeypatch) -> None:
     pub, sig = _sign(tmp_path, b"{}")
-    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEY", pub)
+    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEYS", (pub,))
     assert app_updater._verify_release_signature(b"{}", sig + b"extra line\n") == "bad_signature"
 
     def openssl_fails(*_args):
@@ -410,3 +410,13 @@ def test_libcrypto_skips_a_mapped_library_without_ed25519(monkeypatch) -> None:
     monkeypatch.setattr("builtins.open", lambda *a, **k: __import__("io").StringIO(maps))
     assert app_updater._libcrypto() is real
     assert tried[0] == "/old dir/libcrypto.so.1.0.0"
+
+
+def test_release_signature_accepts_any_trusted_key_during_rotation(tmp_path, monkeypatch) -> None:
+    old_pub, old_sig = _sign(tmp_path, b"{}")
+    new_pub, new_sig = _sign(tmp_path, b"{}")
+    stranger_pub, stranger_sig = _sign(tmp_path, b"{}")
+    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEYS", (old_pub, new_pub))
+    assert app_updater._verify_release_signature(b"{}", old_sig) == ""
+    assert app_updater._verify_release_signature(b"{}", new_sig) == ""
+    assert app_updater._verify_release_signature(b"{}", stranger_sig) == "bad_signature"

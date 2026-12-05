@@ -32,8 +32,10 @@ GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/late
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases"
 GITHUB_RELEASE_DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/download/"
 
-RELEASE_SIGNING_PUBLIC_KEY = (
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICzxaLnAqYnH2TJe2bgkF3G5f4dcXa/Vv1W4XvGGmIrF deckinstall-release"
+# Keys a release may be signed with. To rotate: ship the new key here in one release (still signed
+# with the old key), sign later releases with the new one, then drop the old key from this tuple.
+RELEASE_SIGNING_PUBLIC_KEYS: tuple[str, ...] = (
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICzxaLnAqYnH2TJe2bgkF3G5f4dcXa/Vv1W4XvGGmIrF deckinstall-release",
 )
 _SIGNER_NAMESPACE = "deckinstall-release"
 
@@ -308,11 +310,11 @@ def _ed25519_verify(lib: ctypes.CDLL, public_key: bytes, signature: bytes, messa
             lib.EVP_PKEY_free(pkey)
 
 
-def _verify_sshsig(payload: bytes, sig_bytes: bytes, signer_public_key: str) -> str:
+def _verify_sshsig(payload: bytes, sig_bytes: bytes, signer_public_keys: tuple[str, ...]) -> str:
     """Verify an `ssh-keygen -Y sign` signature (SSHSIG, PROTOCOL.sshsig) of payload.
 
     Same checks as `ssh-keygen -Y verify` with an allowed_signers file holding only
-    signer_public_key: the embedded key must be exactly that key and the namespace must match.
+    signer_public_keys: the embedded key must be exactly one of them and the namespace must match.
     Ed25519 itself is OpenSSL's. Returns "" on success, or "no_verifier" or "bad_signature".
     """
     try:
@@ -323,7 +325,10 @@ def _verify_sshsig(payload: bytes, sig_bytes: bytes, signer_public_key: str) -> 
         if blob[:6] != _SSHSIG_MAGIC or int.from_bytes(blob[6:10], "big") != 1:
             return "bad_signature"
         key_blob, namespace, reserved, hash_name, sig_blob = _ssh_fields(blob[10:], 5)
-        expected_key = base64.b64decode(signer_public_key.split()[1], validate=True)
+        trusted = [base64.b64decode(key.split()[1], validate=True) for key in signer_public_keys]
+        if key_blob not in trusted:
+            return "bad_signature"
+        expected_key = key_blob
         key_type, public_key = _ssh_fields(expected_key, 2)
         sig_type, raw_sig = _ssh_fields(sig_blob, 2)
     except (UnicodeDecodeError, ValueError, IndexError):
@@ -357,7 +362,7 @@ def _verify_sshsig(payload: bytes, sig_bytes: bytes, signer_public_key: str) -> 
 
 def _verify_release_signature(payload: bytes, sig_bytes: bytes) -> str:
     """Verify signed release metadata with the release key; "" on success, else a cannot_update_reason."""
-    return _verify_sshsig(payload, sig_bytes, RELEASE_SIGNING_PUBLIC_KEY)
+    return _verify_sshsig(payload, sig_bytes, RELEASE_SIGNING_PUBLIC_KEYS)
 
 
 # Made once with `ssh-keygen -Y sign -n deckinstall-release` and a throwaway key (not the release key).
@@ -375,8 +380,8 @@ DbaZw3W4+t00eJn6Ivryfl1EOrMubk58VFJO+Bf4ED
 def verifier_self_test() -> bool:
     """The whole release check (SSHSIG + OpenSSL Ed25519) on a fixed signature; `--smoke-test` runs it."""
     return (
-        _verify_sshsig(_SELF_TEST_PAYLOAD, _SELF_TEST_SIGNATURE, _SELF_TEST_KEY) == ""
-        and _verify_sshsig(_SELF_TEST_PAYLOAD + b"x", _SELF_TEST_SIGNATURE, _SELF_TEST_KEY) == "bad_signature"
+        _verify_sshsig(_SELF_TEST_PAYLOAD, _SELF_TEST_SIGNATURE, (_SELF_TEST_KEY,)) == ""
+        and _verify_sshsig(_SELF_TEST_PAYLOAD + b"x", _SELF_TEST_SIGNATURE, (_SELF_TEST_KEY,)) == "bad_signature"
     )
 
 
