@@ -123,7 +123,7 @@ def test_switch_exe_rejects_outside_and_cross_platform(tmp_path: Path) -> None:
 def test_configure_dialog_switches_exe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from PySide6.QtWidgets import QApplication, QComboBox, QDialog
 
-    from deckinstall import ui
+    from deckinstall import ui, ui_flow_install
     from deckinstall.ui_dialogs import configure_game_dialog as cgd
 
     game = _installed_game(tmp_path)
@@ -142,7 +142,7 @@ def test_configure_dialog_switches_exe(tmp_path: Path, monkeypatch: pytest.Monke
     with (
         mock.patch.object(ui, "resolve_steam_paths", return_value=None),
         mock.patch.object(ui, "find_steam_root", return_value=None),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
         mock.patch.object(standalone, "resolve_game_icon", return_value=None),
     ):

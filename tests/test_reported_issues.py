@@ -129,7 +129,7 @@ class InstallButtonTests(unittest.TestCase):
         from PySide6.QtCore import QSettings
         from PySide6.QtWidgets import QApplication
 
-        from deckinstall import ui
+        from deckinstall import ui, ui_flow_install
         from deckinstall.i18n import tr
 
         app = QApplication.instance() or QApplication([])
@@ -140,7 +140,7 @@ class InstallButtonTests(unittest.TestCase):
             mock.patch.object(ui, "find_steam_root", return_value=None),
             mock.patch.object(ui, "list_standalone_games", return_value=[]),
             mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
-            mock.patch.object(ui, "scan_all_games", return_value=[]),
+            mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
         ):
             win = ui.MainWindow(app)
             try:

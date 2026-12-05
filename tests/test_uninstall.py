@@ -212,13 +212,13 @@ def test_dialog_toggles_update_total_and_lock_items(tmp_path: Path) -> None:
 
 
 def test_remove_existing_button_disabled_while_busy(tmp_path: Path) -> None:
-    from deckinstall import ui
+    from deckinstall import ui, ui_flow_install
 
     app = QApplication.instance() or QApplication([])
     with (
         mock.patch.object(ui, "resolve_steam_paths", return_value=None),
         mock.patch.object(ui, "find_steam_root", return_value=None),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
     ):
         win = ui.MainWindow(app)

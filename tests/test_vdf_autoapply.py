@@ -8,7 +8,7 @@ from unittest import mock
 
 from PySide6.QtWidgets import QApplication
 
-from deckinstall import ui, ui_workers_library
+from deckinstall import ui, ui_flow_install, ui_workers_library
 from deckinstall.vdf_queue import QueuedVdfEdit
 
 
@@ -16,7 +16,7 @@ def _window(app: QApplication) -> ui.MainWindow:
     with (
         mock.patch.object(ui, "resolve_steam_paths", return_value=None),
         mock.patch.object(ui, "find_steam_root", return_value=None),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
     ):
         win = ui.MainWindow(app)

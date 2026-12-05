@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication, QMessageBox, QTableWidgetItem
 
-from deckinstall import library, steam_compat, ui
+from deckinstall import library, steam_compat, ui, ui_flow_library
 from deckinstall import ui_workers_library as wl
 from deckinstall.steam_vdf import ShortcutEntry
 
@@ -87,7 +87,7 @@ def test_play_on_a_broken_game_explains_and_launches_nothing(tmp_path: Path, mon
             return 0
 
         picks: list[Path] = []
-        monkeypatch.setattr(ui, "_pick_file_async", lambda _p, _t, start, _f, _cb: picks.append(start))
+        monkeypatch.setattr(ui_flow_library, "_pick_file_async", lambda _p, _t, start, _f, _cb: picks.append(start))
         monkeypatch.setattr(QMessageBox, "exec", lambda box: press(box, "default"))
         win._play_selected_game()
         assert not launched and not picks  # Enter/Esc: nothing happens

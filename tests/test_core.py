@@ -992,7 +992,8 @@ class CoreTests(unittest.TestCase):
         except ImportError:
             self.skipTest("PySide6 not installed in this environment")
         from deckinstall.theme import apply_theme
-        from deckinstall.ui import FlowLayout, MainWindow
+        from deckinstall.ui import MainWindow
+        from deckinstall.ui_cards import FlowLayout
 
         app = QApplication.instance() or QApplication([])
         apply_theme(app, "dark")
@@ -1007,7 +1008,7 @@ class CoreTests(unittest.TestCase):
         self.assertGreater(fl.minimumSize().width(), 0)
         with (
             mock.patch("deckinstall.ui.resolve_steam_paths", return_value=None),
-            mock.patch("deckinstall.ui.scan_all_games", return_value=[]),
+            mock.patch("deckinstall.ui_flow_install.scan_all_games", return_value=[]),
         ):
             win = MainWindow(app)
             self.assertIn("DeckInstall", win.windowTitle())
@@ -1023,8 +1024,9 @@ class CoreTests(unittest.TestCase):
             mock.patch("deckinstall.ui.find_steam_root", return_value=None),
             mock.patch("deckinstall.ui.scan_external_launcher_games", return_value=[]),
             mock.patch("deckinstall.ui.list_standalone_games", return_value=[]) as standalone,
-            mock.patch("deckinstall.ui.scan_all_games", return_value=[]) as scan,
+            mock.patch("deckinstall.ui_flow_install.scan_all_games", return_value=[]) as scan,
             mock.patch("deckinstall.ui.discover_libraries", return_value=[]) as discover,
+            mock.patch("deckinstall.ui_flow_install.discover_libraries", return_value=[]),
             mock.patch("deckinstall.ui.list_mount_points", return_value=[]) as disks,
         ):
             win = MainWindow(app, smoke=True)
@@ -1322,7 +1324,7 @@ class CoreTests(unittest.TestCase):
                     (root / "shortcuts.vdf").write_bytes(b"corrupt")
                     with (
                         mock.patch("deckinstall.ui.resolve_steam_paths", return_value=paths),
-                        mock.patch("deckinstall.ui.scan_all_games", return_value=[]),
+                        mock.patch("deckinstall.ui_flow_install.scan_all_games", return_value=[]),
                         mock.patch("deckinstall.ui.load_shortcuts", side_effect=ValueError("bad vdf")),
                     ):
                         win = MainWindow(app)

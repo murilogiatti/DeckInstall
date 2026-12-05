@@ -14,7 +14,7 @@ import pytest
 from PySide6.QtCore import Qt, QThread
 from PySide6.QtWidgets import QApplication, QScrollArea
 
-from deckinstall import app_updater, fsutil, relocate, theme, ui
+from deckinstall import app_updater, fsutil, relocate, theme, ui, ui_flow_install, ui_flow_library, ui_flow_settings
 from deckinstall.i18n import tr
 from deckinstall.library import Library
 from deckinstall.standalone import StandaloneGame
@@ -34,7 +34,7 @@ def _window(app: QApplication, tmp: str) -> ui.MainWindow:
     with (
         mock.patch.object(ui, "resolve_steam_paths", return_value=None),
         mock.patch.object(ui, "find_steam_root", return_value=None),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
         mock.patch.object(ui, "list_standalone_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
     ):
@@ -664,7 +664,7 @@ def test_proton_update_locks_library_and_ext_import_err_balances_busy() -> None:
                 def start(self, *_a: object) -> None:
                     return None
 
-            with mock.patch.object(ui, "RuntimeUpdateWorker", _FakeUpdateWorker):
+            with mock.patch.object(ui_flow_settings, "RuntimeUpdateWorker", _FakeUpdateWorker):
                 win._update_runtimes(("proton",))
             assert not win.shortcuts_list.isEnabled()
             assert not win.btn_configure_game.isEnabled()
@@ -695,9 +695,9 @@ def test_proton_update_locks_library_and_ext_import_err_balances_busy() -> None:
             label = f"{tr('library.tag_standalone')} {sa_target.name}"
             with (
                 mock.patch.object(win, "_selected_library_item", return_value=("external", ext)),
-                mock.patch.object(ui.QInputDialog, "getItem", return_value=(label, True)),
-                mock.patch.object(ui, "ExtImportSavesWorker") as worker_cls,
-                mock.patch.object(ui.QMessageBox, "critical"),
+                mock.patch.object(ui_flow_library.QInputDialog, "getItem", return_value=(label, True)),
+                mock.patch.object(ui_flow_library, "ExtImportSavesWorker") as worker_cls,
+                mock.patch.object(ui_flow_library.QMessageBox, "critical"),
             ):
                 fake_w = mock.Mock()
                 fake_w.isRunning.return_value = False

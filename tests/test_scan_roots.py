@@ -120,7 +120,7 @@ def test_scan_folder_defaults_can_be_removed_and_restored(tmp_path: Path) -> Non
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTableWidget
 
-    from deckinstall import ui
+    from deckinstall import ui_flow_install
     from deckinstall.i18n import tr
     from deckinstall.ui_dialogs import configure_game_dialog
 
@@ -165,7 +165,7 @@ def test_scan_folder_defaults_can_be_removed_and_restored(tmp_path: Path) -> Non
 
     with (
         mock.patch.object(Path, "home", return_value=home),
-        mock.patch.object(ui, "default_scan_folders", return_value=[downloads, games]),
+        mock.patch.object(ui_flow_install, "default_scan_folders", return_value=[downloads, games]),
         mock.patch.object(configure_game_dialog, "mounted_disks", return_value=[]),
         mock.patch.object(configure_game_dialog, "_dialog_parent", return_value=None),
         mock.patch.object(configure_game_dialog, "ask_yes_no", return_value=True),

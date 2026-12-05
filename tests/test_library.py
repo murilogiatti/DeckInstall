@@ -154,7 +154,7 @@ def test_install_tab_lists_libraries_disks_and_absent_games(tmp_path: Path, medi
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall import ui
+    from deckinstall import ui, ui_flow_install
 
     lib = library.ensure_library(media / "SD" / "DeckInstall", label="SD")
     src = _source_game(tmp_path)
@@ -169,7 +169,7 @@ def test_install_tab_lists_libraries_disks_and_absent_games(tmp_path: Path, medi
     with (
         mock.patch.object(ui, "resolve_steam_paths", return_value=None),
         mock.patch.object(ui, "find_steam_root", return_value=None),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
     ):
         win = ui.MainWindow(app)

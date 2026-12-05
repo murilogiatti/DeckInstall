@@ -366,7 +366,7 @@ def test_low_memory_names_a_ram_tmp_only_when_it_helps() -> None:
 def test_play_asks_before_starting_with_low_memory() -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    from deckinstall import ui
+    from deckinstall import ui, ui_flow_library
     from deckinstall.i18n import tr
 
     QApplication.instance() or QApplication([])
@@ -379,11 +379,11 @@ def test_play_asks_before_starting_with_low_memory() -> None:
         return int(QMessageBox.StandardButton.Yes if len(seen) == 2 else QMessageBox.StandardButton.Cancel)
 
     win = mock.Mock(spec=[])
-    with mock.patch.object(ui, "_dialog_parent", return_value=None), \
+    with mock.patch.object(ui_flow_library, "_dialog_parent", return_value=None), \
             mock.patch.object(QMessageBox, "exec", answer):
-        with mock.patch.object(ui, "low_memory", return_value=None):
+        with mock.patch.object(ui_flow_library, "low_memory", return_value=None):
             assert ui.MainWindow._confirm_play_with_low_memory(win, "Game")  # enough memory: no question
-        with mock.patch.object(ui, "low_memory", return_value=(6 * gib, 5 * gib)):
+        with mock.patch.object(ui_flow_library, "low_memory", return_value=(6 * gib, 5 * gib)):
             assert not ui.MainWindow._confirm_play_with_low_memory(win, "Game")  # Cancel
             assert ui.MainWindow._confirm_play_with_low_memory(win, "Game")  # Play anyway
     assert len(seen) == 2 and "6.00 GB" in seen[0] and "/tmp" in seen[0] and "5.00 GB" in seen[0]

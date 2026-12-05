@@ -61,14 +61,14 @@ def test_legacy_lsfg_tokens_are_left_alone() -> None:
 def test_install_form_has_one_presets_button_with_summary(tmp_path: Path) -> None:
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall import ui
+    from deckinstall import ui, ui_flow_install
     from deckinstall.i18n import tr
 
     app = QApplication.instance() or QApplication([])
     with (
         mock.patch.object(ui, "resolve_steam_paths", return_value=None),
         mock.patch.object(ui, "find_steam_root", return_value=None),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
     ):
         win = ui.MainWindow(app)

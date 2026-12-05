@@ -211,7 +211,7 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_format_size_bytes_mb_and_gb(self) -> None:
         try:
-            from deckinstall.ui import format_size_bytes
+            from deckinstall.ui_cards import format_size_bytes
         except Exception:
             self.skipTest("PySide6 not installed in this environment")
         self.assertEqual(format_size_bytes(500 * 1024 * 1024), "500.0 MB")

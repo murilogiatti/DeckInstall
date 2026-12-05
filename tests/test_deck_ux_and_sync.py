@@ -11,7 +11,17 @@ from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea, QTableWidgetItem, QWidget
 
-from deckinstall import extractor, i18n, library, library_extras, save_sync, ui, ui_workers
+from deckinstall import (
+    extractor,
+    i18n,
+    library,
+    library_extras,
+    save_sync,
+    ui,
+    ui_flow_install,
+    ui_flow_library,
+    ui_workers,
+)
 from deckinstall.standalone import StandaloneGame
 from deckinstall.ui_cards import _SortableTableItem
 from deckinstall.ui_dialogs import save_sync_dialog
@@ -279,9 +289,9 @@ def test_standalone_offline_warning_defaults_to_cancel_and_allows_play(tmp_path:
     win = _make_offscreen_window(tmp_path, monkeypatch)
     try:
         assert ui._wait_for_workers(app, win, 5)
-        monkeypatch.setattr(ui, "find_steam_root", lambda: None)
+        monkeypatch.setattr(ui_flow_library, "find_steam_root", lambda: None)
         monkeypatch.setattr(ui, "list_umu_proton_dirs", lambda: [])
-        monkeypatch.setattr(ui, "list_default_proton_dirs", lambda: [])
+        monkeypatch.setattr(ui_flow_library, "list_default_proton_dirs", lambda: [])
         monkeypatch.setattr(ui, "is_network_available", lambda: False)
         monkeypatch.setattr(win, "_confirm_play_with_low_memory", lambda _name: True)
         monkeypatch.setattr(win, "_close_stale_instance", lambda _key, _obj, start: start())
@@ -333,12 +343,12 @@ def test_play_with_pinned_or_local_proton_skips_offline_probe(tmp_path: Path, mo
             tmp_path / "launch.sh", tmp_path / "game.desktop",
         )
         monkeypatch.setattr(win, "_selected_library_item", lambda: ("standalone", game))
-        monkeypatch.setattr(ui, "list_default_proton_dirs", lambda: [])
+        monkeypatch.setattr(ui_flow_library, "list_default_proton_dirs", lambda: [])
         win._play_selected_game()
         game.proton_name = "Proton 10.0"
         win._play_selected_game()
         game.proton_name = ""
-        monkeypatch.setattr(ui, "list_default_proton_dirs", lambda: [tmp_path / "UMU-Proton"])
+        monkeypatch.setattr(ui_flow_library, "list_default_proton_dirs", lambda: [tmp_path / "UMU-Proton"])
         monkeypatch.setattr(ui, "list_umu_proton_dirs", lambda: [tmp_path / "UMU-Proton"])
         win._play_selected_game()
         assert win._check_standalone_runtime_online()
@@ -359,7 +369,7 @@ def test_gog_probes_network_only_on_wine_fallback(tmp_path: Path, monkeypatch, u
     monkeypatch.setattr(win, "_selected_library", lambda: (True, None))
     monkeypatch.setattr(win, "_check_standalone_runtime_online", probed)
     monkeypatch.setattr(win, "_refresh_games", lambda: None)
-    monkeypatch.setattr(ui.classify, "is_gog_installer", lambda _: True)
+    monkeypatch.setattr(ui_flow_install.classify, "is_gog_installer", lambda _: True)
     unpack = mock.Mock(return_value=tmp_path, side_effect=extractor.ToolMissingError() if use_wine else None)
     monkeypatch.setattr(ui_workers, "extract_gog_installer", unpack)
     monkeypatch.setattr(ui_workers, "run_windows_installer", wine)

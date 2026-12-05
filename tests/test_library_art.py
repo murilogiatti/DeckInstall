@@ -12,7 +12,7 @@ import requests
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication, QTableWidgetItem
 
-from deckinstall import library_art, steamgriddb, ui
+from deckinstall import library_art, steamgriddb, ui, ui_flow_install
 from deckinstall.i18n import tr
 
 
@@ -95,7 +95,7 @@ def _window(app: QApplication, tmp: str) -> ui.MainWindow:
         mock.patch.object(ui, "find_steam_root", return_value=None),
         mock.patch.object(ui, "list_standalone_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
     ):
         return ui.MainWindow(app)
 

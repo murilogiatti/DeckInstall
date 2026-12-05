@@ -242,7 +242,7 @@ def test_real_batch_adoption_of_loose_folders(app: QApplication, tmp_path: Path,
 def test_main_window_has_one_adopt_entry(app: QApplication, tmp_path: Path) -> None:
     from PySide6.QtCore import QSettings
 
-    from deckinstall import ui
+    from deckinstall import ui, ui_flow_install
 
     with (
         mock.patch.object(
@@ -269,7 +269,7 @@ def test_main_window_has_one_adopt_entry(app: QApplication, tmp_path: Path) -> N
                 return []
 
             with (
-                mock.patch.object(ui, "open_adopt_wizard", fake_open),
+                mock.patch.object(ui_flow_install, "open_adopt_wizard", fake_open),
                 mock.patch.object(win, "_check_steam_running_async", lambda cb: cb(True)),
             ):
                 win.paths = mock.Mock()
@@ -433,7 +433,7 @@ def test_open_adopt_wizard_single_confirm_and_unified_mixed_batch(
         mock.patch.object(save_sync_dialog, "list_save_archives", return_value=[]),
         mock.patch.object(ui, "resolve_steam_paths", return_value=paths),
         mock.patch.object(ui, "find_steam_root", return_value=paths.steam_root),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch("deckinstall.ui_flow_install.scan_all_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
         mock.patch.object(ui, "is_gamescope_session", return_value=False),
         mock.patch.object(ui.MainWindow, "_refresh_games"),
@@ -467,7 +467,7 @@ def test_open_adopt_wizard_single_confirm_and_unified_mixed_batch(
             with (
                 mock.patch.object(win, "_check_steam_running_async", side_effect=_fake_check),
                 mock.patch.object(win, "_confirm_close_steam_async", side_effect=_fake_confirm),
-                mock.patch.object(ui, "open_adopt_wizard", return_value=[res_repoint]),
+                mock.patch("deckinstall.ui_flow_install.open_adopt_wizard", return_value=[res_repoint]),
             ):
                 win._open_adopt_wizard()
             # Repoint-only invokes _confirm_close_steam_async ONCE (no double confirmation).
@@ -479,7 +479,7 @@ def test_open_adopt_wizard_single_confirm_and_unified_mixed_batch(
             with (
                 mock.patch.object(win, "_check_steam_running_async", side_effect=_fake_check),
                 mock.patch.object(win, "_confirm_close_steam_async", side_effect=_fake_confirm),
-                mock.patch.object(ui, "open_adopt_wizard", return_value=[res_repoint, res_add]),
+                mock.patch("deckinstall.ui_flow_install.open_adopt_wizard", return_value=[res_repoint, res_add]),
             ):
                 win._open_adopt_wizard()
             # Mixed repoint + add_to_steam goes through ONE unified queue & ONE confirm.
