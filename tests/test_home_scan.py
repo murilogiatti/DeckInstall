@@ -180,3 +180,18 @@ def test_java_programs_are_not_games_but_lwjgl_games_are(tmp_path) -> None:
         assert detected is not None
         verdict[folder.name] = scanner.looks_like_game(detected)
     assert verdict == {"irpf2023": False, "BlockGame": True}
+
+
+def test_java_game_with_its_library_inside_a_jar_is_a_game(tmp_path) -> None:
+    """libGDX/LWJGL games bundled with packr keep the library inside their jar."""
+    import zipfile
+
+    from deckinstall import scanner
+
+    game = tmp_path / "CardGame"
+    _pe(game / "CardGame.exe")
+    (game / "jre" / "bin").mkdir(parents=True)
+    with zipfile.ZipFile(game / "desktop-1.0.jar", "w") as zf:
+        zf.writestr("com/badlogic/gdx/Game.class", b"x")
+    detected = scanner.scan_game_folder(game)
+    assert detected is not None and scanner.looks_like_game(detected)

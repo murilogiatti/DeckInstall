@@ -174,22 +174,25 @@ def test_remove_runtimes_table_shows_full_names_and_wraps_games(tmp_path: Path) 
     ]
     loader = mock.Mock()
     loader.start.side_effect = lambda: loader.finished_ok.connect.call_args.args[0](items)
-    dlg = None
-    try:
-        with mock.patch("deckinstall.ui_workers.SteamOpWorker", return_value=loader), mock.patch.object(win, "_track_worker"):
-            with mock.patch.object(QDialog, "exec", lambda self: 0):
-                ui_maintenance.open_uninstall_runtimes_dialog(win)
-        dlg = next(w for w in app.topLevelWidgets() if isinstance(w, QDialog) and w.findChild(QTableWidget))
+    seen: dict[str, object] = {}
+
+    def fake_exec(dlg: QDialog) -> int:  # look while the dialog is open (it is deleted right after)
         dlg.show()
         for _ in range(5):
             app.processEvents()
         tbl = dlg.findChild(QTableWidget)
-        assert tbl.columnWidth(0) >= tbl.fontMetrics().horizontalAdvance("UMU-Proton-11.0-2e-x86_64") + 40
-        assert tbl.rowHeight(0) >= 2 * tbl.fontMetrics().height()  # the games wrap
+        seen["name_fits"] = tbl.columnWidth(0) >= tbl.fontMetrics().horizontalAdvance("UMU-Proton-11.0-2e-x86_64") + 40
+        seen["wraps"] = tbl.rowHeight(0) >= 2 * tbl.fontMetrics().height()
         if os.environ.get("DI_SHOT"):
             dlg.grab().save(os.environ["DI_SHOT"])
+        dlg.hide()
+        return 0
+
+    try:
+        with mock.patch("deckinstall.ui_workers.SteamOpWorker", return_value=loader), mock.patch.object(win, "_track_worker"):
+            with mock.patch.object(QDialog, "exec", fake_exec):
+                ui_maintenance.open_uninstall_runtimes_dialog(win)
+        assert seen == {"name_fits": True, "wraps": True}
     finally:
-        if dlg is not None:
-            dlg.close()
         _drain(win, app)
         win.close()

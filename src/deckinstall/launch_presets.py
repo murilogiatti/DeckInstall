@@ -10,6 +10,7 @@ and describe them; the single presets dialog and every caller go through here.
 
 from __future__ import annotations
 
+import re
 import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -63,10 +64,13 @@ OBSOLETE_KEYS = frozenset({
     "PROTON_XESS_UPGRADE", "PROTON_ENABLE_WAYLAND", "PROTON_ENABLE_HDR", "PROTON_PREFER_SDL",
     "PROTON_ENABLE_NVAPI", "DXVK_ENABLE_NVAPI", "PROTON_NO_ESYNC",
     "DXVK_FRAME_RATE", "VKD3D_FRAME_RATE",
-    # The GPU is always automatic (DXVK and VKD3D-Proton pick the dedicated GPU of a hybrid laptop):
-    # the old "dedicated GPU" option's PRIME variables are dropped too.
-    "__NV_PRIME_RENDER_OFFLOAD", "__GLX_VENDOR_LIBRARY_NAME", "__VK_LAYER_NV_optimus", "DRI_PRIME",
 })
+# The GPU is always automatic (DXVK and VKD3D-Proton pick the dedicated GPU of a hybrid laptop):
+# the removed "dedicated GPU" option's variables are cut out of saved lines, nothing else is touched.
+_PRIME_RE = re.compile(
+    r"(?:__NV_PRIME_RENDER_OFFLOAD|__GLX_VENDOR_LIBRARY_NAME|__VK_LAYER_NV_optimus|DRI_PRIME)=\S*\s*"
+)
+_ENV_TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=\S*\s*")
 OBSOLETE_TOKENS = frozenset({"PROTON_FORCE_LARGE_ADDRESS_AWARE=1"})  # =0 still turns it off: kept
 _OBSOLETE_DXVK_KEYS = ("dxgi.maxFrameRate", "d3d9.maxFrameRate")
 _DXVK_MANAGED = frozenset((*_OBSOLETE_DXVK_KEYS, *(t.dxvk.split("=", 1)[0] for t in TOGGLES if t.dxvk)))
@@ -254,9 +258,26 @@ def apply_presets(
     )
 
 
+def _drop_prime(opts: str) -> str:
+    """Cut the old PRIME variables out of the variables before the command (never the game's arguments)."""
+    head, sep, tail = opts.partition("%command%")
+    if not sep:  # no %command%: only the leading variables are variables
+        out: list[str] = []
+        lead = len(opts) - len(opts.lstrip())
+        pos = lead
+        while (m := _ENV_TOKEN_RE.match(opts, pos)) is not None:
+            if not _PRIME_RE.fullmatch(m.group(0)):
+                out.append(m.group(0))
+            pos = m.end()
+        return opts[:lead] + "".join(out) + opts[pos:]
+    head = _PRIME_RE.sub(lambda m: "" if m.start() == 0 or head[m.start() - 1].isspace() else m.group(0), head)
+    return head + sep + tail
+
+
 def migrate_launch_options(opts: str) -> str:
     """Rewrite options saved by older versions: drop obsolete keys and legacy frame caps.
     Anything else is kept."""
+    opts = _drop_prime(opts)
     markers = (
         *OBSOLETE_TOKENS,
         *(f"{key}=" for key in OBSOLETE_KEYS),

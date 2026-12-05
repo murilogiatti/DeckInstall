@@ -108,6 +108,30 @@ _CODE_DIRS = frozenset(
 _DLL_STEM_W_RE = re.compile(rb"(?:[A-Za-z0-9_\-]\x00)+$")
 _DLL_EXT_RE = re.compile(rb"\.(?:[dD][lL][lL]|\x00[dD]\x00[lL]\x00[lL]\x00)")
 _cache: dict[tuple[str, str, int, int, int], tuple[str, str]] = {}
+_JAVA_GAME_JARS = ("lwjgl", "gdx", "jogl", "jinput")
+_JAVA_GAME_PACKAGES = ("org/lwjgl/", "com/badlogic/gdx/", "com/jogamp/")
+_JAR_RE = re.compile(r"\.jar$")
+
+
+def _jars_hold_game_library(tree: _Tree) -> bool:
+    """Whether one of the biggest jars (at most 4, names only: the zip directory) holds LWJGL,
+    libGDX or JOGL classes."""
+    import zipfile
+
+    jars = []
+    for _m, path in tree.matching(_JAR_RE):
+        try:
+            jars.append((path.stat().st_size, path))
+        except OSError:
+            continue
+    for _size, path in sorted(jars, reverse=True)[:4]:
+        try:
+            with zipfile.ZipFile(path) as zf:
+                if any(name.startswith(_JAVA_GAME_PACKAGES) for name in zf.namelist()):
+                    return True
+        except (OSError, zipfile.BadZipFile, ValueError):
+            continue
+    return False
 
 
 def is_unreal_binary_name(name: str) -> bool:
@@ -524,10 +548,12 @@ def _engine(tree: _Tree, exe: Path, map_binary: _MapBinary) -> tuple[str, Path |
         return "KiriKiri", None
     if tree.any_suffix(".wolf"):
         return "WOLF RPG Editor", None
-    if "lwjgl.dll" in f or "lwjgl64.dll" in f:
+    if "lwjgl.dll" in f or "lwjgl64.dll" in f or any(n.startswith(_JAVA_GAME_JARS) for n in f if n.endswith(".jar")):
         return "LWJGL", None  # the Java game library (Minecraft-style games)
     if tree.any_suffix(".jar") and "jre" in d:
-        return "Java", None  # any Java program with its own JRE: not a sign of a game by itself
+        # A Java program with its own JRE (tax returns, office tools) is not a game unless a game
+        # library is packed inside one of its jars (libGDX/LWJGL games bundled with packr).
+        return ("LWJGL" if _jars_hold_game_library(tree) else "Java"), None
     if "nw.dll" in f or "package.nw" in f:
         return "NW.js", None
     if "app.asar" in f or ("v8_context_snapshot.bin" in f and "libcef.dll" not in f):
