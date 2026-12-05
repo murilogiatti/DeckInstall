@@ -13,7 +13,7 @@ from ..i18n import tr
 from ..library import Library
 from ..play_monitor import LOADING, RUNNING
 from ..standalone import StandaloneGame
-from ..ui_cards import _dialog_parent, _is_wine_game_running, format_size_bytes
+from ..ui_cards import _dialog_parent, _is_wine_game_running, ask_yes_no, format_size_bytes
 from ..ui_workers import SteamOpWorker
 
 if TYPE_CHECKING:
@@ -117,8 +117,7 @@ def move_game_to_disk(win: MainWindow, sa: StandaloneGame) -> None:
                 win._end_busy()
                 QMessageBox.warning(_dialog_parent(win), __app_name__, plan_summary(res))
                 return
-            ans = QMessageBox.question(_dialog_parent(win), __app_name__, plan_summary(res))
-            if ans == QMessageBox.StandardButton.Yes:
+            if ask_yes_no(_dialog_parent(win), plan_summary(res)):
                 _run(res)
             else:
                 win._end_busy()

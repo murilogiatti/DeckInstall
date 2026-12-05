@@ -136,7 +136,7 @@ def test_library_buttons_fetch_art_and_the_cover_grid_shows_it(monkeypatch: pyte
             assert cover is not None and cover.parent == library_art.covers_dir()
             win.btn_all_art.click()  # nothing missing any more
             assert win.message_bar.text() == tr("art.nothing_missing")
-            with mock.patch.object(ui_library_art.QMessageBox, "question", return_value=ui.QMessageBox.StandardButton.No) as q:
+            with mock.patch.object(ui_library_art, "ask_yes_no", return_value=False) as q:
                 win.act_game_art.trigger()  # it has art: asks before swapping
                 q.assert_called_once()
         finally:

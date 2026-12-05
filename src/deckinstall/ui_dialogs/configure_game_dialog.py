@@ -82,6 +82,7 @@ from ..ui_cards import (
     _pick_dir_async,
     action_grid,
     action_row,
+    ask_yes_no,
     dialog_footer,
     get_game_log_path,
     note_label,
@@ -213,6 +214,8 @@ def open_scan_folders_dialog(win: MainWindow) -> None:
     dirty = [False]
 
     def _on_restore_defaults() -> None:
+        if not ask_yes_no(dlg, tr("scan_folders.restore_confirm")):
+            return
         removed_defaults.clear()
         win._save_scan_folders([], win._load_scan_folders()[1], [])
         _populate()
@@ -1188,12 +1191,7 @@ def open_configure_game_dialog(win: MainWindow) -> None:
                 else []
             )
             if st_now in ("microsd", "symlink"):
-                ans = QMessageBox.question(
-                    dlg,
-                    __app_name__,
-                    tr("configure.compat_restore_confirm", name=title_name),
-                )
-                if ans != QMessageBox.StandardButton.Yes:
+                if not ask_yes_no(dlg, tr("configure.compat_restore_confirm", name=title_name)):
                     return
                 op_mode = "restore"
                 chosen_target: Path | None = None
@@ -1213,12 +1211,10 @@ def open_configure_game_dialog(win: MainWindow) -> None:
                     if not ok or not picked:
                         return
                     chosen_target = Path(picked)
-                ans = QMessageBox.question(
+                if not ask_yes_no(
                     dlg,
-                    __app_name__,
                     tr("configure.compat_migrate_confirm", name=title_name, target=str(chosen_target)),
-                )
-                if ans != QMessageBox.StandardButton.Yes:
+                ):
                     return
                 op_mode = "migrate"
             else:

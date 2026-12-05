@@ -50,7 +50,7 @@ from ..steam_vdf import (
     set_steam_app_launch_options,
     update_shortcut_launch_options,
 )
-from ..ui_cards import _BusyGuardedDialog, _dialog_guard, _dialog_parent, dialog_footer
+from ..ui_cards import _BusyGuardedDialog, _dialog_guard, _dialog_parent, ask_yes_no, dialog_footer
 from ..ui_workers import SteamOpWorker
 from ..vdf_queue import QueuedVdfEdit, VdfEditOp
 
@@ -442,10 +442,7 @@ def _show(
         if not todo:
             QMessageBox.information(dlg, __app_name__, tr("optiscaler_bulk.none_compatible"))
             return
-        answer = QMessageBox.question(
-            dlg, __app_name__, tr("optiscaler_bulk.confirm_all", count=len(todo))
-        )
-        if answer != QMessageBox.StandardButton.Yes:
+        if not ask_yes_no(dlg, tr("optiscaler_bulk.confirm_all", count=len(todo))):
             return
         for i in range(tbl.rowCount()):
             it = tbl.item(i, 0)
@@ -458,7 +455,10 @@ def _show(
         if not picked:
             QMessageBox.information(dlg, __app_name__, tr("proton_bulk.none_selected"))
             return
-        if not remove:
+        if remove:
+            if not ask_yes_no(dlg, tr("optiscaler_bulk.confirm_remove", count=len(picked))):
+                return
+        else:
             usable = {id(g) for g, compat in current if compat.compatible}
             picked = [g for g in picked if id(g) in usable]
             if not picked:

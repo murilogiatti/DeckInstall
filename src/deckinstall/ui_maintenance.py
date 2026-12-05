@@ -33,6 +33,7 @@ from .ui_cards import (
     _is_wine_game_running,
     _make_card,
     _SortableTableItem,
+    ask_yes_no,
     dialog_footer,
     format_size_bytes,
     section_card,
@@ -401,12 +402,10 @@ def maint_clean_safe(win: MainWindow) -> None:
     if not safe_items:
         win.notify(tr("maint.safe_clean_empty"), "info")
         return
-    ans = QMessageBox.question(
+    if ask_yes_no(
         _dialog_parent(win),
-        __app_name__,
         tr("maint.confirm_safe_clean", count=len(safe_items), size=safe_size),
-    )
-    if ans == QMessageBox.StandardButton.Yes:
+    ):
         _run_maint_delete(win, safe_items)
 
 
@@ -458,12 +457,10 @@ def maint_delete_selected(win: MainWindow) -> None:
         return
 
     sel_size = format_size_bytes(sum(c.size_bytes for c in selected))
-    ans = QMessageBox.question(
+    if ask_yes_no(
         _dialog_parent(win),
-        __app_name__,
         tr("maint.confirm_delete_selected", count=len(selected), size=sel_size),
-    )
-    if ans == QMessageBox.StandardButton.Yes:
+    ):
         _run_maint_delete(win, selected)
 
 
@@ -679,9 +676,9 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
                 + (f" - {tr('runtime.previous_lost', count=len(i.previous_of))}" if i.previous_of else "")
                 for i in chosen
             )
-            if QMessageBox.question(
-                dlg, __app_name__, tr("runtime.uninstall_confirm", count=len(chosen), items=listing)
-            ) != QMessageBox.StandardButton.Yes:
+            if not ask_yes_no(
+                dlg, tr("runtime.uninstall_confirm", count=len(chosen), items=listing)
+            ):
                 return
             op_state["busy"] = True
             for b in (btn_all, btn_none, btn_remove, btn_close):
@@ -795,9 +792,7 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
                     if not removed or win._closing_pending:
                         return
                     if any(item.kind == OPTISCALER and item.name in removed for item in chosen):
-                        if QMessageBox.question(win, __app_name__, tr("runtime.offer_optiscaler_cleanup")) == (
-                            QMessageBox.StandardButton.Yes
-                        ):
+                        if ask_yes_no(win, tr("runtime.offer_optiscaler_cleanup")):
                             from .ui_dialogs.optiscaler_bulk_dialog import bulk_optiscaler_dialog
 
                             bulk_optiscaler_dialog(win, cleanup_only=True)

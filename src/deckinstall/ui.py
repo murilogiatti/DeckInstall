@@ -164,6 +164,7 @@ from .ui_cards import (  # noqa: F401
     _resolve_asset_path,
     _setting_bool,
     _SortableTableItem,
+    ask_yes_no,
     format_size_bytes,
     get_game_log_path,
     shortcut_target_button,
@@ -456,6 +457,7 @@ class MainWindow(QMainWindow):
         self._steam_detect_req_id = 0
         self._extract_worker: ExtractWorker | None = None
         self._scan_worker: ScanWorker | None = None
+        self._initial_scan_pending = True
         self._library_size_worker: SteamOpWorker | None = None
         self._play = PlayMonitor(self)
         self._play.changed.connect(self._on_play_changed)
@@ -470,7 +472,6 @@ class MainWindow(QMainWindow):
         self._setup_mount_watcher()
         self._refresh_libraries()
         self._apply_saved_theme()
-        self._refresh_games()
         self._redetect_steam()
         if not smoke and self._first_run:
             from .ui_system import show_welcome
@@ -535,12 +536,8 @@ class MainWindow(QMainWindow):
         hidden_read_only = not self.isVisible() and self._only_read_only_work()
         if hidden_read_only:  # a scan stuck on a slow disk: it only reads, so stop it without asking
             logging.warning("Read-only workers still running after close: %s", [type(w).__name__ for w in running])
-        ans = (
-            QMessageBox.StandardButton.Yes
-            if hidden_read_only
-            else QMessageBox.question(_dialog_parent(self), __app_name__, tr("status.closing_force_prompt"))
-        )
-        if ans == QMessageBox.StandardButton.Yes:
+        should_force = hidden_read_only or ask_yes_no(_dialog_parent(self), tr("status.closing_force_prompt"))
+        if should_force:
             for w in list(self._active_workers):
                 if w.isRunning():
                     if hasattr(w, "cancel") and callable(w.cancel):
@@ -874,6 +871,7 @@ class MainWindow(QMainWindow):
         self._track_worker(worker)
         worker.ready.connect(_on_detected)
         worker.failed.connect(self._on_background_failed)
+        worker.finished.connect(self._maybe_start_initial_scan)
         worker.start()
 
     def _refresh_steam_account_selector(self) -> None:
@@ -1184,12 +1182,7 @@ class MainWindow(QMainWindow):
         box.addButton(QMessageBox.StandardButton.Ok)
         box.exec()
         if box.clickedButton() is fix_btn:
-            ans = QMessageBox.question(
-                _dialog_parent(self),
-                __app_name__,
-                tr("runtime.bwrap_fix_confirm"),
-            )
-            if ans != QMessageBox.StandardButton.Yes:
+            if not ask_yes_no(_dialog_parent(self), tr("runtime.bwrap_fix_confirm")):
                 return
             self.status_label.setText(tr("runtime.bwrap_fix_btn"))
 
@@ -1366,7 +1359,7 @@ class MainWindow(QMainWindow):
             self._ask_update_with_pending_edits(pending, updated_path, summary=summary)
         else:
             text = f"{summary}\n\n{tr('app_update.done_relaunch', latest=info.latest_version)}".strip()
-            if QMessageBox.question(_dialog_parent(self), __app_name__, text) == QMessageBox.StandardButton.Yes:
+            if ask_yes_no(_dialog_parent(self), text):
                 self._restart_updated_appimage(updated_path)
 
     def _probe_install_source(self, inspect: Callable[[], object], ready: Callable[[object], None]) -> None:
@@ -1582,9 +1575,24 @@ class MainWindow(QMainWindow):
         self.settings.sync()
         self._update_scan_folders_label()
 
-    def _enabled_scan_roots(self) -> list[Path]:
+    def _enabled_scan_roots(
+        self,
+        *,
+        should_stop: Callable[[], bool] | None = None,
+        deadline: float | None = None,
+        disabled: set[str] | None = None,
+        removed: set[str] | None = None,
+        custom_entries: list[dict[str, object]] | None = None,
+    ) -> list[Path]:
         """Return deduplicated list of enabled scan root Paths."""
-        defaults, custom_entries = self._load_scan_folders()
+        if disabled is None or removed is None or custom_entries is None:
+            defaults, custom_entries = self._load_scan_folders()
+        else:
+            defaults = [
+                (p, str(p) not in disabled)
+                for p in (Path.home(), *default_scan_roots(should_stop=should_stop, deadline=deadline))
+                if str(p) not in removed
+            ]
         roots: list[Path] = []
         seen: set[Path] = set()
         candidates: list[Path] = [p for p, enabled in defaults if enabled]
@@ -1603,22 +1611,48 @@ class MainWindow(QMainWindow):
                 roots.append(p)
         return roots
 
-    def _update_scan_folders_label(self) -> None:
+    def _update_scan_folders_label(self, *, count: int | None = None, partial: bool = False) -> None:
         """Update the muted active scan folder count label."""
         if hasattr(self, "lbl_scan_folders_count"):
-            count = len(self._enabled_scan_roots())
-            self.lbl_scan_folders_count.setText(
-                tr("scan_folders.active_count", count=count)
-            )
+            if count is None:
+                count = len(self._enabled_scan_roots())
+            text = tr("scan_folders.active_count", count=count)
+            if partial:
+                text = f"{text} · {tr('scan_folders.partial')}"
+            self.lbl_scan_folders_count.setText(text)
 
     def _open_scan_folders_dialog(self) -> None:
         open_scan_folders_dialog(self)
 
     def _refresh_games(self, *, on_done: Callable[[], None] | None = None) -> None:
+        self._initial_scan_pending = False
         self.btn_scan_folders.setEnabled(False)
-        self._update_scan_folders_label()
-        roots = [] if self._smoke else self._enabled_scan_roots()
-        worker = ScanWorker(roots=roots, scan_fn=scan_all_games)
+        if self._smoke:
+            worker = ScanWorker(roots=[], scan_fn=scan_all_games)
+        else:
+            raw_custom = self.settings.value("scan_folders/custom", "[]")
+            try:
+                parsed_custom = json.loads(raw_custom) if isinstance(raw_custom, str) else []
+            except Exception:
+                parsed_custom = []
+            custom_entries: list[dict[str, object]] = [
+                {"path": str(item["path"]), "enabled": bool(item.get("enabled", True))}
+                for item in parsed_custom
+                if isinstance(item, dict) and item.get("path")
+            ] if isinstance(parsed_custom, list) else []
+            disabled = self._scan_folder_set("scan_folders/disabled_defaults")
+            removed = self._scan_folder_set("scan_folders/removed_defaults")
+            worker = ScanWorker(
+                roots=None,
+                scan_fn=scan_all_games,
+                roots_fn=lambda stop, deadline: self._enabled_scan_roots(
+                    should_stop=stop,
+                    deadline=deadline,
+                    disabled=disabled,
+                    removed=removed,
+                    custom_entries=custom_entries,
+                ),
+            )
         self._scan_worker = worker
         self._track_worker(worker)
         worker.finished_scan.connect(
@@ -1626,12 +1660,14 @@ class MainWindow(QMainWindow):
         )
         if on_done is not None:
             worker.finished.connect(on_done)
-        worker.start()
+        worker.start(QThread.Priority.LowestPriority)
 
     def _on_games_scanned(self, worker: ScanWorker, games: list[DetectedGame]) -> None:
         if worker is not self._scan_worker:
             return
         self.btn_scan_folders.setEnabled(True)
+        if worker.scanned_root_count is not None:
+            self._update_scan_folders_label(count=worker.scanned_root_count, partial=worker.partial)
         self._all_detected_games = games
         others = sum(1 for g in games if not g.looks_like_game)
         self.chk_show_other_programs.setText(tr("add.show_other_programs", count=others))
@@ -2266,6 +2302,8 @@ class MainWindow(QMainWindow):
         self._retarget_stale_defaults(standalone_games)
         if rows:
             self._measure_library_sizes(entries, standalone_games, external_games, paths_snapshot)
+        if self._initial_scan_pending:
+            self._maybe_start_initial_scan()
 
     def _measure_library_sizes(
         self, entries: list[ShortcutEntry], games: list[StandaloneGame],
@@ -2353,7 +2391,13 @@ class MainWindow(QMainWindow):
         worker.failed.connect(self._on_background_failed)
         if on_done is not None:
             worker.finished.connect(on_done)
+        if self._initial_scan_pending:
+            worker.finished.connect(self._maybe_start_initial_scan)
         worker.start()
+
+    def _maybe_start_initial_scan(self) -> None:
+        if self._initial_scan_pending and not self._closed and not self._closing_pending:
+            self._refresh_games()
 
     def _offer_steam_sandbox_access(self, steam_root: Path, folders: list[Path]) -> None:
         from .ui_system import offer_steam_sandbox_access
@@ -2782,6 +2826,8 @@ class MainWindow(QMainWindow):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             self,
         )
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        box.setEscapeButton(QMessageBox.StandardButton.No)
         box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self._restart_prompt = box
         steam_root = self.paths.steam_root
@@ -2800,6 +2846,8 @@ class MainWindow(QMainWindow):
         box.open()
 
     def _clear_vdf_queue(self) -> None:
+        if not ask_yes_no(_dialog_parent(self), tr("vdf_queue.clear_confirm")):
+            return
         try:
             self._vdf_queue.clear()
         except VdfQueueSaveError as exc:
@@ -3302,9 +3350,7 @@ class MainWindow(QMainWindow):
         state = self._play.state(key)
         if state == RUNNING:
             name = obj.app_name if isinstance(obj, ShortcutEntry) else obj.name
-            if QMessageBox.question(
-                _dialog_parent(self), __app_name__, tr("play.confirm_stop", name=name)
-            ) == QMessageBox.StandardButton.Yes:
+            if ask_yes_no(_dialog_parent(self), tr("play.confirm_stop", name=name)):
                 self._play.stop(key)
             return
         if state != "idle":
@@ -3526,12 +3572,10 @@ class MainWindow(QMainWindow):
                     on_cancelled()
                 return
             if running and not is_gamescope_session():  # Gaming Mode cannot close Steam
-                ans = QMessageBox.question(
+                if not ask_yes_no(
                     parent or self,
-                    __app_name__,
                     prompt or tr("proton.steam_running_confirm"),
-                )
-                if ans != QMessageBox.StandardButton.Yes:
+                ):
                     if on_cancelled is not None:
                         on_cancelled()
                     return
@@ -3809,7 +3853,7 @@ class MainWindow(QMainWindow):
             if target == STEAM
             else tr("mode.switch_confirm_standalone", name=game.name)
         )
-        if QMessageBox.question(parent, __app_name__, question) != QMessageBox.StandardButton.Yes:
+        if not ask_yes_no(parent, question):
             return
         paths = self.paths
 
@@ -4114,12 +4158,10 @@ class MainWindow(QMainWindow):
             return
 
         if steam_entry is not None and self.paths is not None:
-            ans = QMessageBox.question(
+            if ask_yes_no(
                 _dialog_parent(self),
-                __app_name__,
                 tr("library.remove_confirm", name=steam_entry.app_name),
-            )
-            if ans == QMessageBox.StandardButton.Yes:
+            ):
                 self._remove_steam_shortcut_async(steam_entry, refresh_games=True)
 
     def _remove_selected_shortcut(self) -> None:
@@ -4143,12 +4185,10 @@ class MainWindow(QMainWindow):
         if game is not None:
             self._uninstall_standalone_async(game, steam_entry=entry)
             return
-        ans = QMessageBox.question(
+        if not ask_yes_no(
             _dialog_parent(self),
-            __app_name__,
             tr("library.remove_confirm", name=entry.app_name),
-        )
-        if ans != QMessageBox.StandardButton.Yes:
+        ):
             return
         self._remove_steam_shortcut_async(entry)
 

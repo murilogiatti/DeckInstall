@@ -5,9 +5,11 @@ from __future__ import annotations
 import os
 import re
 import struct
+import threading
+import time
 from collections import deque
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -102,26 +104,52 @@ def _only_loose_exes(folder: Path) -> bool:
     return len(exes) >= 2 and len(exes) == len(entries)
 
 
-def looks_like_game(game: DetectedGame) -> bool:
+def looks_like_game(
+    game: DetectedGame,
+    *,
+    should_stop: Callable[[], bool] | None = None,
+    deadline: float | None = None,
+) -> bool:
     """A game is a window program that draws with DirectX, Vulkan, OpenGL or DirectDraw, or sits in
     a recognized engine (Unity, Unreal, Godot, RPG Maker, Ren'Py...). Read from the files only,
     with the same detector as the Library's Graphics and Engine columns."""
     if _only_loose_exes(game.primary_exe.parent):
         return False
     for exe in [game.primary_exe, *[e for e in game.executables if e != game.primary_exe][:3]]:
+        if should_stop is not None and should_stop():
+            return False
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
         if _pe_subsystem(exe) not in (None, _PE_GUI):
             continue
-        graphics, engine = detect_game_tech(exe, game.root_dir)
+        try:
+            graphics, engine = detect_game_tech(
+                exe,
+                game.root_dir,
+                should_stop=should_stop,
+                deadline=deadline,
+            )
+        except TypeError:
+            graphics, engine = detect_game_tech(exe, game.root_dir)
         if graphics != "-" or engine not in ("-", "Other"):
             return True
     return False
 
 
-def _judged(game: DetectedGame | None) -> DetectedGame | None:
+def _judged(
+    game: DetectedGame | None,
+    *,
+    should_stop: Callable[[], bool] | None = None,
+    deadline: float | None = None,
+) -> DetectedGame | None:
     if game is None:
         return None
     try:
-        return game if looks_like_game(game) else replace(game, looks_like_game=False)
+        return (
+            game
+            if looks_like_game(game, should_stop=should_stop, deadline=deadline)
+            else replace(game, looks_like_game=False)
+        )
     except Exception:
         return game  # never hide a folder because the check itself failed
 
@@ -356,15 +384,25 @@ def _extract_steam_appid(
     return None
 
 
+CANDIDATE_SCAN_MAX_ENTRIES = 8000
+VISIBLE_SUBDIRS_MAX_ENTRIES = 2000
+DEFAULT_ROOT_SCAN_TIMEOUT_S = 10.0
+DEFAULT_TOTAL_SCAN_TIMEOUT_S = 20.0
+
+
 def _scan_game_tree_scandir(
     game_dir: Path,
     exe_max_depth: int = 4,
     appid_max_depth: int = 8,
     should_stop: Callable[[], bool] | None = None,
+    *,
+    max_entries: int = CANDIDATE_SCAN_MAX_ENTRIES,
+    deadline: float | None = None,
 ) -> tuple[list[Path], int | None]:
     """Traverse game_dir once via os.scandir(), returning (ranked_exes, steam_appid).
 
     should_stop: polled between folders; when it says True the walk gives up and finds nothing.
+    deadline / max_entries: when hit, stop walking and decide with what was found so far.
     """
     exe_scored: list[tuple[tuple[int, int, int, int, int], Path]] = []
     appid_files: list[Path] = []
@@ -376,26 +414,43 @@ def _scan_game_tree_scandir(
     }
     max_dir_depth = max(exe_max_depth - 1, appid_max_depth)
     queue: deque[tuple[Path, int]] = deque([(game_dir, 0)])
+    visited_entries = 0
 
     while queue:
         if should_stop is not None and should_stop():
             return [], None
+        if visited_entries >= max_entries:
+            break
+        if deadline is not None and time.monotonic() >= deadline:
+            break
         cur_dir, dir_depth = queue.popleft()
         subdirs: list[Path] = []
         collect_exes = dir_depth < exe_max_depth
         collect_appid = dir_depth <= appid_max_depth
         descend = dir_depth < max_dir_depth
         rel_depth = dir_depth + 1
+        budget_hit = False
 
         try:
             with os.scandir(cur_dir) as it:
                 for entry in it:
+                    visited_entries += 1
+                    if visited_entries > max_entries:
+                        budget_hit = True
+                        break
+                    if (visited_entries & 255) == 0:
+                        if should_stop is not None and should_stop():
+                            return [], None
+                        if deadline is not None and time.monotonic() >= deadline:
+                            budget_hit = True
+                            break
                     name = entry.name
+                    low = name.lower()
                     try:
                         if entry.is_symlink():
                             continue
                         if entry.is_dir(follow_symlinks=False):
-                            if descend and not name.startswith("."):
+                            if descend and not name.startswith(".") and low not in HOME_SCAN_SKIP:
                                 subdirs.append(Path(entry.path))
                             continue
                         if not entry.is_file(follow_symlinks=False):
@@ -403,7 +458,6 @@ def _scan_game_tree_scandir(
                     except OSError:
                         continue
 
-                    low = name.lower()
                     if collect_exes and low.endswith(".exe"):
                         if not any(pat in low for pat in IGNORED_EXE_PATTERNS) and is_proton_exe(Path(entry.path)):
                             try:
@@ -423,6 +477,9 @@ def _scan_game_tree_scandir(
         except OSError:
             continue
 
+        if budget_hit:
+            break
+
         if subdirs:
             subdirs.sort(key=lambda p: p.name)
             for sub in subdirs:
@@ -433,11 +490,16 @@ def _scan_game_tree_scandir(
     return ranked_exes, steam_appid
 
 
-def scan_game_folder(game_dir: Path, should_stop: Callable[[], bool] | None = None) -> DetectedGame | None:
+def scan_game_folder(
+    game_dir: Path,
+    should_stop: Callable[[], bool] | None = None,
+    *,
+    deadline: float | None = None,
+) -> DetectedGame | None:
     """Inspect a single game directory and return a DetectedGame if executables exist."""
     if not game_dir.is_dir():
         return None
-    exes, steam_appid = _scan_game_tree_scandir(game_dir, should_stop=should_stop)
+    exes, steam_appid = _scan_game_tree_scandir(game_dir, should_stop=should_stop, deadline=deadline)
     if not exes:
         return None
     return DetectedGame(
@@ -464,6 +526,9 @@ HOME_SCAN_SKIP = frozenset(
     {
         "compatdata", "prefixes", "pfx", "drive_c", "node_modules", "steamapps", "shadercache",
         "deckinstall", "lost+found", "system volume information", "__pycache__", "snap",
+        ".git", ".hg", ".svn", "site-packages", "dist-packages", "venv", ".venv", "virtualenv",
+        "bower_components", ".cache", ".npm", ".yarn", ".pnpm-store", ".tox", ".mypy_cache",
+        ".pytest_cache", ".ruff_cache",
         # Repack / installer side folders (QuickSFV.exe, redistributables) are never the game.
         "md5", "_redist", "redist", "_commonredist", "commonredist", "directx", "vcredist", "__installer",
     }
@@ -503,6 +568,9 @@ def find_home_game_dirs(
     max_depth: int = HOME_SCAN_MAX_DEPTH,
     max_dirs: int = HOME_SCAN_MAX_DIRS,
     should_stop: Callable[[], bool] | None = None,
+    *,
+    deadline: float | None = None,
+    on_partial: Callable[[], None] | None = None,
 ) -> list[Path]:
     """Game folders under home: walks down until the first folder that holds an exe.
 
@@ -516,24 +584,42 @@ def find_home_game_dirs(
     while queue and visited < max_dirs:
         if should_stop is not None and should_stop():
             return []
+        if deadline is not None and time.monotonic() >= deadline:
+            if on_partial is not None:
+                on_partial()
+            break
         cur, depth = queue.popleft()
         visited += 1
+        subdirs: list[Path] = []
+        seen_entries = 0
         try:
             with os.scandir(cur) as it:
-                subdirs = sorted(
-                    (
-                        Path(e.path)
-                        for e in it
-                        if not e.name.startswith(".")
-                        and e.name.lower() not in HOME_SCAN_SKIP
-                        and not e.is_symlink()
-                        and e.is_dir(follow_symlinks=False)
-                    ),
-                    key=lambda p: p.name,
-                )
+                for entry in it:
+                    if (seen_entries & 255) == 0:
+                        if should_stop is not None and should_stop():
+                            return []
+                        if deadline is not None and time.monotonic() >= deadline:
+                            if on_partial is not None:
+                                on_partial()
+                            return found
+                    seen_entries += 1
+                    if entry.name.startswith(".") or entry.name.lower() in HOME_SCAN_SKIP:
+                        continue
+                    try:
+                        if not entry.is_symlink() and entry.is_dir(follow_symlinks=False):
+                            subdirs.append(Path(entry.path))
+                    except OSError:
+                        continue
         except OSError:
             continue
+        subdirs.sort(key=lambda p: p.name)
         for sub in subdirs:
+            if should_stop is not None and should_stop():
+                return []
+            if deadline is not None and time.monotonic() >= deadline:
+                if on_partial is not None:
+                    on_partial()
+                return found
             container = depth == 0 and sub.name.lower() in _HOME_CONTAINERS
             if not container and _dir_has_game_exe(sub):
                 game_dir = sub
@@ -547,6 +633,8 @@ def find_home_game_dirs(
                     found.append(game_dir)
             elif depth + 1 < max_depth:
                 queue.append((sub, depth + 1))
+    if queue and visited >= max_dirs and on_partial is not None:
+        on_partial()
     return found
 
 
@@ -622,40 +710,89 @@ def mounted_disks(mountinfo: str | None = None) -> list[Path]:
     return disks
 
 
-def _visible_subdirs(path: Path) -> list[Path]:
+def _visible_subdirs(
+    path: Path,
+    *,
+    max_entries: int = VISIBLE_SUBDIRS_MAX_ENTRIES,
+    should_stop: Callable[[], bool] | None = None,
+    deadline: float | None = None,
+    on_partial: Callable[[], None] | None = None,
+) -> list[Path]:
+    out: list[Path] = []
+    seen_entries = 0
     try:
         with os.scandir(path) as it:
-            entries = sorted((e for e in it if not e.name.startswith(".")), key=lambda e: e.name)
+            for entry in it:
+                if seen_entries >= max_entries:
+                    if on_partial is not None:
+                        on_partial()
+                    break
+                if (seen_entries & 255) == 0:
+                    if should_stop is not None and should_stop():
+                        return []
+                    if deadline is not None and time.monotonic() >= deadline:
+                        if on_partial is not None:
+                            on_partial()
+                        break
+                seen_entries += 1
+                if entry.name.startswith("."):
+                    continue
+                low = entry.name.lower()
+                if low in _SKIP_DISK_CHILDREN or low in HOME_SCAN_SKIP:
+                    continue
+                try:
+                    if entry.is_symlink() or not entry.is_dir(follow_symlinks=True):
+                        continue
+                except OSError:
+                    continue
+                out.append(Path(entry.path))
     except OSError:
         return []
-    out: list[Path] = []
-    for entry in entries:
-        try:
-            if entry.is_symlink() or not entry.is_dir(follow_symlinks=True):
-                continue
-        except OSError:
-            continue
-        if entry.name.lower() not in _SKIP_DISK_CHILDREN:
-            out.append(Path(entry.path))
+    out.sort(key=lambda p: p.name)
     return out
 
 
-def default_scan_roots() -> list[Path]:
+def default_scan_roots(
+    *,
+    should_stop: Callable[[], bool] | None = None,
+    deadline: float | None = None,
+    on_partial: Callable[[], None] | None = None,
+) -> list[Path]:
     """Mounted cards and disks (each child folder is a game), plus their Games and first-level folders.
 
     Only disks really mounted (mountinfo) and readable are used. Home is walked separately.
     """
     roots: list[Path] = []
     for disk in mounted_disks():
+        if should_stop is not None and should_stop():
+            return []
+        if deadline is not None and time.monotonic() >= deadline:
+            if on_partial is not None:
+                on_partial()
+            break
         roots.append(disk)
         games_sub = disk / "Games"
         if _safe_is_dir(games_sub):
             roots.append(games_sub)
-        for sub in _visible_subdirs(disk):
+        disk_steam_common = disk / "steamapps" / "common"
+        if _safe_is_dir(disk_steam_common):
+            roots.append(disk_steam_common)
+        for sub in _visible_subdirs(
+            disk, should_stop=should_stop, deadline=deadline, on_partial=on_partial
+        ):
+            if should_stop is not None and should_stop():
+                return []
+            if deadline is not None and time.monotonic() >= deadline:
+                if on_partial is not None:
+                    on_partial()
+                break
             if _dir_has_game_exe(sub):
                 continue
             sub_games = sub / "Games"
             roots.append(sub_games if _safe_is_dir(sub_games) else sub)
+            sub_steam_common = sub / "steamapps" / "common"
+            if _safe_is_dir(sub_steam_common):
+                roots.append(sub_steam_common)
     deduped: list[Path] = []
     seen_roots: set[Path] = set()
     for r in roots:
@@ -672,7 +809,13 @@ def default_scan_roots() -> list[Path]:
 
 
 def scan_all_games(
-    roots: list[Path] | None = None, should_stop: Callable[[], bool] | None = None
+    roots: list[Path] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    *,
+    root_timeout_s: float = DEFAULT_ROOT_SCAN_TIMEOUT_S,
+    total_timeout_s: float = DEFAULT_TOTAL_SCAN_TIMEOUT_S,
+    deadline: float | None = None,
+    on_partial: Callable[[], None] | None = None,
 ) -> list[DetectedGame]:
     """Scan roots for installed/extracted games.
 
@@ -682,97 +825,183 @@ def scan_all_games(
     The home folder is walked down to each game folder (find_home_game_dirs); any other root is a
     container whose top-level folders are games. None = home + cards/disks (default_scan_roots).
     """
+    overall_deadline = deadline if deadline is not None else (time.monotonic() + total_timeout_s)
+    partial_event = threading.Event()
     seen: set[Path] = set()
-    candidates: list[Path] = []
+    results: list[DetectedGame] = []
     home = Path.home()
     try:
         home_res = home.resolve()
     except OSError:
         home_res = home
-    scan_roots = roots if roots is not None else [home, *default_scan_roots()]
+    scan_roots = (
+        roots
+        if roots is not None
+        else [
+            home,
+            *default_scan_roots(
+                should_stop=should_stop,
+                deadline=overall_deadline,
+                on_partial=partial_event.set,
+            ),
+        ]
+    )
     containers = {Path(os.path.realpath(root)) for root in scan_roots}
+    max_workers = min(8, os.cpu_count() or 4)
+
+    def _scan_one(child: Path, root_deadline: float) -> DetectedGame | None:
+        if time.monotonic() >= root_deadline:
+            partial_event.set()
+            return None
+        try:
+            found = scan_game_folder(child, should_stop, deadline=root_deadline)
+        except TypeError:
+            found = scan_game_folder(child, should_stop)
+        if time.monotonic() >= root_deadline:
+            partial_event.set()
+        return _judged(
+            found,
+            should_stop=should_stop,
+            deadline=root_deadline,
+        )
+
     for root in scan_roots:
+        if should_stop is not None and should_stop():
+            return []
+        now = time.monotonic()
+        if now >= overall_deadline:
+            partial_event.set()
+            break
+        root_deadline = min(overall_deadline, now + root_timeout_s)
+        root_candidates: list[Path] = []
         try:
             is_home = root.resolve() == home_res
         except OSError:
             is_home = False
         if is_home:
-            for child in find_home_game_dirs(root, should_stop=should_stop):
+            for child in find_home_game_dirs(
+                root,
+                should_stop=should_stop,
+                deadline=root_deadline,
+                on_partial=partial_event.set,
+            ):
                 try:
                     resolved = child.resolve()
                 except OSError:
                     continue
                 if resolved not in seen:
                     seen.add(resolved)
-                    candidates.append(child)
-            continue
-        try:
-            with os.scandir(root) as it:
-                entries = sorted(
-                    (
-                        entry
-                        for entry in it
-                        if not entry.name.startswith(".")
-                        and entry.name.lower() not in _SKIP_DISK_CHILDREN
-                        and entry.name.lower() != LIBRARY_DIRNAME.lower()
-                    ),
-                    key=lambda e: e.name,
-                )
-        except OSError:
-            continue
-        for entry in entries:
+                    root_candidates.append(child)
+            if time.monotonic() >= root_deadline:
+                partial_event.set()
+        else:
+            raw_children: list[Path] = []
+            seen_entries = 0
             try:
-                if not entry.is_dir(follow_symlinks=False):
-                    continue
+                with os.scandir(root) as it:
+                    for entry in it:
+                        if (seen_entries & 255) == 0:
+                            if should_stop is not None and should_stop():
+                                return []
+                            if time.monotonic() >= root_deadline:
+                                partial_event.set()
+                                break
+                        seen_entries += 1
+                        if entry.name.startswith("."):
+                            continue
+                        low = entry.name.lower()
+                        if (
+                            low in _SKIP_DISK_CHILDREN
+                            or low in HOME_SCAN_SKIP
+                            or low == LIBRARY_DIRNAME.lower()
+                        ):
+                            continue
+                        try:
+                            if not entry.is_dir(follow_symlinks=False):
+                                continue
+                        except OSError:
+                            continue
+                        raw_children.append(Path(entry.path))
             except OSError:
                 continue
-            child = Path(entry.path)
-            try:
-                resolved = child.resolve()
-            except OSError:
-                continue
-            if resolved in seen or (resolved in containers and child.name.lower() in _HOME_CONTAINERS):
-                continue
-            seen.add(resolved)
-            candidates.append(child)
-
-    if not candidates or (should_stop is not None and should_stop()):
-        return []
-    if len(candidates) == 1:
-        try:
-            detected = _judged(scan_game_folder(candidates[0], should_stop))
-        except Exception:
-            return []
-        return [detected] if detected is not None else []
-
-    results: list[DetectedGame] = []
-    max_workers = min(8, os.cpu_count() or 4)
-    try:
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            futures = [
-                executor.submit(lambda c: _judged(scan_game_folder(c, should_stop)), child) for child in candidates
-            ]
-            for fut in futures:
+            raw_children.sort(key=lambda p: p.name)
+            for child in raw_children:
                 if should_stop is not None and should_stop():
-                    for pending in futures:
-                        pending.cancel()
                     return []
+                if time.monotonic() >= root_deadline:
+                    partial_event.set()
+                    break
                 try:
-                    detected = fut.result()
-                except Exception:
+                    resolved = child.resolve()
+                except OSError:
                     continue
-                if detected is not None:
-                    results.append(detected)
-    except RuntimeError:
-        for child in candidates:
-            if should_stop is not None and should_stop():
-                return []
+                if resolved in seen or (resolved in containers and child.name.lower() in _HOME_CONTAINERS):
+                    continue
+                seen.add(resolved)
+                root_candidates.append(child)
+
+        if not root_candidates:
+            continue
+        if should_stop is not None and should_stop():
+            return []
+        if len(root_candidates) == 1:
             try:
-                detected = _judged(scan_game_folder(child, should_stop))
+                detected = _scan_one(root_candidates[0], root_deadline)
             except Exception:
                 continue
             if detected is not None:
                 results.append(detected)
+            continue
+
+        try:
+            executor = ThreadPoolExecutor(max_workers=max_workers)
+        except RuntimeError:
+            for child in root_candidates:
+                if should_stop is not None and should_stop():
+                    return []
+                if time.monotonic() >= root_deadline:
+                    partial_event.set()
+                    break
+                try:
+                    detected = _scan_one(child, root_deadline)
+                except Exception:
+                    continue
+                if detected is not None:
+                    results.append(detected)
+            continue
+
+        pending: set[Future[DetectedGame | None]] = {
+            executor.submit(_scan_one, child, root_deadline) for child in root_candidates
+        }
+        timed_out_or_stopped = False
+        try:
+            while pending:
+                if should_stop is not None and should_stop():
+                    timed_out_or_stopped = True
+                    for fut in pending:
+                        fut.cancel()
+                    return []
+                rem = root_deadline - time.monotonic()
+                if rem <= 0:
+                    partial_event.set()
+                    timed_out_or_stopped = True
+                    for fut in pending:
+                        fut.cancel()
+                    break
+                done, pending = wait(pending, timeout=min(0.1, rem), return_when=FIRST_COMPLETED)
+                for fut in done:
+                    try:
+                        detected = fut.result()
+                    except Exception:
+                        continue
+                    if detected is not None:
+                        results.append(detected)
+        finally:
+            executor.shutdown(wait=not timed_out_or_stopped, cancel_futures=timed_out_or_stopped)
+
+    if (partial_event.is_set() or time.monotonic() >= overall_deadline) and on_partial is not None:
+        if not (should_stop is not None and should_stop()):
+            on_partial()
     by_root = {Path(os.path.realpath(game.root_dir)): set(game.executables) for game in results}
     return [
         game for game in results
