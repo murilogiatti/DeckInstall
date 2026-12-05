@@ -23,8 +23,6 @@ def _part_label(part: ra.RemovalPart) -> str:
         return tr("remove_all.part_runtimes", count=len(part.paths))
     if part.key == ra.APP_DATA:
         return tr("remove_all.part_app_data")
-    if part.key == ra.MIGRATION_BACKUPS:
-        return tr("remove_all.part_migrations")
     if part.key == ra.SYSTEM_CHANGES:
         return tr("remove_all.part_system_changes")
     return part.key

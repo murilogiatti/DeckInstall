@@ -377,7 +377,6 @@ def _format_cleanup_candidate_label(cand: CleanupCandidate) -> str:
         "Unregistered Game Folder": tr("cleanup.cat_unknown_game"),
         "Orphan Game Prefix": tr("cleanup.cat_game_prefix"),
         "Orphan Game Logs": tr("cleanup.cat_game_logs"),
-        "Legacy Game Log": tr("cleanup.cat_legacy_logs"),
         "Runtime Data": tr("cleanup.cat_runtime_data"),
         "Runtime Residue": tr("cleanup.cat_runtime_residue"),
         "Imported Save Backup": tr("cleanup.cat_imported_backup"),

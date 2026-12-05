@@ -116,8 +116,8 @@ def test_remove_everything_keeps_games_and_foreign_files(tmp_path: Path, monkeyp
     monkeypatch.setattr(steam_sandbox, "revoke_flatpak_access", lambda folders: (True, ""))
 
     parts = remove_all.plan()
-    assert [p.key for p in parts] == [remove_all.APP_DATA, remove_all.MIGRATION_BACKUPS, remove_all.SYSTEM_CHANGES]
-    assert remove_all.unknown_data_entries() == [data / "my-backup"]
+    assert [p.key for p in parts] == [remove_all.APP_DATA, remove_all.SYSTEM_CHANGES]
+    assert remove_all.unknown_data_entries() == [data / "migrations", data / "my-backup"]
     chosen = [p for p in parts if p.default_on]
     res = remove_all.execute(chosen)
     assert res.root_commands == ["sudo rm it"] and not res.errors

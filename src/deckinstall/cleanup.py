@@ -964,9 +964,6 @@ def _find_library_leftovers(ctx: _ScanContext) -> Iterator[_Found]:
         for folder in logs.iterdir():
             if _managed_leftover_name(folder, live_ids):
                 yield _plain("Orphan Game Logs", folder.name, folder), 0
-            elif folder.suffix == ".log" and not folder.is_symlink() and folder.is_file():
-                item = _plain("Legacy Game Log", folder.name, folder, folder.stat().st_size)
-                yield replace(item, review_only=True), None
 
 
 def _safe_scan_root(path: Path) -> bool:

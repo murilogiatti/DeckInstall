@@ -122,7 +122,7 @@ def list_runtimes(paths: SteamPaths | None = None) -> list[RuntimeItem]:
                     managed_tools.append(entry)
         except OSError:
             managed_tools = []
-    order = {p: idx for idx, p in enumerate([*rm.list_umu_proton_dirs(), *rm.list_ge_proton_dirs()])}
+    order = {p: idx for idx, p in enumerate(rm.list_umu_proton_dirs())}
     managed_tools.sort(key=lambda p: (0 if p in order else 1, order.get(p, 0), p.name.lower()))
     for path in managed_tools:
         tool_users = list(users.get(path.name, ()))

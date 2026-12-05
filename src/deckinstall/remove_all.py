@@ -17,7 +17,6 @@ from .fsutil import remove_path_or_tree
 
 RUNTIMES = "runtimes"
 APP_DATA = "app_data"
-MIGRATION_BACKUPS = "migration_backups"
 SYSTEM_CHANGES = "system_changes"
 
 
@@ -89,8 +88,8 @@ _LEDGER_ENTRIES = ("system-changes.json", "system-changes.json.lock")
 
 
 def unknown_data_entries() -> list[Path]:
-    """Files in DeckInstall's data folder that "Remove everything" keeps because it did not write them."""
-    known = {*_OWN_DATA_ENTRIES, *_LEDGER_ENTRIES, "migrations"}
+    """Files in DeckInstall's data folder that "Remove everything" does not manage."""
+    known = {*_OWN_DATA_ENTRIES, *_LEDGER_ENTRIES}
     out: list[Path] = []
     for data in data_dirs():
         try:
@@ -109,16 +108,12 @@ def plan() -> list[RemovalPart]:
     runtimes = [item.path for item in list_runtimes()]
     if runtimes:
         parts.append(RemovalPart(RUNTIMES, runtimes))
-    data = data_dir()
     app_paths = [
         d / name for d in data_dirs() for name in _OWN_DATA_ENTRIES if (d / name).exists() or (d / name).is_symlink()
     ]
     app_paths += [p for p in (config_dir(), cache_dir(), state_dir()) if p.exists()]
     if app_paths:
         parts.append(RemovalPart(APP_DATA, app_paths))
-    migrations = data / "migrations"
-    if migrations.is_dir():
-        parts.append(RemovalPart(MIGRATION_BACKUPS, [migrations], default_on=False))
     if list_changes():
         parts.append(RemovalPart(SYSTEM_CHANGES, []))
     return parts
@@ -151,7 +146,7 @@ def execute(parts: list[RemovalPart]) -> RemovalResult:
             elif change.get("needs_root"):
                 result.root_commands.append(str(change.get("undo")))
     for part in parts:
-        if part.key not in (APP_DATA, MIGRATION_BACKUPS):
+        if part.key != APP_DATA:
             continue
         for path in part.paths:
             try:

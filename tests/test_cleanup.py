@@ -28,7 +28,7 @@ from deckinstall.steam_paths import SteamPaths
 
 
 def _scan(home: Path, roots: list[Path] | None = None, deep: bool = True) -> list[CleanupCandidate]:
-    with mock.patch.object(runtime_manager, "list_ge_proton_dirs", return_value=[]):
+    with mock.patch.object(runtime_manager, "list_umu_proton_dirs", return_value=[]):
         return find_cleanup_candidates(
             None, extra_external_roots=roots or [], include_system_caches=deep, home_dir=home
         )
@@ -159,7 +159,7 @@ def test_runtime_cleanup_preserves_manual_and_current_builds(tmp_path: Path) -> 
 
     tools = runtime_manager.get_compat_tools_dir()
     tools.mkdir()
-    builds = [tools / f"GE-Proton11-{version}" for version in range(1, 5)]
+    builds = [tools / f"UMU-Proton-11.0-{version}" for version in range(1, 5)]
     for build in builds:
         build.mkdir()
         (build / "proton").write_bytes(b"release")
@@ -540,12 +540,13 @@ class TestCleanupRegressions(unittest.TestCase):
             keep_prefix = prefixes_dir / "KeepGame"
             (keep_prefix / "drive_c" / "users").mkdir(parents=True)
 
-            (keep_game_dir / ".deckinstall_standalone.json").write_text(
+            (keep_game_dir / MANIFEST_V2).write_text(
                 json.dumps(
                     {
                         "name": "KeepGame",
-                        "exe_path": str(keep_game_dir / "game.exe"),
-                        "prefix_dir": str(keep_prefix),
+                        "schema": 2,
+                        "game": {"dir": str(keep_game_dir), "exe": "game.exe"},
+                        "prefix": {"path": str(keep_prefix)},
                     }
                 ),
                 encoding="utf-8",

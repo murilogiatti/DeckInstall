@@ -37,18 +37,13 @@ def _write_standalone_manifest(
     game_dir = games_dir / folder_name
     game_dir.mkdir(parents=True, exist_ok=True)
     manifest = {
+        "schema": 2,
         "name": folder_name,
-        "game_dir": str(game_dir),
-        "exe_path": str(game_dir / "game.exe"),
-        "prefix_dir": str(prefix_dir),
-        "proton_name": proton_name,
-        "steam_appid": None,
-        "winedlloverrides": "",
-        "launch_options": "",
-        "launch_script": str(game_dir / "launch.sh"),
-        "desktop_file": str(game_dir / f"{folder_name}.desktop"),
+        "game": {"dir": str(game_dir), "exe": "game.exe"},
+        "prefix": {"path": str(prefix_dir)},
+        "runtime": {"proton": {"name": proton_name}},
     }
-    manifest_path = game_dir / ".deckinstall_standalone.json"
+    manifest_path = game_dir / ".deckinstall.json"
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     return game_dir
 
@@ -141,7 +136,7 @@ class MaintenanceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
             compat_tools = runtime_manager.get_compat_tools_dir()
-            older, current, newest = [compat_tools / f"GE-Proton11-{n}" for n in (1, 2, 3)]
+            older, current, newest = [compat_tools / f"UMU-Proton-11.0-{n}" for n in (1, 2, 3)]
             for tool in (older, current, newest):
                 tool.mkdir(parents=True)
                 (tool / "proton").write_bytes(b"proton-bin")

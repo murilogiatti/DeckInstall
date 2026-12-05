@@ -67,8 +67,6 @@ MANGOHUD_RELEASES_API = (
 
 UPDATE_CACHE_TTL_SECONDS = 24 * 60 * 60
 USER_AGENT = f"DeckInstall/{__version__}"
-# Legacy GE-Proton installations are still listed for cleanup and diagnostics.
-_GE_PROTON_TAG_RE = re.compile(r"^GE-Proton(\d+)([A-Za-z0-9._-]*)$")
 # Release tags ("UMU-Proton-11.0-2e") and folders (umu-run adds the arch: "UMU-Proton-11.0-2e-x86_64").
 _UMU_PROTON_TAG_RE = re.compile(r"^UMU-Proton-(\d+)\.(\d+)-(\d+)([A-Za-z]*)(?:-(?:x86_64|aarch64))?$")
 _WINETRICKS_VERB_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -707,59 +705,6 @@ def _get_arch() -> str:
     return machine
 
 
-def _parse_ge_proton_version(name: str) -> tuple[int, ...] | None:
-    """Parse legacy GE-Proton folder names for cleanup and diagnostics."""
-    match = _GE_PROTON_TAG_RE.match(name)
-    if not match:
-        return None
-    major = int(match.group(1))
-    if major < 1:
-        return None
-    rest = [int(part) for part in re.findall(r"\d+", match.group(2))]
-    return (major, *rest)
-
-
-def list_ge_proton_dirs() -> list[Path]:
-    """List installed legacy GE-Proton directories, newest first."""
-    candidate_dirs = _all_compat_tool_dirs()
-
-    seen_dirs: set[Path] = set()
-    seen_entries: set[Path] = set()
-    found: list[tuple[tuple[int, ...], Path]] = []
-
-    for compat_dir in candidate_dirs:
-        if not compat_dir.is_dir():
-            continue
-        try:
-            resolved_dir = compat_dir.resolve()
-        except OSError:
-            resolved_dir = compat_dir
-        if resolved_dir in seen_dirs:
-            continue
-        seen_dirs.add(resolved_dir)
-
-        try:
-            entries = list(compat_dir.iterdir())
-        except OSError:
-            continue
-        for entry in entries:
-            try:
-                if not entry.is_dir():
-                    continue
-                resolved_entry = entry.resolve()
-            except OSError:
-                continue
-            if resolved_entry in seen_entries:
-                continue
-            version = _parse_ge_proton_version(entry.name)
-            if version is not None:
-                seen_entries.add(resolved_entry)
-                found.append((version, entry))
-
-    found.sort(key=lambda item: item[0], reverse=True)
-    return [entry for _, entry in found]
-
-
 def is_managed_compat_tool(path: Path) -> bool:
     """True for any compatibility tool directory recorded as installed by this app."""
     marker = path / _MANAGED_MARKER
@@ -775,20 +720,9 @@ def is_managed_compat_tool(path: Path) -> bool:
         return False
 
 
-def is_managed_ge_proton(path: Path) -> bool:
-    """True for a GE-Proton directory recorded as installed by this app."""
-    return is_managed_compat_tool(path) and _parse_ge_proton_version(path.name) is not None
-
-
 def superseded_managed_compat_tools() -> list[Path]:
-    """Return older owned releases, preserving the newest installed build of each variant."""
-    umu = list_umu_proton_dirs()
-    ge = list_ge_proton_dirs()
-    # GE-Proton is legacy once a UMU-Proton is there: every copy DeckInstall installed can go
-    # (Cleanup still keeps the ones a game uses).
-    superseded = [path for path in (ge if umu else ge[1:]) if is_managed_ge_proton(path)]
-    superseded += [path for path in umu[1:] if is_managed_compat_tool(path)]
-    return superseded
+    """Return older owned UMU-Proton releases."""
+    return [path for path in list_umu_proton_dirs()[1:] if is_managed_compat_tool(path)]
 
 
 def is_network_available(timeout: float = 2.0) -> bool:

@@ -587,14 +587,11 @@ def open_configure_game_dialog(win: MainWindow) -> None:
         lbl_umu_badge.setWordWrap(True)
     launch_grid = action_grid()
 
-    legacy_log = get_game_log_path(title_name)
-    run_logs = (
-        game_run_logs(sa_obj)
-        if sa_obj is not None
-        else ([legacy_log] if legacy_log.is_file() else [])
-    )
-    if sa_obj is not None and legacy_log.is_file():
-        run_logs.append(legacy_log)  # last run started before logs moved into launch.sh
+    if sa_obj is not None:
+        run_logs = game_run_logs(sa_obj)
+    else:
+        log_path = get_game_log_path(title_name)
+        run_logs = [log_path] if log_path.is_file() else []
     btn_view_log = QPushButton(tr("configure.btn_view_log"))
     btn_view_log.setEnabled(bool(run_logs))
 
