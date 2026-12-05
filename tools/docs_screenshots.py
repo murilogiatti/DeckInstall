@@ -603,44 +603,33 @@ def _button(parent, text: str):  # type: ignore[no-untyped-def]
     return None
 
 
-def _patch_discovery(peers: list) -> None:  # type: ignore[type-arg]
-    from deckinstall.ui_dialogs import lan_sync_dialog
-
-    lan_sync_dialog.discover_peers = lambda *a, **k: list(peers)  # type: ignore[assignment]
-
-
 def shoot_lan_host(out: Path) -> None:
-    """The Steam Deck: just opens Sync on LAN and confirms the code."""
-    import re
+    """Open pairing mode on the Deck and confirm the displayed digits."""
+    from PySide6.QtWidgets import QLabel
 
     from deckinstall import ui
     from deckinstall.i18n import tr
-    from deckinstall.ui_dialogs.lan_sync_dialog import open_lan_sync_dialog
+    from deckinstall.ui_dialogs import lan_sync_dialog
 
-    _patch_discovery([])
+    lan_sync_dialog.DEFAULT_PORT = 0  # The two screenshot processes share a network namespace.
     _non_blocking_dialogs()
     app, win = main_window()
     win._show_page(ui.PAGE_SAVES)
     ui._wait_for_workers(app, win, 30.0)
-    open_lan_sync_dialog(win)
+    lan_sync_dialog.open_lan_sync_dialog(win)
     dlg = _dialog(tr("lan_sync.title"))
-    from PySide6.QtWidgets import QLabel
 
-    def _code() -> str:
-        for lbl in dlg.findChildren(QLabel):
-            if re.fullmatch(r"\d{3}-\d{3}", lbl.text()):
-                return lbl.text()
+    def address() -> str:
+        for label in dlg.findChildren(QLabel):
+            for line in label.text().splitlines():
+                if line.startswith("192.168.0.31:"):
+                    return line
         return ""
 
-    wait_for(lambda: bool(_code()) and tr("lan_sync.share_waiting") in [lb.text() for lb in dlg.findChildren(QLabel)],
-             60, "host code")
-    port = None
-    for lbl in dlg.findChildren(QLabel):
-        m = re.match(r"192\.168\.0\.31:(\d+)", lbl.text())
-        if m:
-            port = int(m.group(1))
-    _set_flag("host", {"code": _code(), "port": port})
+    wait_for(lambda: bool(address()), 60, "host address")
+    _button(dlg, tr("lan_sync.btn_pair_mode")).click()
     grab(dlg, out / "lan_step2_deck_code.png")
+    _set_flag("host", {"address": address()})
     accept_text = tr("lan_sync.pair_accept")
     wait_for(lambda: _button(dlg, accept_text) is not None, 90, "host SAS")
     grab(dlg, out / "lan_step4_deck_confirm.png")
@@ -708,8 +697,7 @@ def _review_and_sync(dlg, out: Path, done: dict) -> None:  # type: ignore[no-unt
 
 
 def shoot_lan_client(out: Path) -> None:
-    """The PC: finds the Deck, types its code, confirms, reviews the sync."""
-    import dataclasses
+    """Enter the Deck’s address, pair, and sync its saves from the PC."""
     import http.client
     import http.server
     import types
@@ -718,7 +706,9 @@ def shoot_lan_client(out: Path) -> None:
 
     from deckinstall import lan_sync, ui
     from deckinstall.i18n import tr
-    from deckinstall.ui_dialogs.lan_sync_dialog import open_lan_sync_dialog
+    from deckinstall.ui_dialogs import lan_sync_dialog
+
+    lan_sync_dialog.DEFAULT_PORT = 0
 
     # The Deck "lives" at 192.168.0.31 in the screenshots; really it listens on 127.0.0.1.
     real_conn = http.client.HTTPSConnection
@@ -741,26 +731,26 @@ def shoot_lan_client(out: Path) -> None:
     grab(win, out / "lan_step1_open.png")
 
     host = _wait_flag("host", 120)
-    peer = dataclasses.replace(lan_sync.probe_peer("127.0.0.1", host["port"]), host="192.168.0.31")
-    _patch_discovery([peer])
-    open_lan_sync_dialog(win)
+    lan_sync_dialog.open_lan_sync_dialog(win)
     dlg = _dialog(tr("lan_sync.title"))
-    peers = dlg.findChild(QListWidget, "lan_peers")  # the dialog also has failure lists
-    wait_for(lambda: peers.count() > 0 and peers.item(0).data(256) is not None, 60, "peer list")
-    peers.setCurrentRow(0)
-    code_box = [e for e in dlg.findChildren(QLineEdit) if e.placeholderText() == "123-456"][0]
-    code_box.setText(host["code"])
+    peers = dlg.findChild(QListWidget, "lan_peers")
+    address = dlg.findChild(QLineEdit, "lan_address")
+    pair = _button(dlg, tr("lan_sync.btn_pair"))
+    wait_for(lambda: pair.isEnabled(), 60, "client ready")
+    address.setText(host["address"])
     pump(0.5)
     grab(dlg, out / "lan_step3_pc_connect.png")
     review: dict = {"ok": False}  # type: ignore[type-arg]
     DIALOG_HOOKS[tr("save_sync.title")] = lambda d: _review_and_sync(d, out, review)
-    _button(dlg, tr("lan_sync.btn_connect")).click()
+    pair.click()
     accept_text = tr("lan_sync.pair_accept")
     wait_for(lambda: _button(dlg, accept_text) is not None, 90, "client SAS")
     grab(dlg, out / "lan_step4_pc_confirm.png")
     _set_flag("client_sas")
     _wait_flag("host_sas")
     _button(dlg, accept_text).click()
+    wait_for(lambda: peers.currentItem() is not None and peers.currentItem().data(256), 60, "saved device")
+    _button(dlg, tr("lan_sync.btn_connect")).click()
     wait_for(lambda: review["ok"], 180, "review dialog")
     _set_flag("client_done")
     _wait_flag("host_done", 60)

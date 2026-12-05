@@ -1,13 +1,4 @@
-"""On-demand LAN / Tailscale P2P Save Sync dialog (single screen, zero-click sharing).
-
-One screen, two cards:
-- This device: as soon as the dialog opens, the local LAN replica is prepared in the
-  background and an ephemeral TLS 1.3 LanSyncServer starts automatically, showing the
-  6-digit code, LAN/Tailscale IP:port and short device ID. It stops cleanly on close.
-- Connect to another device: LAN peers are scanned automatically on open (or the user
-  types an IP:port for Tailscale / restricted Wi-Fi), missing save revisions are exchanged
-  into the local replica folder, and the standard Save Sync plan/conflict dialog opens.
-"""
+"""On-demand LAN and Tailscale save sync for saved devices."""
 
 from __future__ import annotations
 
@@ -23,6 +14,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFormLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -34,17 +26,19 @@ from PySide6.QtWidgets import (
 
 from ..i18n import tr
 from ..lan_sync import (
+    DEFAULT_PORT,
     PAIR_TIMEOUT_SECS,
-    DiscoveredPeer,
     LanSyncActivity,
     LanSyncResult,
     LanSyncServer,
-    discover_peers,
+    edit_trusted_peer_address,
     forget_trusted_peer,
+    format_address,
     get_local_ips,
     list_trusted_peers,
+    pair_with_peer,
+    parse_address,
     prepare_lan_replica,
-    probe_peer,
     sync_with_peer,
 )
 from ..play_monitor import running_game_prefixes
@@ -82,40 +76,49 @@ class _PairPrompt(QWidget):
         self.message.setTextFormat(Qt.TextFormat.PlainText)
         self.message.setWordWrap(True)
         layout.addWidget(self.message)
+        self.source = QLabel()
+        self.source.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.source)
         self.code = QLabel()
         self.code.setObjectName("PageTitle")
         layout.addWidget(self.code)
         buttons = QHBoxLayout()
         self.accept = QPushButton(tr("lan_sync.pair_accept"))
-        cancel = QPushButton(tr("lan_sync.pair_cancel"))
+        self.cancel = QPushButton(tr("lan_sync.pair_cancel"))
         self.accept.setAutoDefault(False)
-        cancel.setAutoDefault(False)
+        self.cancel.setAutoDefault(False)
         self.accept.clicked.connect(lambda: self.decided.emit(True))
-        cancel.clicked.connect(lambda: self.decided.emit(False))
+        self.cancel.clicked.connect(lambda: self.decided.emit(False))
         buttons.addWidget(self.accept)
-        buttons.addWidget(cancel)
+        buttons.addWidget(self.cancel)
         buttons.addStretch()
         layout.addLayout(buttons)
         self.hide()
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
+        self.cancel.setDefault(True)
+        self.cancel.setFocus()
         self.visibility.emit(True)
 
     def hideEvent(self, event: QHideEvent) -> None:
         super().hideEvent(event)
         self.visibility.emit(False)
 
-    def show_code(self, device: str, sas: str) -> None:
-        self.message.setText(tr("lan_sync.pair_compare", device=device))
+    def show_code(self, device: str, sas: str, source_ip: str = "") -> None:
+        self.message.setText(
+            tr("lan_sync.pair_compare", device=device) if sas else tr("lan_sync.pair_verifying", device=device)
+        )
+        self.source.setText(tr("lan_sync.pair_source", ip=source_ip) if source_ip else "")
+        self.source.setVisible(bool(source_ip))
         self.code.setText(sas)
-        self.code.show()
-        self.accept.show()
+        self.code.setVisible(bool(sas))
+        self.accept.setVisible(bool(sas))
+        self.cancel.show()
         self.show()
 
     def show_waiting(self) -> None:
         self.message.setText(tr("lan_sync.pair_waiting"))
-        self.code.hide()
         self.accept.hide()
         self.show()
 
@@ -173,7 +176,13 @@ class _ClientPairPrompt(_PairPrompt):
     def _finish_request(self, accepted: bool) -> None:
         decision = self._decision
         if decision is not None:
-            self._hide_request(decision)
+            self._decision = None
+            if accepted:
+                self.cancel.hide()
+                self.cancel.setDefault(False)
+                self.show_waiting()
+            else:
+                self.hide()
             decision.accepted = accepted
             decision.ready.set()
 
@@ -249,32 +258,22 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     intro_lbl = QLabel(tr("lan_sync.intro"))
     intro_lbl.setWordWrap(True)
     layout.addWidget(intro_lbl)
-    open_other_lbl = note_label(tr("lan_sync.open_other_hint"), kind="WarningText")
-    layout.addWidget(open_other_lbl)
 
-    # --- Card 1: This device (auto-shared on open) ---
     share_card, s_lay, s_top = section_card(tr("lan_sync.card_this_device"))
-    btn_new_code = QPushButton(tr("lan_sync.btn_new_code"))
-    btn_new_code.setEnabled(False)
-    s_top.addWidget(btn_new_code)
+    btn_pair_mode = QPushButton(tr("lan_sync.btn_pair_mode"))
+    btn_pair_mode.setEnabled(False)
+    s_top.addWidget(btn_pair_mode)
 
-    selectable = Qt.TextInteractionFlag.TextSelectableByMouse
-    lbl_code = QLabel("—")
-    lbl_code.setObjectName("PageTitle")
-    lbl_code.setTextInteractionFlags(selectable)
-    lbl_addrs = QLabel("")
+    lbl_addrs = QLabel()
     lbl_addrs.setObjectName("MutedText")
     lbl_addrs.setWordWrap(True)
-    lbl_addrs.setTextInteractionFlags(selectable)
-    lbl_fp = QLabel("")
-    lbl_fp.setObjectName("MutedText")
-    lbl_fp.setTextInteractionFlags(selectable)
-
+    lbl_addrs.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     s_form = QFormLayout()
-    s_form.addRow(tr("lan_sync.code_label"), lbl_code)
     s_form.addRow(tr("lan_sync.addr_label"), lbl_addrs)
-    s_form.addRow(tr("lan_sync.fp_label"), lbl_fp)
     s_lay.addLayout(s_form)
+    lbl_pair_mode = note_label(tr("lan_sync.pair_mode_open", seconds=int(PAIR_TIMEOUT_SECS)))
+    lbl_pair_mode.hide()
+    s_lay.addWidget(lbl_pair_mode)
     lbl_share_stats = note_label(tr("lan_sync.preparing"))
     lbl_share_stats.setTextFormat(Qt.TextFormat.PlainText)
     s_lay.addWidget(lbl_share_stats)
@@ -292,13 +291,15 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     s_lay.addWidget(btn_apply_received, 0, Qt.AlignmentFlag.AlignRight)
     layout.addWidget(share_card)
 
-    # --- Card 2: Connect to another device (auto-scanned on open) ---
     connect_card, c_lay, c_top = section_card(tr("lan_sync.card_connect"))
+    btn_connect = QPushButton(tr("lan_sync.btn_connect"))
+    btn_connect.setObjectName("primaryBtn")
+    btn_edit = QPushButton(tr("lan_sync.btn_edit"))
     btn_forget = QPushButton(tr("lan_sync.btn_forget"))
-    btn_forget.setEnabled(False)
-    c_top.addWidget(btn_forget)
-    btn_scan = QPushButton(tr("lan_sync.btn_scan"))
-    c_top.addWidget(btn_scan)
+    for button in (btn_connect, btn_edit, btn_forget):
+        button.setEnabled(False)
+        button.setAutoDefault(False)
+        c_top.addWidget(button)
 
     peers_list = QListWidget()
     peers_list.setObjectName("lan_peers")
@@ -308,15 +309,16 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     peers_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     c_lay.addWidget(peers_list)
 
-    form = QFormLayout()
+    pair_row = QHBoxLayout()
     inp_addr = QLineEdit()
+    inp_addr.setObjectName("lan_address")
+    inp_addr.setAccessibleName(tr("lan_sync.addr_label"))
     inp_addr.setPlaceholderText(tr("lan_sync.addr_placeholder"))
-    inp_code = QLineEdit()
-    inp_code.setPlaceholderText("123-456")
-    inp_code.setMaxLength(12)
-    form.addRow(tr("lan_sync.addr_label"), inp_addr)
-    form.addRow(tr("lan_sync.code_label"), inp_code)
-    c_lay.addLayout(form)
+    pair_row.addWidget(inp_addr, 1)
+    btn_pair = QPushButton(tr("lan_sync.btn_pair"))
+    btn_pair.setAutoDefault(False)
+    pair_row.addWidget(btn_pair)
+    c_lay.addLayout(pair_row)
 
     lbl_connect_status = note_label("")
     lbl_connect_status.setTextFormat(Qt.TextFormat.PlainText)
@@ -337,12 +339,20 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             dlg.resize(dlg.width(), dlg.sizeHint().height())
 
     def _host_prompt_visible(shown: bool) -> None:
+        if not state["open"]:
+            return
         connect_card.setVisible(not shown)
+        if not shown:
+            btn_close.setDefault(True)
         QTimer.singleShot(0, dlg, _fit_height)
 
     def _client_prompt_visible(shown: bool) -> None:
+        if not state["open"]:
+            return
         share_card.setVisible(not shown)
         peers_list.setVisible(not shown)
+        if not shown:
+            btn_close.setDefault(True)
         lbl_connect_status.setVisible(not shown)
         connect_failures.setVisible(not shown and connect_failures.count() > 0)
         QTimer.singleShot(0, dlg, _fit_height)
@@ -351,9 +361,6 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     client_prompt.visibility.connect(_client_prompt_visible)
 
-    btn_connect = QPushButton(tr("lan_sync.btn_connect"))
-    btn_connect.setObjectName("primaryBtn")
-    c_lay.addWidget(btn_connect, 0, Qt.AlignmentFlag.AlignRight)
     layout.addWidget(connect_card, 1)
 
     # Footer
@@ -361,34 +368,29 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     foot.addStretch(1)
     btn_close = QPushButton(tr("configure.btn_close"))
     btn_close.clicked.connect(dlg.reject)
+    btn_close.setDefault(True)
     foot.addWidget(btn_close)
     layout.addLayout(foot)
 
     server_box: list[LanSyncServer | None] = [None]
-    displayed_pair = ("", False)
+    displayed_pair = ("", "", False)
     state = {
         "open": True,
         "preparing": False,
-        "scanning": False,
         "opened_review": False,
         "auto_review_scheduled": False,
-        "connect_finished": False,
     }
-    peers_by_key: dict[str, DiscoveredPeer] = {}
     share_prep_failures: tuple[tuple[str, str], ...] = ()
     share_game_names: dict[str, str] = {}
     peer_running: dict[str, str] = {}
     stats_timer = QTimer(dlg)
     stats_timer.setInterval(300)
-    rescan_timer = QTimer(dlg)
-    rescan_timer.setInterval(6000)
 
     def _stop_server() -> None:
         nonlocal displayed_pair
-        displayed_pair = ("", False)
+        displayed_pair = ("", "", False)
         host_prompt.hide()
         stats_timer.stop()
-        rescan_timer.stop()
         srv = server_box[0]
         if srv is not None:
             server_box[0] = None
@@ -429,15 +431,20 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         if srv is None or not state["open"]:
             return
         act = srv.activity
-        pending = (act.pending_pair_id, act.pending_pair_accepted)
+        lbl_pair_mode.setVisible(act.pairing_open)
+        btn_pair_mode.setText(
+            tr("lan_sync.btn_close_pair_mode") if act.pairing_open else tr("lan_sync.btn_pair_mode")
+        )
+        pending = (act.pending_pair_id, act.pending_sas, act.pending_pair_accepted)
         if pending != displayed_pair:
             displayed_pair = pending
             if act.pending_pair_accepted:
                 host_prompt.show_waiting()
             elif act.pending_pair_id:
-                host_prompt.show_code(act.pending_peer_device, act.pending_sas)
+                host_prompt.show_code(act.pending_peer_device, act.pending_sas, act.pending_peer_ip)
             else:
                 host_prompt.hide()
+                _load_peers()
         peer = act.peer_device or tr("lan_sync.unknown_peer")
         btn_apply_received.setVisible(act.recv > 0)
         failures = share_prep_failures + act.failures
@@ -485,7 +492,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     def _decide_host_pair(accepted: bool) -> None:
         srv = server_box[0]
-        pair_id, _accepted = displayed_pair
+        pair_id, _sas, _accepted = displayed_pair
         if srv is not None and pair_id:
             srv.confirm_pairing(pair_id, accepted)
             _update_stats()
@@ -495,8 +502,10 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     def _set_preparing(busy: bool) -> None:
         # The connect job also writes the replica; never run both preparations at once.
         state["preparing"] = busy
-        btn_new_code.setEnabled(not busy)
-        btn_connect.setEnabled(not busy)
+        btn_pair_mode.setEnabled(not busy and server_box[0] is not None)
+        inp_addr.setEnabled(not busy)
+        btn_pair.setEnabled(not busy)
+        _on_peer_selected()
 
     def _start_share() -> None:
         nonlocal share_game_names, share_prep_failures
@@ -508,9 +517,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         _show_failures(share_failures, (), {})
         btn_apply_received.setVisible(False)
         state["auto_review_scheduled"] = False
-        lbl_code.setText("—")
         lbl_addrs.setText("")
-        lbl_fp.setText("")
         lbl_share_stats.setText(tr("lan_sync.preparing"))
         lbl_share_running.hide()
         _set_preparing(True)
@@ -536,17 +543,18 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             _show_failures(share_failures, share_prep_failures, share_game_names)
             try:
                 srv = LanSyncServer(
-                    LAN_REPLICA_DIR, running_slugs=lambda: _running_target_slugs(targets, LAN_REPLICA_DIR),
+                    LAN_REPLICA_DIR, port=DEFAULT_PORT,
+                    running_slugs=lambda: _running_target_slugs(targets, LAN_REPLICA_DIR),
                 )
                 srv.start()
             except Exception as exc:
                 lbl_share_stats.setText(str(exc))
                 return
             server_box[0] = srv
-            lbl_code.setText(srv.formatted_code)
-            ips = get_local_ips() or ["127.0.0.1"]
-            lbl_addrs.setText("\n".join(f"{ip}:{srv.port}" for ip in ips))
-            lbl_fp.setText(srv.short_fp)
+            btn_pair_mode.setEnabled(True)
+            ips = get_local_ips()
+            lbl_addrs.setText("\n".join(format_address(ip, srv.port) for ip in ips)
+                             if ips else tr("lan_sync.no_address", port=srv.port))
             _update_stats()
             stats_timer.start()
 
@@ -560,138 +568,125 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         prep_worker.failed.connect(_prep_failed)
         prep_worker.start()
 
-    btn_new_code.clicked.connect(_start_share)
-
-    def _scan_peers(*, silent: bool = False) -> None:
-        if not state["open"] or state["scanning"] or (silent and state["preparing"]):
-            return
-        state["scanning"] = True
-        btn_scan.setEnabled(False)
-        if not silent:
-            lbl_connect_status.setText(tr("lan_sync.scanning"))
-        worker = SteamOpWorker(lambda: discover_peers(timeout=2.0))
-        win._track_worker(worker)
-
-        def _done(result: object) -> None:
-            state["scanning"] = False
-            if not state["open"]:
-                return
-            btn_scan.setEnabled(True)
-            peers = result if isinstance(result, list) else []
-            trusted = list_trusted_peers()
-            srv = server_box[0]
-            peers_list.clear()
-            peers_by_key.clear()
-            for p in peers:
-                if not isinstance(p, DiscoveredPeer):
-                    continue
-                if srv is not None and (
-                    (p.device_id and p.device_id == srv.device_id)
-                    or (srv.cert_fp and p.cert_fp == srv.cert_fp)
-                ):
-                    continue
-                key = f"{p.host}:{p.port}"
-                peers_by_key[key] = p
-                has_saved = bool(p.device_id and p.device_id in trusted)
-                is_paired = bool(has_saved and trusted[p.device_id].get("cert_fp"))
-                badge = (
-                    f"  ·  {tr('lan_sync.paired_badge')}"
-                    if is_paired
-                    else (f"  ·  {tr('lan_sync.repair_badge')}" if has_saved else "")
-                )
-                item = QListWidgetItem(f"{p.device}  ({key}  ·  ID {p.short_fp}{badge})")
-                item.setData(Qt.ItemDataRole.UserRole, key)
-                peers_list.addItem(item)
-            btn_forget.setEnabled(False)
-            if peers_by_key:
-                rescan_timer.stop()
-                if not state["preparing"] and not state["connect_finished"]:
-                    lbl_connect_status.setText(tr("lan_sync.peers_found", count=len(peers_by_key)))
+    def _toggle_pair_mode() -> None:
+        srv = server_box[0]
+        if srv is not None:
+            if srv.activity.pairing_open:
+                srv.close_pairing()
             else:
-                empty_item = QListWidgetItem(tr("lan_sync.peers_empty_item"))
-                empty_item.setFlags(Qt.ItemFlag.NoItemFlags)
-                peers_list.addItem(empty_item)
-                if not silent and not state["preparing"]:
-                    lbl_connect_status.setText(tr("lan_sync.peers_none"))
-                if not state["preparing"] and not rescan_timer.isActive():
-                    rescan_timer.start()
+                srv.open_pairing()
+            _update_stats()
+            _fit_height()
 
-        def _scan_fail(err: str) -> None:
-            state["scanning"] = False
-            if not state["open"]:
-                return
-            btn_scan.setEnabled(True)
-            lbl_connect_status.setText(str(err))
+    btn_pair_mode.clicked.connect(_toggle_pair_mode)
 
-        worker.finished_ok.connect(_done)
-        worker.failed.connect(_scan_fail)
-        worker.start()
-
-    rescan_timer.timeout.connect(lambda: _scan_peers(silent=True))
+    def _selected_peer_id() -> str:
+        item = peers_list.currentItem()
+        return str(item.data(Qt.ItemDataRole.UserRole) or "") if item is not None else ""
 
     def _on_peer_selected() -> None:
-        item = peers_list.currentItem()
-        if item is None:
-            btn_forget.setEnabled(False)
-            inp_code.setPlaceholderText("123-456")
+        enabled = bool(_selected_peer_id()) and not state["preparing"]
+        for button in (btn_connect, btn_edit, btn_forget):
+            button.setEnabled(enabled)
+
+    def _load_peers(selected_id: str = "") -> None:
+        selected_id = selected_id or _selected_peer_id()
+        peers_list.clear()
+        for peer_id, peer in list_trusted_peers().items():
+            item = QListWidgetItem(f"{peer['device']}  ({peer['address']})")
+            item.setData(Qt.ItemDataRole.UserRole, peer_id)
+            peers_list.addItem(item)
+            if peer_id == selected_id:
+                peers_list.setCurrentItem(item)
+        if not peers_list.count():
+            item = QListWidgetItem(tr("lan_sync.peers_empty_item"))
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            peers_list.addItem(item)
+        _on_peer_selected()
+
+    def _edit_selected() -> None:
+        peer_id = _selected_peer_id()
+        peer = list_trusted_peers().get(peer_id)
+        if peer is None:
             return
-        key = str(item.data(Qt.ItemDataRole.UserRole) or "")
-        if not key:
-            btn_forget.setEnabled(False)
-            return
-        inp_addr.setText(key)
-        peer = peers_by_key.get(key)
-        trusted = list_trusted_peers()
-        has_saved = bool(peer and peer.device_id and peer.device_id in trusted)
-        is_paired = bool(has_saved and peer is not None and trusted[peer.device_id].get("cert_fp"))
-        btn_forget.setEnabled(has_saved)
-        if is_paired:
-            inp_code.clear()
-            inp_code.setPlaceholderText(tr("lan_sync.code_optional_paired"))
-        else:
-            inp_code.setPlaceholderText("123-456")
-            inp_code.setFocus()
+        address, accepted = QInputDialog.getText(
+            dlg, tr("lan_sync.btn_edit"), tr("lan_sync.addr_label"), text=peer["address"],
+        )
+        if accepted:
+            try:
+                if edit_trusted_peer_address(peer_id, address):
+                    _load_peers(peer_id)
+                    lbl_connect_status.clear()
+            except (RuntimeError, OSError) as exc:
+                lbl_connect_status.setText(str(exc))
 
     def _forget_selected() -> None:
-        item = peers_list.currentItem()
-        if item is None:
-            return
-        key = str(item.data(Qt.ItemDataRole.UserRole) or "")
-        peer = peers_by_key.get(key)
-        if peer is None or not peer.device_id:
-            return
-        if not ask_yes_no(dlg, tr("lan_sync.forget_confirm", device=peer.device)):
-            return
-        if forget_trusted_peer(peer.device_id):
-            item.setText(f"{peer.device}  ({key}  ·  ID {peer.short_fp})")
-            btn_forget.setEnabled(False)
-            inp_code.setPlaceholderText("123-456")
-            lbl_connect_status.setText(tr("lan_sync.forgotten", device=peer.device))
+        peer_id = _selected_peer_id()
+        peer = list_trusted_peers().get(peer_id)
+        if peer is not None and ask_yes_no(dlg, tr("lan_sync.forget_confirm", device=peer["device"])):
+            try:
+                if forget_trusted_peer(peer_id):
+                    _load_peers()
+                    lbl_connect_status.setText(tr("lan_sync.forgotten", device=peer["device"]))
+            except (RuntimeError, OSError) as exc:
+                lbl_connect_status.setText(str(exc))
 
     peers_list.itemSelectionChanged.connect(_on_peer_selected)
+    btn_edit.clicked.connect(_edit_selected)
     btn_forget.clicked.connect(_forget_selected)
-    btn_scan.clicked.connect(lambda: _scan_peers())
+
+    def _pair() -> None:
+        if state["preparing"]:
+            return
+        address = inp_addr.text()
+        try:
+            parse_address(address)
+        except RuntimeError as exc:
+            lbl_connect_status.setText(str(exc))
+            return
+        srv = server_box[0]
+        local_port = srv.port if srv is not None else DEFAULT_PORT
+        _set_preparing(True)
+        _show_failures(connect_failures, (), {})
+        btn_review_partial.hide()
+        lbl_connect_status.setText(tr("lan_sync.pair_connecting"))
+        worker = SteamOpWorker(lambda: pair_with_peer(address, client_prompt.confirm_sas, local_port=local_port))
+        win._track_worker(worker)
+
+        def _finish() -> None:
+            client_prompt.hide()
+            _set_preparing(False)
+            _fit_height()
+
+        def _ok(peer_id: str) -> None:
+            if state["open"]:
+                _finish()
+                _load_peers(peer_id)
+                inp_addr.clear()
+                lbl_connect_status.setText(tr("lan_sync.pair_saved"))
+
+        def _fail(err: str) -> None:
+            if state["open"]:
+                _finish()
+                lbl_connect_status.setText(err)
+
+        worker.finished_ok.connect(_ok)
+        worker.failed.connect(_fail)
+        worker.start()
+
+    btn_pair.clicked.connect(_pair)
+    inp_addr.returnPressed.connect(_pair)
 
     def _connect_and_sync() -> None:
         if state["preparing"]:
             return
-        addr = inp_addr.text().strip()
-        code = inp_code.text().strip()
-        if ":" not in addr:
-            lbl_connect_status.setText(tr("lan_sync.err_addr"))
-            return
-        host, _, port_str = addr.rpartition(":")
-        try:
-            port = int(port_str)
-        except ValueError:
-            lbl_connect_status.setText(tr("lan_sync.err_addr"))
+        peer_id = _selected_peer_id()
+        if not peer_id:
             return
         _set_preparing(True)
-        state["connect_finished"] = False
         _show_failures(connect_failures, (), {})
         btn_review_partial.setVisible(False)
         lbl_connect_status.setText(tr("lan_sync.syncing"))
-        known_peer = peers_by_key.get(addr)
         targets = _sync_targets()
 
         prep_failures: tuple[tuple[str, str], ...] = ()
@@ -699,8 +694,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         def _job(to_prepare: list[SyncGameTarget]) -> LanSyncResult:
             nonlocal prep_failures
             _published, prep_failures = prepare_lan_replica(to_prepare, LAN_REPLICA_DIR)
-            peer = known_peer if known_peer is not None else probe_peer(host.strip(), port)
-            return sync_with_peer(peer, code, Path(LAN_REPLICA_DIR), confirm_sas=client_prompt.confirm_sas)
+            return sync_with_peer(peer_id, LAN_REPLICA_DIR)
 
         def _ok(res: object) -> None:
             if not state["open"]:
@@ -708,7 +702,6 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             _set_preparing(False)
             if not isinstance(res, LanSyncResult):
                 return
-            state["connect_finished"] = True
             for slug, device in list(peer_running.items()):
                 if device == res.peer_device:
                     del peer_running[slug]
@@ -728,7 +721,6 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             if not state["open"]:
                 return
             _set_preparing(False)
-            state["connect_finished"] = True
             lbl_connect_status.setText(err)
             _show_failures(connect_failures, prep_failures, _target_names(targets))
             _fit_height()
@@ -745,7 +737,6 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                 return
             if not state["open"] or win._closing_pending:
                 return
-            rescan_timer.stop()
             worker = SteamOpWorker(lambda: _job(to_prepare))
             win._track_worker(worker)
             worker.finished_ok.connect(_ok)
@@ -759,7 +750,6 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         check.start()
 
     btn_connect.clicked.connect(_connect_and_sync)
-    inp_code.returnPressed.connect(_connect_and_sync)
 
     def _on_finished(_result: int) -> None:
         state["open"] = False
@@ -774,5 +764,5 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     dlg.finished.connect(_on_finished)
     QTimer.singleShot(0, _start_share)
-    QTimer.singleShot(100, _scan_peers)
+    _load_peers()
     dlg.exec()

@@ -88,11 +88,11 @@ Installs new games and adopts existing ones, as described above.
 
 DeckInstall keeps save snapshots on its own, before risky actions and after you play. To sync saves with another PC or Steam Deck, the quickest way is **Sync on LAN…**:
 
-1. Open **Saves > Sync on LAN…** on both devices.
-2. On one device, **This device (ready to connect)** starts sharing automatically and shows a 6-digit code.
-3. On the other device, under **Connect to another device**, pick the device from the list (or type its `IP:port`, for example a Tailscale address), enter the code and click **Connect and sync**.
-4. The first time, both screens show the same 6-digit confirmation number. Check that they match and click **The codes match** on both devices (click **Cancel** if they differ). Both devices need DeckInstall 0.48.0 or newer.
-5. Review the plan and click **Sync Now**. In a conflict, pick which device's save to keep.
+1. Open **Saves > Sync on LAN…** on both devices. Both must run the same version of DeckInstall.
+2. On the receiving device, click **Enable pairing mode** and note the address shown under **This device**.
+3. On the other device, enter that address and click **Pair device**.
+4. Compare the six digits on both screens. Click **The codes match** on both if they match, or **Cancel** if they differ.
+5. Select the device under **Saved devices** and click **Sync**. Review the plan and click **Sync Now**. In a conflict, pick which device's save to keep.
 
 There's an illustrated [step-by-step guide](SAVE_SYNC.md#option-a-direct-lan-or-tailscale-sync-step-by-step).
 

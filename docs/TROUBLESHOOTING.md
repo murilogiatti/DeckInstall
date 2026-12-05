@@ -62,12 +62,12 @@ Run `--doctor` and look at the `sandbox / userns` check. If DeckInstall detects 
 
 ## LAN or Tailscale Save Sync cannot connect
 
-1. Keep the **Sync saves on local network** window open on the host (**This device (ready to connect)** starts sharing automatically). If the other device cannot find it, click **Scan again**. Discovery uses UDP broadcasts on port `47842`, which a firewall or guest Wi-Fi can block.
-2. If the list stays empty, enter the host's `IP:port` from the sharing window. Use the host's Tailscale IPv4 address and the displayed port if both devices are connected through Tailscale. If the manual connection times out, check whether the host firewall allows the connecting device to reach that TCP port.
-3. After five wrong codes, click **New code** on the host. Use the new code and the newly displayed address and port.
-4. If the 6-digit confirmation numbers on the two screens do not match during the first pairing, click **Cancel** on both devices (do not confirm) and try again. Both devices need DeckInstall 0.48.0 or newer.
+1. Keep **Sync saves on local network** open on both devices and check that both are running the same DeckInstall version.
+2. For a first connection, enable pairing mode on the receiving device and enter one of its displayed addresses on the other. Use the Tailscale address when connecting over Tailscale. Pairing mode closes after two minutes. If the six digits differ, cancel on both screens and try again.
+3. If the connection times out, check that the receiving device’s firewall allows the connecting device to reach the displayed TCP port (default `47842`). On guest Wi-Fi, the network may block connections between devices.
+4. If the receiving device’s IP changed, select it under **Saved devices** and click **Edit address**. If its certificate changed after a reinstall, use **Forget device** on both devices and pair again.
 
-If you connect successfully but see no saves, check that the device with the saves published them to its LAN replica and that the review window points to the replica. See [Direct LAN or Tailscale sync](SAVE_SYNC.md#option-a-direct-lan-or-tailscale-sync).
+If you connect successfully but see no saves, check that the device with the saves published them to its LAN replica and that the review window points to the replica. See [Direct LAN or Tailscale sync](SAVE_SYNC.md#option-a-direct-lan-or-tailscale-sync-step-by-step).
 
 ## Moonlight connects but the Wayland stream is blank
 
