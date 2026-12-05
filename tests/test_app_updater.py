@@ -328,3 +328,15 @@ class TestAppUpdaterRegressions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_release_signature_without_ssh_keygen_reports_no_verifier(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app_updater.shutil, "which", lambda _name: None)
+    assert app_updater._verify_release_signature(b"{}", b"sig") == "no_verifier"
+
+    def vanished(*_args, **_kwargs):  # found on PATH, gone when run
+        raise FileNotFoundError
+
+    monkeypatch.setattr(app_updater.shutil, "which", lambda _name: "/usr/bin/ssh-keygen")
+    monkeypatch.setattr(app_updater.subprocess, "run", vanished)
+    assert app_updater._verify_release_signature(b"{}", b"sig") == "no_verifier"
