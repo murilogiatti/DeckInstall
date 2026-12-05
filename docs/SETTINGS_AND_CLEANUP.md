@@ -7,7 +7,7 @@
 ## Updates and components
 
 1. Click **Check now** to compare your installed versions with GitHub Releases. DeckInstall checks components in parallel, caches results and waits at least 60 seconds between checks. If GitHub is unavailable or rate-limited, it can show cached versions. Use **Release notes** to see what changed.
-2. Select the updates you want, then click **Update selected**. DeckInstall updates the runtimes first and the AppImage last. It verifies `SHA256SUMS` against its ed25519 signature (`SHA256SUMS.sig`) using `ssh-keygen -Y verify`, checks the AppImage's SHA-256 against `SHA256SUMS`, and shows a summary.
+2. Select the updates you want, then click **Update selected**. DeckInstall updates the runtimes first and the AppImage last. From 0.48.0, it requires a signed `release.json` (`release.json.sig`) verified with `ssh-keygen -Y verify`, checks the version, architecture and SHA-256 before replacing the AppImage, and shows a summary. App update downloads show progress and can be cancelled.
 3. On the desktop, you can restart from the summary. In Gaming Mode, close and reopen DeckInstall yourself.
 
 Enable **Check once a day when DeckInstall opens** to look for updates in the background. A successful check starts a 24-hour interval. When updates are available, the app shows a badge and a **See updates** banner. Downloads start when you choose to update. Untick the option or set `DECKINSTALL_NO_UPDATE_CHECK=1` to disable automatic checks.
@@ -17,12 +17,12 @@ The **Components** card shows what is installed. Hover over a component name for
 | Component | What it does |
 |---|---|
 | Proton (UMU-Proton) | Runs Windows games in Standalone mode. DeckInstall verifies the download with SHA-512. This row also lists Steam's Proton builds. **Remove…** lists Proton builds in your user `compatibilitytools.d` folder and shows which games use them now or keep them for rollback. |
-| umu-run and Steam Runtime | Starts Standalone games in Valve's runtime container. DeckInstall uses a system `umu-run` if it finds one on your `PATH`. |
+| umu-run and Steam Runtime | Starts Standalone games in Valve's runtime container. DeckInstall uses a system `umu-run` if it finds one on your `PATH`. If UMU-Proton or Steam Runtime verification fails, DeckInstall shows an error instead of falling back to system Wine. |
 | MangoHud | Shows FPS and hardware usage for Standalone games. |
 | OptiScaler | Shows whether the shared package is installed. DeckInstall downloads it when you first install OptiScaler on a game. Use [Configure a game and its Wine prefix](CONFIGURE_GAME.md#optiscaler-dlss-fsr-xess) for per-game options. |
 | System tools | Shows whether optional helpers are available. `7z` or `7zz` unpacks OptiScaler and `innoextract` unpacks GOG offline installers. |
 
-Use **Download** to install missing Standalone components and **Updates** to update installed ones. Use **Remove…** on a component row to review the packages available for removal. On SteamOS, DeckInstall uses Steam mode and disables the download controls for UMU-Proton, `umu-run` and MangoHud.
+Use **Download** to install missing Standalone components and **Updates** to update installed ones. Use **Remove…** on a component row to review the packages available for removal. Removing runtimes shows progress and can be cancelled. Cancelling stops before the next runtime (the one being removed may still finish) and the dialog stays open with what was removed and what remains. Closing DeckInstall while a write operation is running asks first. On SteamOS, DeckInstall uses Steam mode and disables the download controls for UMU-Proton, `umu-run` and MangoHud.
 
 ## Preferences and system
 
@@ -43,7 +43,7 @@ Hover over the hardware summary for CPU, GPU and driver details. Use **About** f
 1. Click **Scan Now** to find candidates across the groups below. If Steam is configured and no Wine game is running, DeckInstall first tries to copy saves from matching external launcher prefixes to their Steam counterparts.
 2. Use **All** or a group filter to narrow the list. The largest items are shown first. Click a column header to change the sort.
 3. Select a row to use **Open folder** or **Backup saves (.zip)** below the table. **Open folder** opens the containing folder for file entries. The backup button is available when the selected prefix is flagged as containing saves. It creates a ZIP and shows where it was saved.
-4. Use **1-Click Safe Clean** to review the size and remove the items in the current filter eligible for automatic cleanup. Use **Delete Selected** to review and remove the items you checked. **Select All in Filter** and **Deselect All in Filter** change only the checks for selectable items in the current view.
+4. Use **1-Click Safe Clean** to review the size and remove the items in the current filter eligible for automatic cleanup. Use **Delete Selected** to review and remove the items you checked. Destructive confirmations default to *No*, so `Enter` and `Esc` never delete anything. **Select All in Filter** and **Deselect All in Filter** change only the checks for selectable items in the current view.
 
 | Filter | What it finds |
 |---|---|

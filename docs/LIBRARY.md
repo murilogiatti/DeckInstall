@@ -14,7 +14,7 @@ The **List** and **Covers** buttons at the top right switch between the two view
 
 ![DeckInstall Library list view](screenshots/library_list.png)
 
-List view is a clean 4-column sortable table (Name, Source, Proton / Runner and Size) so it fits without sideways scrolling on a Steam Deck. Hover over a game's name to see its playtime, graphics API, engine and executable path (all of which are still searchable with `Ctrl+F`):
+List view is a clean 4-column sortable table (Name, Source, Proton / Runner and Size) designed to fit on a Steam Deck screen (`1280x800`) without sideways scrolling. Selecting a game shows its details (playtime, graphics API, engine and executable path) in a details panel below the list (all of which are still searchable with `Ctrl+F`):
 
 | Column | Shows |
 |---|---|
@@ -23,20 +23,20 @@ List view is a clean 4-column sortable table (Name, Source, Proton / Runner and 
 | Proton / Runner | The Proton build or runner the game uses. |
 | Size | Space used on disk. |
 
-Click a column header to sort by it. Hover over a game's name to see how long you've played it, for games started through DeckInstall.
+Click a column header to sort by it.
 
 Covers view shows portrait covers from artwork already on disk. Games without a cover get a tile with their initials. Click a cover to select the game for the buttons below. Press `Delete` to start **Uninstall**, the same as in List view.
 
 ![DeckInstall Library covers view](screenshots/library_grid.png)
 
-In either view, double-click a game to open **Configure**.
+In either view, double-click a game or press `Enter` to open **Configure**.
 
 ## 2. Search, filters and shortcuts
 
 - `Ctrl+F` searches the Library as you type. It matches name, source, runner, graphics, engine and path. **Clear filters** resets the search and the filter buttons.
 - The filter buttons are `All`, `Steam`, `Standalone`, `External` and `★ Favorites`.
 - `Ctrl+Tab` and `Ctrl+Shift+Tab` move between **Library**, **Install game**, **Saves** and **Settings**.
-- If some games live on a microSD card or USB disk that isn't mounted, a banner above the Library lists them. They come back once you mount the disk.
+- When a microSD card or USB disk with a library is removed or reconnected, the Library updates on its own and shows a notice. If some games live on a disk that isn't mounted, a banner above the Library lists them.
 - **Refresh** scans Steam shortcuts, DeckInstall libraries and external launchers again.
 
 Can't find a game you just copied to a new folder? Add that folder in **Install game > Scan Folders…**. The Library rescans once when you close the dialog.
@@ -47,12 +47,12 @@ All actions for the selected game are in the row of buttons under the list or gr
 
 | Action | What it does |
 |---|---|
-| Play / Stop | Starts the game like Steam does. It shows *Loading…* while starting and *Stop* while running. You can run several games at once, and closing DeckInstall never closes a game. If free RAM plus swap is under 8 GiB, it warns you first. *Cancel* is the default. |
+| Play / Stop | Starts the game like Steam does. It shows *Loading…* while starting and *Stop* while running. You can run several games at once, and closing DeckInstall never closes a game. If free RAM plus swap is under 8 GiB, it warns you first (*Cancel* is the default). In Standalone mode, if UMU-Proton or `umu-launcher` is missing and internet cannot be confirmed, DeckInstall warns you and lets you **Continue anyway** (*Cancel* is the default). Local Proton (GE or Steam) does not need internet. |
 | Configure | Opens [Configure Game](CONFIGURE_GAME.md). The header at the top shows the game's **Mode** and **Executable**. Below it you set Proton, GPU, launch options, OptiScaler, files, prefix tools and logs. |
 | ★ Favorite | Adds the game to the `★ Favorites` filter, or removes it. |
 | Artwork | Downloads covers, hero images and logos from SteamGridDB. You need a SteamGridDB API key in **Settings > Preferences and System**. |
-| Move to another disk… | Moves the game to another DeckInstall library on a microSD card or USB disk. The prefix and cache move too if the target filesystem supports Linux permissions. DeckInstall takes a save snapshot first, uses `syncfs` so the data is really written, and keeps a recovery journal in case of a crash. |
-| Uninstall | For games DeckInstall manages, it reads the `.deckinstall.json` manifest and lists everything it will remove: game files, prefix, save snapshot, Steam link, menu and desktop shortcuts, artwork, OptiScaler, cache and logs. Each item shows how much space it frees. A prefix shared with another game is never deleted. For plain Steam shortcuts, it removes the shortcut. |
+| Move to another disk… | Moves the game to another DeckInstall library on a microSD card or USB disk. The prefix and cache move too if the target filesystem supports Linux permissions. DeckInstall takes a save snapshot first, uses `syncfs` so the data is really written, and keeps a recovery journal in case of a crash. The move shows progress and can be cancelled; cancelling before completion leaves the source intact, and after the point of no return it finishes and reports completion. Closing DeckInstall while a write operation is running asks first. |
+| Uninstall | For games DeckInstall manages, it reads the `.deckinstall.json` manifest and lists everything it will remove: game files, prefix, save snapshot, Steam link, menu and desktop shortcuts, artwork, OptiScaler, cache and logs. Each item shows how much space it frees. A prefix shared with another game is never deleted. For plain Steam shortcuts, it removes the shortcut. Destructive confirmations default to *No*, so `Enter` and `Esc` never delete anything. |
 
 After an uninstall, DeckInstall may offer to review related leftovers. That takes you to **Settings > Cleanup**, where **Open folder** and **Backup saves (.zip)** let you check an item and keep its saves before removing it.
 

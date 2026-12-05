@@ -11,7 +11,7 @@ Every game runs in one of two modes:
 
 You can switch a game to the other mode at any time in **Configure**.
 
-**Current version:** `0.47.1`
+**Current version:** `0.48.0`
 
 ## Screenshots
 
@@ -39,7 +39,7 @@ Step-by-step pairing and save sync between a PC and a Steam Deck, with screensho
 2. Open a terminal in the download folder and run (set `VERSION` to the one you downloaded):
 
 ```bash
-VERSION=0.47.1
+VERSION=0.48.0
 chmod +x "DeckInstall-$VERSION-x86_64.AppImage"
 "./DeckInstall-$VERSION-x86_64.AppImage" --version
 QT_QPA_PLATFORM=offscreen "./DeckInstall-$VERSION-x86_64.AppImage" --smoke-test
@@ -78,7 +78,7 @@ The built-in updater downloads from this repository's GitHub Releases over HTTPS
 | [Getting started](docs/GETTING_STARTED.md) | Download the AppImage, pick Steam or Standalone mode, install your first game and find your way around the four tabs. |
 | [Library and bulk actions](docs/LIBRARY.md) | List and Covers views, columns, search and filters, favorites, Play/Stop, artwork, moving and uninstalling, and Proton or OptiScaler changes for many games at once. |
 | [Installing and adopting games](docs/INSTALL_AND_ADOPT.md) | The 3-step Install game flow, Scan Folders, supported Windows installers (GOG, repacks, Inno/NSIS/MSI), which options a new install inherits, and the Adopt games wizard. |
-| [Configure Game and prefix tools](docs/CONFIGURE_GAME.md) | The Mode and Executable header, Proton and rollback, GPU/PRIME, launch options, OptiScaler, switching modes, Winetricks, Wine tools and before/after commands. |
+| [Configure Game and prefix tools](docs/CONFIGURE_GAME.md) | The Mode and Executable header, Proton and rollback, GPU/PRIME, launch options, OptiScaler, switching modes, Winetricks and Wine tools. |
 | [Save sync and backups](docs/SAVE_SYNC.md) | Automatic save snapshots, direct LAN or Tailscale sync with a 6-digit code, folder sync (Syncthing, rclone, rsync, SFTP), conflicts, shared microSD cards and Ludusavi. |
 | [Settings, components and cleanup](docs/SETTINGS_AND_CLEANUP.md) | Updates, components (Proton, `umu-run`, MangoHud, OptiScaler, system tools), preferences, cleanup and how to remove DeckInstall. |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | `--doctor --share`, FUSE, Flatpak Steam access, `bwrap` user namespaces, run logs, interrupted moves or adoptions, and turning off update checks. |
@@ -111,7 +111,7 @@ You can adopt games from Hydra, Heroic, Lutris, Bottles, UMU, Steam shortcuts or
 
 UMU-Proton is the default. Builds are verified with SHA-512, and **Use previous version** rolls back in one click. You can also change Proton for many games at once.
 
-The **Configure** dialog opens with a header that shows the game's **Mode** and **Executable**, so you always know how it runs. Below it you'll find Proton, GPU/PRIME offload, per-game shader cache (on by default), Valve and UMU fixes, OptiScaler, Winetricks (through `umu-run winetricks`), running helper `.exe` files in the prefix, before/after commands and run logs. Standalone games keep their last 5 run logs.
+The **Configure** dialog opens with a header that shows the game's **Mode** and **Executable**, so you always know how it runs. Below it you'll find Proton, GPU/PRIME offload, per-game shader cache (on by default), Valve and UMU fixes, OptiScaler, Winetricks (through `umu-run winetricks`), running helper `.exe` files in the prefix and run logs. Standalone games keep their last 5 run logs, with launch option values masked.
 
 OptiScaler adds DLSS, FSR or XeSS to supported games. It rolls back on its own if something fails and avoids proxy DLL clashes. Incompatible games hide the install controls, and already-backed-up upscalers (`.deckinstall.bak`) remain detected.
 
@@ -119,7 +119,7 @@ Edits to Steam's `shortcuts.vdf` and `config.vdf` are locked with `flock`, backe
 
 ### Saves and sync
 
-Save snapshots are taken before risky actions and after play sessions. They are deduplicated by content, paths under `$HOME` are strictly checked, and a safety snapshot is taken before every restore. During sync restore, `game/` entries are confined to the game's save folders on this device; if any entry falls outside them, the whole backup is rejected and nothing is restored.
+Save snapshots are taken before risky actions and after play sessions. They are deduplicated by content, and a safety snapshot is taken before every restore. During sync restore, `game/` entries are confined to the game's save folders on this device; if any entry falls outside them, the whole backup is rejected and nothing is restored.
 
 There are two ways to keep saves in sync between devices:
 
@@ -169,7 +169,7 @@ mypy src
 
 ## Building the AppImage (GitHub Actions)
 
-Every push to `main` runs the full test suite on Python 3.10 to 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.47.1`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
+Every push to `main` runs the full test suite on Python 3.10 to 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.48.0`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
 
 ## License
 

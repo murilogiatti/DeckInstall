@@ -10,11 +10,13 @@ DeckInstall can take a save snapshot before operations such as uninstalling, ado
 
 Under **Automatic copies**, **Snapshots kept per game** defaults to 3 and accepts 1 to 50. DeckInstall counts the newest regular snapshots across both `~/Games/saves/snapshots` and the legacy `~/Backups/DeckInstall/snapshots` folder for each game. Lowering the limit can remove older regular copies immediately. Ludusavi imports and safety copies made before a restore, import or sync pull are kept outside this limit.
 
-For games that store saves under your home directory, DeckInstall restricts backup and restore to recognized save paths. Shell startup files, `.ssh`, autostart entries and executables are blocked. Saves stored inside a game's install folder are not backed up or synced. A received backup that contains such files (`game/` entries) is rejected as a whole and nothing is restored; Wine registry exports from older versions are ignored.
+Save backups have limits of 512 MiB per file, 2 GiB per save (uncompressed) and 20,000 files. A save over the limit is rejected immediately before compression, with its size and the limit shown.
+
+Saves outside the Wine prefix under `$HOME` are no longer backed up or restored; older backups that only contain `$HOME` files are not restored and show a message. Saves stored inside a game's install folder are not backed up or synced. A received backup that contains such files (`game/` entries) is rejected as a whole and nothing is restored; Wine registry exports from older versions are ignored. When restoring Steam Cloud saves while Steam is running, DeckInstall offers to close Steam and reopen it afterward.
 
 ## Sync saves between devices
 
-Use direct sync when two devices can reach each other on a local network or through Tailscale. A shared folder works well when devices are online at different times and a file sync tool can deliver changes later. Close the game before syncing so its save files are ready to copy.
+Use direct sync when two devices can reach each other on a local network or through Tailscale. A shared folder works well when devices are online at different times and a file sync tool can deliver changes later. Close the game before syncing so its save files are ready to copy. If a game is open on this device or the other device, DeckInstall warns you first (*No* is the default).
 
 ### Option A. Direct LAN or Tailscale sync (step by step)
 
@@ -62,7 +64,7 @@ Click **Sync Now** to apply it. **Preview (Dry-Run)** shows the same plan withou
 
 ![Every game up to date](screenshots/lan_step7_pc_done.png)
 
-To sync a third device, repeat with one pair at a time. Use **Forget device** to undo a pairing, and **New code** if the code was typed wrong too many times (after five wrong tries the code stops working). For connection problems, see [LAN or Tailscale Save Sync cannot connect](TROUBLESHOOTING.md#lan-or-tailscale-save-sync-cannot-connect).
+To sync a third device, repeat with one pair at a time. LAN sync supports the same 2 GiB save limit as shared folder sync using streaming transfers; if one game fails, the remaining games continue and the failure is shown per game. Devices running 0.47.x cannot receive saves over 128 MiB over LAN, and DeckInstall advises updating them. Use **Forget device** to undo a pairing, and **New code** if the code was typed wrong too many times (after five wrong tries the code stops working). For connection problems, see [LAN or Tailscale Save Sync cannot connect](TROUBLESHOOTING.md#lan-or-tailscale-save-sync-cannot-connect).
 
 <details>
 <summary>How it stays safe</summary>

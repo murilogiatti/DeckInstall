@@ -1,6 +1,6 @@
 # Configure a game and its Wine prefix
 
-Select a game in the **Library** and click **Configure**, or double-click the game. This opens the **Configure Game** dialog.
+Select a game in the **Library** and click **Configure**, double-click the game, or press `Enter`. This opens the **Configure Game** dialog.
 
 ![The Configure Game dialog for a Standalone game](screenshots/configure_game.png)
 
@@ -29,7 +29,7 @@ Expand **More options** to see the game-specific settings.
 
 ### Valve and UMU game fixes
 
-DeckInstall reads known fixes from Valve's Proton `default_compat_config` and `umu-protonfixes` by parsing the files as data. If it finds fixes for your game, you can review the environment variables, arguments and DLL rules and enable them individually.
+DeckInstall reads known fixes from Valve's Proton `default_compat_config` and `umu-protonfixes` by parsing the files as data. `protonfixes` is downloaded from a pinned commit and verified by SHA-256. If it finds fixes for your game, you can review the environment variables, arguments and DLL rules and enable them individually.
 
 ### OptiScaler (DLSS, FSR, XeSS)
 
@@ -61,7 +61,9 @@ These controls set options for Proton, DXVK, VKD3D-Proton or launch helpers. Har
 | Write a detailed log | `UMU_LOG=1` `PROTON_LOG=1` | Writes verbose UMU and Proton logs for troubleshooting. |
 | Final launch line | Raw launch options | Lets you edit the final launch line by hand. |
 
-When DeckInstall rewrites a launcher, it drops old GE-Proton variables that UMU-Proton 11 no longer reads. When it updates an outdated launcher, it keeps the old one as a `.prev` copy.
+When DeckInstall rewrites a launcher (`launch.sh`), it drops old GE-Proton variables that UMU-Proton 11 no longer reads and keeps the file private (user-only permissions). When it updates an outdated launcher, it keeps the old one as a `.prev` copy.
+
+Before/after launch commands (pre/post launch hooks) are no longer supported: they stop running, stay stored in the game manifest, and DeckInstall shows a one-time notice per game.
 
 ### Preferences for the next install
 
@@ -73,4 +75,4 @@ When DeckInstall saves launch preferences, it remembers only the general setting
 - **Run `.exe` in Prefix…** starts an `.exe` or `.msi` inside the game's Wine prefix. Use it for patches, trainers, mod managers or redistributables.
 - In the Winetricks dialog, the Wine tools open `winecfg`, `regedit` or `taskmgr`, or change the Windows version the prefix reports (`win10`, `win11`, `win7` and others).
 - **Move Compatdata to microSD…** and **Restore Compatdata to Internal Storage…** move the `compatdata` folder of a Steam shortcut DeckInstall doesn't manage to or from a microSD card.
-- **View Last Execution Log…** opens the game's run log. Managed games keep their last 5 `run.log` files. Steam shortcuts show the older `<name>.log` if there is one.
+- **View Last Execution Log…** opens the game's run log. Managed games keep their last 5 `run.log` files with user-only permissions, and launch option values are masked in the log. Steam shortcuts show the older `<name>.log` if there is one.

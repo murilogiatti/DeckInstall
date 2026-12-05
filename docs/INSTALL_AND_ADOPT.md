@@ -13,7 +13,7 @@ If you just want the short version, see step 3 of [Getting started](GETTING_STAR
 
 ### Step 1: pick the source
 
-DeckInstall scans for games on its own. It looks through your home folder and through mounted filesystems listed in `/proc/self/mountinfo`, such as microSD cards and USB disks. It skips hidden folders, prefixes, caches and `node_modules`.
+DeckInstall scans for games on its own after the Library finishes loading. It looks through your home folder and through mounted filesystems listed in `/proc/self/mountinfo`, such as microSD cards and USB disks. It skips hidden folders, prefixes, caches and `node_modules`. Scanning has per-disk and total time limits; if a scan hits a limit, results are marked as partial, and games whose analysis did not finish remain visible in the list.
 
 - Only Windows games show up. DeckInstall spots them by their graphics API imports or a known engine. Tick **Also show other programs found** to see other Windows programs and installers too.
 - Click **Scan Folders…** to add your own folders (**Add Folder…**), remove one (**Remove**) or bring the defaults back (**Restore Defaults**). Changes are saved as you make them, and DeckInstall rescans the list once when you close the dialog, so adding several folders stays quick.
@@ -51,7 +51,8 @@ You can install `innoextract` from **Settings > Updates and Components** if it's
 
 - **Library.** Pick internal storage (`~/DeckInstall`) or a mounted microSD card or USB disk (`<disk>/DeckInstall`). On `exFAT` or `NTFS`, game files go on the external disk and the Wine prefix stays on internal storage.
 - **Keep in current folder.** Leaves an extracted folder where it is instead of moving or copying it into `Games/`. The button then reads **Install (keep files where they are)**.
-- **Runs with.** Steam mode uses Steam's own Proton by default. Standalone mode uses UMU-Proton by default. SteamOS only offers Steam mode, and systems without Steam only offer Standalone mode.
+- **Runs with.** Steam mode uses Steam's own Proton by default. Standalone mode uses UMU-Proton by default. SteamOS only offers Steam mode, and systems without Steam only offer Standalone mode. In Standalone mode, if UMU-Proton or `umu-launcher` is missing and internet cannot be confirmed, DeckInstall warns you and lets you **Continue anyway** (*Cancel* is the default). Local Proton (GE or Steam) and GOG installers unpacked with `innoextract` do not need internet.
+- **Progress and cancellation.** Standalone file copies show progress and can be cancelled. Cancelling before completion leaves the source intact; after the point of no return the operation finishes and reports completion. Closing DeckInstall while a write operation is running asks first.
 - **Launch.** Shows the launch options the game starts with: the general preferences from your last install (see below). Change them later in **Library > Configure**.
 - **Shortcuts on completion.** Steam mode adds a Steam shortcut and offers **Reopen Steam after adding (Steam only)**. Standalone mode can add an application menu shortcut, a desktop shortcut or both.
 
