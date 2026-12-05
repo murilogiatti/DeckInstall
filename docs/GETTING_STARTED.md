@@ -91,7 +91,7 @@ DeckInstall keeps save snapshots on its own, before risky actions and after you 
 1. Open **Saves > Sync on LAN…** on both devices.
 2. On one device, **This device (ready to connect)** starts sharing automatically and shows a 6-digit code.
 3. On the other device, under **Connect to another device**, pick the device from the list (or type its `IP:port`, for example a Tailscale address), enter the code and click **Connect and sync**.
-4. The first time, both screens show the same 6-digit confirmation number. Check that they match and click **The codes match** on both devices (click **Cancel** if they differ). Devices running 0.45 or older must update to 0.46.0 or newer to pair.
+4. The first time, both screens show the same 6-digit confirmation number. Check that they match and click **The codes match** on both devices (click **Cancel** if they differ). Both devices need DeckInstall 0.48.0 or newer.
 5. Review the plan and click **Sync Now**. In a conflict, pick which device's save to keep.
 
 There's an illustrated [step-by-step guide](SAVE_SYNC.md#option-a-direct-lan-or-tailscale-sync-step-by-step).

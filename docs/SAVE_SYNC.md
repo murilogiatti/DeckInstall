@@ -8,7 +8,7 @@ Use the **Saves** tab to keep a local copy before making changes, recover an ear
 
 DeckInstall can take a save snapshot before operations such as uninstalling, adopting or moving a game. With after-play snapshots enabled, refreshing **Saves** after a recorded game session can also create a copy. Unchanged saves reuse the previous snapshot. To make a copy yourself, select a game and click **Keep a copy now**. Use **Restore a copy...** to return to an earlier save. DeckInstall backs up existing saves before restoring a snapshot.
 
-Under **Automatic copies**, **Snapshots kept per game** defaults to 3 and accepts 1 to 50. DeckInstall counts the newest regular snapshots across both `~/Games/saves/snapshots` and the legacy `~/Backups/DeckInstall/snapshots` folder for each game. Lowering the limit can remove older regular copies immediately. Ludusavi imports and safety copies made before a restore, import or sync pull are kept outside this limit.
+Under **Automatic copies**, **Snapshots kept per game** defaults to 3 and accepts 1 to 50. DeckInstall counts the newest regular snapshots in `~/Games/saves/snapshots` for each game. Lowering the limit can remove older regular copies immediately. Ludusavi imports and safety copies made before a restore, import or sync pull are kept outside this limit.
 
 Save backups have limits of 512 MiB per file, 2 GiB per save (uncompressed) and 20,000 files. A save over the limit is rejected immediately before compression, with its size and the limit shown.
 
@@ -20,7 +20,7 @@ Use direct sync when two devices can reach each other on a local network or thro
 
 ### Option A. Direct LAN or Tailscale sync (step by step)
 
-Both devices need DeckInstall 0.46 or newer and must be on the same Wi-Fi/network, or both on Tailscale. Close your games first. The example below syncs a **Steam Deck** with a PC (**Living-room PC**); it works the same between two PCs.
+Both devices need DeckInstall 0.48.0 or newer and must be on the same Wi-Fi/network, or both on Tailscale. Close your games first. The example below syncs a **Steam Deck** with a PC (**Living-room PC**); it works the same between two PCs.
 
 **Step 1. Open Sync on LAN on both devices.** Go to the **Saves** tab and click **Sync on LAN…**. Do this on the Deck *and* on the PC, and leave both windows open until the end.
 
@@ -64,7 +64,7 @@ Click **Sync Now** to apply it. **Preview (Dry-Run)** shows the same plan withou
 
 ![Every game up to date](screenshots/lan_step7_pc_done.png)
 
-To sync a third device, repeat with one pair at a time. LAN sync supports the same 2 GiB save limit as shared folder sync using streaming transfers; if one game fails, the remaining games continue and the failure is shown per game. Devices running 0.47.x cannot receive saves over 128 MiB over LAN, and DeckInstall advises updating them. Use **Forget device** to undo a pairing, and **New code** if the code was typed wrong too many times (after five wrong tries the code stops working). For connection problems, see [LAN or Tailscale Save Sync cannot connect](TROUBLESHOOTING.md#lan-or-tailscale-save-sync-cannot-connect).
+To sync a third device, repeat with one pair at a time. LAN sync supports the same 2 GiB save limit as shared folder sync using streaming transfers; if one game fails, the remaining games continue and the failure is shown per game. Use **Forget device** to undo a pairing, and **New code** if the code was typed wrong too many times (after five wrong tries the code stops working). For connection problems, see [LAN or Tailscale Save Sync cannot connect](TROUBLESHOOTING.md#lan-or-tailscale-save-sync-cannot-connect).
 
 <details>
 <summary>How it stays safe</summary>
@@ -73,7 +73,6 @@ To sync a third device, repeat with one pair at a time. LAN sync supports the sa
 - The confirmation number of step 4 proves both screens are talking to each other directly. Only after both confirm do the devices keep a 256-bit pairing token (`~/.config/DeckInstall/lan_trusted_peers.json`, permissions `0600`) and pin each other's certificate.
 - Incoming saves go first to `~/Games/saves/lan_sync_replica`; your real saves only change when you click **Sync Now**. Saves of games that are not installed here stay stored there as backups.
 - Saves are only written inside the game's own save folders; a backup with anything outside them is rejected whole.
-- Devices on DeckInstall 0.45 or older can't pair with 0.46: update both.
 
 </details>
 

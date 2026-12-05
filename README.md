@@ -69,7 +69,7 @@ ssh-keygen -Y verify -f allowed_signers -I release -n deckinstall-release -s rel
 
 Compare the manifest's version with the release tag (without `v`), and check that the entry for your AppImage matches its architecture and the output of `sha256sum` for that file.
 
-The built-in updater downloads from this repository's GitHub Releases over HTTPS. It accepts tags in `MAJOR.MINOR.PATCH` form with an optional leading `v`. Before replacing the AppImage, it verifies the manifest signature with `ssh-keygen`, requires a version that matches the tag and is newer than the running app, and checks the architecture and SHA-256. Installed versions 0.48.0 and later require both manifest files. Earlier installed versions can use signed `SHA256SUMS` when both manifest files are absent.
+The built-in updater downloads from this repository's GitHub Releases over HTTPS. It accepts tags in `MAJOR.MINOR.PATCH` form with an optional leading `v`. Before replacing the AppImage, it verifies the manifest signature with `ssh-keygen`, requires a version that matches the tag and is newer than the running app, and checks the architecture and SHA-256. In-app upgrades are supported from DeckInstall 0.48.0 onward and require both manifest files.
 
 ## Guides
 
@@ -123,7 +123,7 @@ Save snapshots are taken before risky actions and after play sessions. They are 
 
 There are two ways to keep saves in sync between devices:
 
-- Direct sync with **Saves > Sync on LAN…**. Open the window on both devices: **This device (ready to connect)** starts sharing automatically with a 6-digit code. Under **Connect to another device**, pick the other device, enter its 6-digit code, click **Connect and sync**, and on the first pairing confirm that both screens show the same 6-digit confirmation number (cancel if they differ; devices on 0.45 or older must update to 0.46.0 or newer to pair). The connection uses TLS 1.3 and works on your Wi-Fi or over Tailscale. Nothing extra needs to be installed, and the temporary server only runs while the window is open.
+- Direct sync with **Saves > Sync on LAN…**. Open the window on both devices: **This device (ready to connect)** starts sharing automatically with a 6-digit code. Under **Connect to another device**, pick the other device, enter its 6-digit code, click **Connect and sync**, and on the first pairing confirm that both screens show the same 6-digit confirmation number (cancel if they differ). Both devices need DeckInstall 0.48.0 or newer. The connection uses TLS 1.3 and works on your Wi-Fi or over Tailscale. Nothing extra needs to be installed, and the temporary server only runs while the window is open.
 - Folder sync with **Saves > Sync with a folder…**. Each revision is stored as its own ZIP under `<game>/revs/`, which works well with Syncthing, rclone, rsync and SFTP.
 
 Either way, sync never overwrites saves you made offline. Conflicts are shown clearly, with *Skip* as the default. Shared microSD cards get a sync base per device, and you can import and export Ludusavi backups. See [Save sync and backups](docs/SAVE_SYNC.md) for step-by-step instructions.
