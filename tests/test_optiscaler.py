@@ -22,6 +22,7 @@ except ModuleNotFoundError:
 from unittest.mock import patch
 
 from deckinstall.extractor import extract_archive_to_dir
+from deckinstall.launch_options import apply_launch_presets, merge_winedlloverride, remove_winedlloverride
 from deckinstall.optiscaler import (
     OPTISCALER_MANIFEST,
     OptiScalerConflictError,
@@ -31,11 +32,6 @@ from deckinstall.optiscaler import (
     uninstall_optiscaler_for_game,
 )
 from deckinstall.standalone import StandaloneGame, remove_standalone_game
-from deckinstall.steam_vdf import (
-    apply_launch_presets,
-    merge_winedlloverride,
-    remove_winedlloverride,
-)
 
 
 def _make_fake_pe(path: Path) -> None:

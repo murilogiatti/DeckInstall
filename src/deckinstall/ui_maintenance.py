@@ -606,8 +606,8 @@ def open_uninstall_runtimes_dialog(win: MainWindow, kinds: set[str] | None = Non
     kinds: only list these runtime kinds (a Runtimes card's "Remove"); None lists everything.
     """
     from .runtime_uninstall import OPTISCALER, PROTON, RuntimeItem, affected_steam_appids, list_runtimes, uninstall
+    from .steam_compat import bulk_migrate_compat_tool
     from .steam_paths import _read_compat_tool_id
-    from .steam_vdf import bulk_migrate_compat_tool
     from .ui_workers import SteamOpWorker
     from .vdf_queue import QueuedVdfEdit
 

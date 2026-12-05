@@ -42,12 +42,9 @@ from ..runtime_manager import (
     list_installed_compat_tools,
 )
 from ..standalone import list_standalone_games, match_owned_shortcuts, primary_owned_shortcuts
+from ..steam_compat import bulk_migrate_compat_tool, get_compat_tool_map
 from ..steam_paths import SteamPaths, find_steam_root, list_installed_protons, resolve_builtin_proton
-from ..steam_vdf import (
-    bulk_migrate_compat_tool,
-    get_compat_tool_map,
-    load_shortcuts,
-)
+from ..steam_vdf import load_shortcuts
 from ..ui_cards import (
     _BusyGuardedDialog,
     _dialog_guard,

@@ -62,7 +62,7 @@ def _proton_users(paths: SteamPaths | None, games: list[StandaloneGame]) -> dict
             users.setdefault(name, []).append(game.name)
     if paths is not None:
         try:
-            from .steam_vdf import list_compat_tool_usage
+            from .steam_compat import list_compat_tool_usage
 
             for u in list_compat_tool_usage(paths):
                 if u.tool_name and u.source != "Orphan":
@@ -77,7 +77,7 @@ def affected_steam_appids(paths: SteamPaths | None, tool_names: Iterable[str]) -
     wanted = {name.strip() for name in tool_names if name and name.strip()}
     if paths is None or not wanted:
         return []
-    from .steam_vdf import get_compat_tool_map
+    from .steam_compat import get_compat_tool_map
 
     return [
         appid for appid, tool in get_compat_tool_map(paths.config_vdf, strict=True).items()

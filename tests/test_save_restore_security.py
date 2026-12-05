@@ -10,7 +10,7 @@ import pytest
 
 from deckinstall import save_sync
 from deckinstall import save_sync_repo as repo
-from deckinstall.steam_vdf import restore_entry_blocked
+from deckinstall.steam_prefixes import restore_entry_blocked
 
 
 def _publish_crafted_revision(

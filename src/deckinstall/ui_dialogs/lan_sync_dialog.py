@@ -50,7 +50,7 @@ from ..lan_sync import (
 from ..play_monitor import running_game_prefixes
 from ..save_sync import SyncGameTarget, _game_sync_folder
 from ..save_sync_repo import device_label
-from ..steam_vdf import DEFAULT_SAVES_DIR
+from ..steam_prefixes import DEFAULT_SAVES_DIR
 from ..ui_cards import _dialog_parent, ask_yes_no, clamp_dialog_size, note_label, section_card
 from ..ui_workers import SteamOpWorker
 

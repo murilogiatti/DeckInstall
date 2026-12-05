@@ -112,13 +112,13 @@ def test_runtime_update_moves_default_games_and_prunes(tmp_path: Path) -> None:
 def test_runtime_update_retains_old_tools_for_review(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
-    from deckinstall import steam_vdf, ui_workers
+    from deckinstall import steam_compat, ui_workers
 
     for name in ("GE-Proton9-27", "GE-Proton10-4", "GE-Proton10-25", "UMU-Proton-11.0-2"):
         _proton(name)
     _install(tmp_path, "Alpha")
     usage = [SimpleNamespace(tool_name="GE-Proton9-27")]
-    with mock.patch.object(steam_vdf, "list_compat_tool_usage", return_value=usage):
+    with mock.patch.object(steam_compat, "list_compat_tool_usage", return_value=usage):
         msg = ui_workers.RuntimeUpdateWorker(paths=mock.Mock())._after_proton_update("GE-Proton10-25")
     assert "UMU-Proton-11.0-2" in msg
     left = sorted(p.name for p in runtime_manager.get_compat_tools_dir().iterdir())

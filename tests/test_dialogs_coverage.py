@@ -491,7 +491,7 @@ def test_configure_applies_proton_and_options_together_for_steam(
     window: ui.MainWindow, game: StandaloneGame, tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch, queued: bool,
 ) -> None:
-    from deckinstall import steam_vdf
+    from deckinstall import steam_compat, steam_vdf
     from deckinstall.launch_presets import parse_presets
 
     window.paths = paths = _paths(tmp_path)
@@ -536,11 +536,11 @@ def test_configure_applies_proton_and_options_together_for_steam(
         edits = {edit.op: edit.payload for edit in window._vdf_queue.list_pending()}
         assert edits["set_proton"]["tool_name"] == "proton_experimental"
         opts = edits["set_launch_options"]["launch_options"]
-        assert steam_vdf.get_shortcut_proton(paths.config_vdf, appid) == ""
+        assert steam_compat.get_shortcut_proton(paths.config_vdf, appid) == ""
         assert edits["set_launch_options"]["user_id"] == paths.user_id
     else:
         confirm.assert_called_once()
-        assert steam_vdf.get_shortcut_proton(paths.config_vdf, appid) == "proton_experimental"
+        assert steam_compat.get_shortcut_proton(paths.config_vdf, appid) == "proton_experimental"
         opts = steam_vdf.load_shortcuts(paths.shortcuts_vdf)[0].launch_options
     assert parse_presets(opts)["debug_log"]
     assert "CUSTOM=abc" in opts and opts.endswith("%command% --manual")

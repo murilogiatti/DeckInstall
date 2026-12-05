@@ -72,12 +72,14 @@ from .app_updater import (
 from .artwork import (
     SteamMatch,
 )
+from .cleanup import CleanupCandidate
 from .external_actions import (
     build_steam_shortcut_payload,
     create_steam_shortcut_from_external,
     load_external_launch_presets,
 )
 from .fsutil import folder_keys, is_within
+from .game_root import infer_game_root_from_exe
 from .i18n import LOCALES_DIR, set_language, tr
 from .launch_presets import active_flags, apply_presets, parse_presets, turned_off_defaults
 from .launcher_scan import ExternalLauncherGame, scan_external_launcher_games
@@ -145,15 +147,7 @@ from .steam_paths import (
     is_steam_running,
     resolve_steam_paths,
 )
-from .steam_vdf import (
-    CleanupCandidate,
-    ShortcutEntry,
-    _strip_vdf_quotes,
-    infer_game_root_from_exe,
-    load_shortcuts,
-    shortcuts_for_exe,
-    start_steam,
-)
+from .steam_vdf import ShortcutEntry, _strip_vdf_quotes, load_shortcuts, shortcuts_for_exe, start_steam
 from .theme import ThemeMode, apply_theme
 from .touch_scroll import install_touch_scroll
 from .ui_cards import (  # noqa: F401
@@ -4039,7 +4033,7 @@ class MainWindow(QMainWindow):
     def _offer_imported_backup_cleanup(
         self, backup: Path, *, remove: Callable[[], bool] | None = None,
     ) -> None:
-        from .steam_vdf import remove_imported_save_backup
+        from .steam_prefixes import remove_imported_save_backup
 
         if QMessageBox.question(
             _dialog_parent(self), __app_name__, tr("restore.offer_remove_imported", path=str(backup)),

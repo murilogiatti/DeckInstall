@@ -402,7 +402,7 @@ def _serialize_manifest_path(exe_dir: Path, path: Path) -> str:
 def swap_proxy_override(winedll: str, previous: str, current: str) -> str:
     """WINEDLLOVERRIDES once OptiScaler moved from the `previous` proxy DLL to `current`
     ("" = not installed): the old proxy's override goes, the new one is loaded native first."""
-    from .steam_vdf import merge_winedlloverride, remove_winedlloverride
+    from .launch_options import merge_winedlloverride, remove_winedlloverride
 
     if previous and previous != current:
         winedll = remove_winedlloverride(winedll, previous)
@@ -1222,7 +1222,7 @@ def bulk_optiscaler_targets(
     to wherever the game keeps its launch options. Proxy slots taken by an unmanaged DLL are reported
     as "conflict" and left untouched (nothing is overwritten in bulk).
     """
-    from .steam_vdf import merge_winedlloverride, remove_winedlloverride
+    from .launch_options import merge_winedlloverride, remove_winedlloverride
 
     out: list[tuple[BulkOutcome, str | None]] = []
     payload: Path | None = None

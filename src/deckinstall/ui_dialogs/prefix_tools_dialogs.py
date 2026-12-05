@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 from .. import __app_name__
 from ..hardware import hardware
 from ..i18n import tr
+from ..launch_options import merge_winedlloverride, remove_winedlloverride
 from ..launch_presets import apply_presets, recommended_upscaler
 from ..optiscaler import (
     OPTISCALER_BACKENDS,
@@ -52,12 +53,7 @@ from ..runtime_manager import (
     winetricks_proton,
 )
 from ..standalone import StandaloneGame, list_standalone_games, update_standalone_launch_options
-from ..steam_vdf import (
-    ShortcutEntry,
-    merge_winedlloverride,
-    remove_winedlloverride,
-    update_shortcut_launch_options,
-)
+from ..steam_vdf import ShortcutEntry, update_shortcut_launch_options
 from ..ui_cards import (
     ShownWhenEnabledButton,
     _BusyGuardedDialog,

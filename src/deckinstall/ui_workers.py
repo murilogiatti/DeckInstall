@@ -30,6 +30,7 @@ from .extractor import (
     sanitize_folder_name,
 )
 from .fsutil import CopyCancelledError, folder_keys
+from .game_root import infer_game_root_from_exe
 from .i18n import tr
 from .library import Library
 from .runtime_manager import (
@@ -55,11 +56,7 @@ from .steam_paths import (
     SteamPaths,
     is_steam_running,
 )
-from .steam_vdf import (
-    infer_game_root_from_exe,
-    shutdown_steam,
-    start_steam,
-)
+from .steam_vdf import shutdown_steam, start_steam
 from .ui_cards import _format_worker_error
 from .ui_workers_library import close_steam_for_edit, restart_steam_after_edit
 

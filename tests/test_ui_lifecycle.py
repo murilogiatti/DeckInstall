@@ -17,7 +17,7 @@ from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QPushButton, QTableWidgetItem, QWidget
 
-from deckinstall import i18n, standalone, steam_vdf, theme, ui, vdf_queue
+from deckinstall import i18n, standalone, steam_compat, steam_vdf, theme, ui, vdf_queue
 from deckinstall.launcher_scan import ExternalLauncherGame
 from deckinstall.steam_paths import SteamPaths
 from deckinstall.steam_vdf import ShortcutEntry
@@ -458,7 +458,7 @@ def test_configure_dialog_managed_steam_and_reset_default_proton(tmp_path: Path)
             sa = standalone.install_standalone_game("ManagedSteam", exe1, sa_dir)
         paths = _steam_paths(tmp_path)
         appid = steam_vdf.add_or_update_shortcut(paths, "ManagedSteam", sa.exe_path, sa.game_dir, enable_proton=True)
-        steam_vdf.set_shortcut_proton(paths.config_vdf, appid, "proton_experimental")
+        steam_compat.set_shortcut_proton(paths.config_vdf, appid, "proton_experimental")
         sc = steam_vdf.load_shortcuts(paths.shortcuts_vdf)[0]
 
         win.paths = paths
@@ -497,9 +497,9 @@ def test_configure_dialog_managed_steam_and_reset_default_proton(tmp_path: Path)
         assert not any("microSD" in t or "Compatdata" in t for t in btn_texts)
 
         # set_shortcut_proton with empty tool removes entry instead of writing "".
-        assert steam_vdf.get_shortcut_proton(paths.config_vdf, appid) == "proton_experimental"
-        steam_vdf.set_shortcut_proton(paths.config_vdf, appid, "")
-        assert steam_vdf.get_shortcut_proton(paths.config_vdf, appid) == ""
+        assert steam_compat.get_shortcut_proton(paths.config_vdf, appid) == "proton_experimental"
+        steam_compat.set_shortcut_proton(paths.config_vdf, appid, "")
+        assert steam_compat.get_shortcut_proton(paths.config_vdf, appid) == ""
     finally:
         win._vdf_queue.clear()
         _drain(win, app)

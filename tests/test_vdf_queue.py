@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pytest
 import vdf
 
-from deckinstall import steam_vdf, vdf_queue
+from deckinstall import steam_compat, steam_vdf, vdf_queue
 from deckinstall.steam_paths import SteamPaths
 from deckinstall.vdf_queue import QueuedVdfEdit, VdfEditQueue
 
@@ -382,7 +382,7 @@ def test_vdf_queue_preserves_concurrent_enqueue_and_single_batch_backup(tmp_path
     assert entries[0].launch_options == "KEEP=1"
     replay = second_queue.apply_all(paths)
     assert replay.applied == 1 and not replay.errors
-    assert steam_vdf.get_shortcut_proton(paths.config_vdf, appid) == "GE-Proton9-99"
+    assert steam_compat.get_shortcut_proton(paths.config_vdf, appid) == "GE-Proton9-99"
 
 
 def test_vdf_queue_rejects_mismatched_steam_root_or_unknown_user(tmp_path: Path) -> None:

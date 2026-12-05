@@ -40,6 +40,7 @@ from .standalone import (
     shortcut_game_dir,
     update_standalone_launch_options,
 )
+from .steam_compat import get_compat_tool_map
 from .steam_paths import (
     SteamPaths,
     find_proton_binary,
@@ -48,11 +49,10 @@ from .steam_paths import (
     measured_dir_size_bytes,
     resolve_steam_paths,
 )
+from .steam_paths import dir_size_bytes as _dir_size_bytes
 from .steam_vdf import (
     ShortcutEntry,
-    _dir_size_bytes,
     _strip_vdf_quotes,
-    get_compat_tool_map,
     load_shortcuts,
     remove_shortcut,
     shutdown_steam,

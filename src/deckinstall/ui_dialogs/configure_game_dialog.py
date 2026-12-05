@@ -53,6 +53,12 @@ from ..runtime_manager import (
     resolve_game_prefix,
 )
 from ..scanner import mounted_disks, scan_game_folder
+from ..sdcard_compat import (
+    get_compatdata_migration_state,
+    list_microsd_compatdata_targets,
+    migrate_compatdata_to_microsd,
+    restore_compatdata_from_microsd,
+)
 from ..standalone import (
     StandaloneGame,
     change_standalone_exe,
@@ -61,19 +67,9 @@ from ..standalone import (
     repaired_shortcut_start_dir,
     set_game_launcher,
 )
+from ..steam_compat import get_shortcut_proton, remove_compat_tool, set_shortcut_proton
 from ..steam_paths import list_installed_protons
-from ..steam_vdf import (
-    ShortcutEntry,
-    get_compatdata_migration_state,
-    get_shortcut_proton,
-    list_microsd_compatdata_targets,
-    load_shortcuts,
-    migrate_compatdata_to_microsd,
-    remove_compat_tool,
-    restore_compatdata_from_microsd,
-    set_shortcut_proton,
-    update_shortcut_launch_options,
-)
+from ..steam_vdf import ShortcutEntry, load_shortcuts, update_shortcut_launch_options
 from ..ui_cards import (
     _BusyGuardedDialog,
     _dialog_guard,

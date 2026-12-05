@@ -14,6 +14,12 @@ from pathlib import Path
 from typing import Any, Literal, cast, get_args
 
 from .fsutil import atomic_write_text
+from .steam_compat import (
+    bulk_migrate_compat_tool,
+    remove_orphan_shortcut_mappings,
+    set_shortcut_proton,
+    set_steam_app_launch_options,
+)
 from .steam_paths import SteamPaths, list_steam_users
 from .steam_vdf import (
     _backup_file,
@@ -21,12 +27,8 @@ from .steam_vdf import (
     _steam_transaction_lock,
     _vdf_batch_backup_scope,
     add_or_update_shortcut,
-    bulk_migrate_compat_tool,
     load_shortcuts,
-    remove_orphan_shortcut_mappings,
     remove_shortcut,
-    set_shortcut_proton,
-    set_steam_app_launch_options,
     update_shortcut_launch_options,
     update_shortcut_paths,
 )

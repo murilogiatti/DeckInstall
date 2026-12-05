@@ -41,15 +41,9 @@ from ..standalone import (
     primary_owned_shortcuts,
     update_standalone_launch_options,
 )
+from ..steam_compat import get_steam_app_launch_options, list_steam_library_games, set_steam_app_launch_options
 from ..steam_paths import SteamPaths
-from ..steam_vdf import (
-    _strip_vdf_quotes,
-    get_steam_app_launch_options,
-    list_steam_library_games,
-    load_shortcuts,
-    set_steam_app_launch_options,
-    update_shortcut_launch_options,
-)
+from ..steam_vdf import _strip_vdf_quotes, load_shortcuts, update_shortcut_launch_options
 from ..ui_cards import _BusyGuardedDialog, _dialog_guard, _dialog_parent, ask_yes_no, dialog_footer
 from ..ui_workers import SteamOpWorker
 from ..vdf_queue import QueuedVdfEdit, VdfEditOp

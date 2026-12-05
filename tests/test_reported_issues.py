@@ -298,7 +298,7 @@ class SortableTablesTests(unittest.TestCase):
 
 class StandaloneRestoreAndSavesTabTests(unittest.TestCase):
     def test_old_backup_check_maps_standalone_games_without_steam(self) -> None:
-        from deckinstall import steam_vdf
+        from deckinstall import steam_prefixes
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -330,10 +330,10 @@ class StandaloneRestoreAndSavesTabTests(unittest.TestCase):
                 mock.patch.dict("os.environ", {"HOME": str(root)}),
                 mock.patch.object(standalone, "list_standalone_games", return_value=[sa]),
             ):
-                self.assertTrue(steam_vdf.save_backup_matches_installed_games(None, zip_path))
+                self.assertTrue(steam_prefixes.save_backup_matches_installed_games(None, zip_path))
                 with zipfile.ZipFile(zip_path, "a") as zf:  # a Steam-only save has no home here
                     zf.writestr("3000000001/users/steamuser/Documents/steam_only.sav", b"SKIPME")
-                self.assertFalse(steam_vdf.save_backup_matches_installed_games(None, zip_path))
+                self.assertFalse(steam_prefixes.save_backup_matches_installed_games(None, zip_path))
 
     def test_list_save_archives_discovers_backups_and_snapshots(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

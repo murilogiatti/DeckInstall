@@ -34,7 +34,15 @@ from .fsutil import (
     slugify,
     symlink_points_to,
 )
+from .game_root import infer_game_root_from_exe
 from .i18n import tr
+from .launch_options import (
+    _is_env_assignment,
+    _raw_shell_tokens,
+    _validate_launch_options,
+    apply_launch_presets,
+    split_at_command,
+)
 from .library import (
     Library,
     ensure_library,
@@ -58,6 +66,7 @@ from .manifest import (
     write_manifest_v2,
 )
 from .scanner import detect_steam_appid, detect_steam_emulator, gog_product_id
+from .steam_compat import set_shortcut_proton
 from .steam_paths import (
     SteamPaths,
     dir_size_bytes,
@@ -66,21 +75,14 @@ from .steam_paths import (
     list_steam_users,
     resolve_proton_dir,
 )
+from .steam_prefixes import sync_prefix_symlinks
 from .steam_vdf import (
     ShortcutEntry,
-    _is_env_assignment,
-    _raw_shell_tokens,
     _steam_transaction_lock,
     _strip_vdf_quotes,
-    _validate_launch_options,
     add_or_update_shortcut,
-    apply_launch_presets,
     compute_shortcut_appid,
-    infer_game_root_from_exe,
     load_shortcuts,
-    set_shortcut_proton,
-    split_at_command,
-    sync_prefix_symlinks,
     update_shortcut_paths,
 )
 
@@ -483,7 +485,7 @@ def _codename_of(game: StandaloneGame) -> str:
 
 def merge_dll_overrides(user: str, extra: str) -> str:
     """Add the extra WINEDLLOVERRIDES entries the user did not set already (user entries win)."""
-    from .steam_vdf import _normalize_dll_name, merge_winedlloverride
+    from .launch_options import _normalize_dll_name, merge_winedlloverride
 
     taken = {
         _normalize_dll_name(dll)

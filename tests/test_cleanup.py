@@ -176,7 +176,7 @@ def test_runtime_cleanup_preserves_manual_and_current_builds(tmp_path: Path) -> 
 def test_imported_backup_requires_every_save_and_rechecks_before_removal(tmp_path: Path) -> None:
     from zipfile import ZipFile
 
-    from deckinstall import standalone, steam_vdf
+    from deckinstall import standalone, steam_prefixes
 
     source = tmp_path / "Game"
     source.mkdir()
@@ -188,7 +188,7 @@ def test_imported_backup_requires_every_save_and_rechecks_before_removal(tmp_pat
     live.parent.mkdir(parents=True)
     live.write_bytes(b"first")
     key = f"standalone-{game.game_dir.name}"
-    archive = steam_vdf.DEFAULT_SAVES_DIR / "backups" / "saves-20260101-000000.zip"
+    archive = steam_prefixes.DEFAULT_SAVES_DIR / "backups" / "saves-20260101-000000.zip"
     archive.parent.mkdir(parents=True)
     with ZipFile(archive, "w") as zf:  # the layout DeckInstall 0.46 and older wrote
         zf.writestr(f"{key}/users/steamuser/Documents/save", b"first")
@@ -199,8 +199,8 @@ def test_imported_backup_requires_every_save_and_rechecks_before_removal(tmp_pat
             out.writestr(name, original.read(name))
         out.writestr("other-backup/save", b"only in the archive")
 
-    assert steam_vdf.save_backup_matches_installed_games(None, archive)
-    assert not steam_vdf.save_backup_matches_installed_games(None, partial)
+    assert steam_prefixes.save_backup_matches_installed_games(None, archive)
+    assert not steam_prefixes.save_backup_matches_installed_games(None, partial)
     candidates = {
         item.path: item for item in find_cleanup_candidates()
         if item.category == "Imported Save Backup"

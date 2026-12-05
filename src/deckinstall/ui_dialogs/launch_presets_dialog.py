@@ -28,6 +28,7 @@ from .. import __app_name__
 from ..external_actions import load_external_launch_presets, save_external_launch_presets
 from ..hardware import hardware
 from ..i18n import tr
+from ..launch_options import merge_winedlloverride, remove_winedlloverride
 from ..launch_presets import (
     HIDE,
     OFF,
@@ -46,12 +47,7 @@ from ..runtime_manager import (
     system_mangohud_installed,
 )
 from ..standalone import StandaloneGame, merge_dll_overrides, update_standalone_launch_options
-from ..steam_vdf import (
-    ShortcutEntry,
-    merge_winedlloverride,
-    remove_winedlloverride,
-    update_shortcut_launch_options,
-)
+from ..steam_vdf import ShortcutEntry, update_shortcut_launch_options
 from ..ui_cards import (
     _dialog_guard,
     _dialog_parent,

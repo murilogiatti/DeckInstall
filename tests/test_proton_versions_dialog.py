@@ -11,7 +11,7 @@ import vdf
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
-from deckinstall import library, proton_policy, runtime_manager, standalone, steam_vdf
+from deckinstall import library, proton_policy, runtime_manager, standalone, steam_compat, steam_vdf
 from deckinstall import runtime_manager as rm
 from deckinstall.manifest import MANIFEST_V2
 from deckinstall.standalone import StandaloneGame
@@ -231,7 +231,7 @@ def test_bulk_proton_steamos_defaults_no_download_confirm_and_single_row_update(
             }
         )
     )
-    steam_vdf.bulk_migrate_compat_tool(paths.config_vdf, [appid_a], "proton_9")
+    steam_compat.bulk_migrate_compat_tool(paths.config_vdf, [appid_a], "proton_9")
 
     class _FakeWin:
         def __init__(self) -> None:
@@ -310,7 +310,7 @@ def test_bulk_proton_steamos_defaults_no_download_confirm_and_single_row_update(
             tries = [0]
 
             def _close_when_written() -> None:  # a slow CI runner may take longer than any fixed delay
-                if steam_vdf.get_compat_tool_map(paths.config_vdf) and tries[0] < 200:
+                if steam_compat.get_compat_tool_map(paths.config_vdf) and tries[0] < 200:
                     tries[0] += 1
                     QTimer.singleShot(25, _close_when_written)
                     return
@@ -326,7 +326,7 @@ def test_bulk_proton_steamos_defaults_no_download_confirm_and_single_row_update(
         app.processEvents()
         m_dl.assert_not_called()
 
-    assert steam_vdf.get_compat_tool_map(paths.config_vdf) == {}
+    assert steam_compat.get_compat_tool_map(paths.config_vdf) == {}
     # Beta (unrelated standalone game) stays untouched in Default mode.
     reloaded = {g.name: g for g in standalone.list_standalone_games()}
     assert reloaded[game_b.name].proton_name == ""
@@ -426,7 +426,7 @@ def test_proton_bulk_options_and_cancel_steam_preserves_manifests(
             }
         )
     )
-    steam_vdf.bulk_migrate_compat_tool(paths.config_vdf, [appid], "proton_9")
+    steam_compat.bulk_migrate_compat_tool(paths.config_vdf, [appid], "proton_9")
     manifest_before = (game_dir / MANIFEST_V2).read_text(encoding="utf-8")
 
     class _CancelSteamWin:

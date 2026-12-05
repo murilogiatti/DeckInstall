@@ -246,9 +246,9 @@ def test_resolve_game_prefix_steam_uses_shortcut_proton_when_configured(
     (fallback_proton / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
 
     import deckinstall.steam_paths as sp
-    import deckinstall.steam_vdf as svdf
+    from deckinstall import steam_compat
 
-    monkeypatch.setattr(svdf, "get_shortcut_proton", lambda _cfg, _appid: "GE-Proton9-20")
+    monkeypatch.setattr(steam_compat, "get_shortcut_proton", lambda _cfg, _appid: "GE-Proton9-20")
     monkeypatch.setattr(rm, "get_compat_tools_dir", lambda: paths.steam_root / "compatibilitytools.d")
     monkeypatch.setattr(sp, "find_proton_binary", lambda _root: fallback_proton / "proton")
 
@@ -267,9 +267,9 @@ def test_resolve_game_prefix_steam_falls_back_to_find_proton_binary(
     (fallback_proton / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
 
     import deckinstall.steam_paths as sp
-    import deckinstall.steam_vdf as svdf
+    from deckinstall import steam_compat
 
-    monkeypatch.setattr(svdf, "get_shortcut_proton", lambda _cfg, _appid: None)
+    monkeypatch.setattr(steam_compat, "get_shortcut_proton", lambda _cfg, _appid: None)
     monkeypatch.setattr(sp, "find_proton_binary", lambda _root: fallback_proton / "proton")
 
     prefix_dir, proton_dir = rm.resolve_game_prefix("steam", 888888, paths)
@@ -735,7 +735,7 @@ def test_resolve_game_prefix_resolves_builtin_steam_proton(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """resolve_game_prefix('steam', appid, paths) resolves built-in proton_10 to Proton 10.0."""
-    from deckinstall import steam_paths, steam_vdf
+    from deckinstall import steam_compat, steam_paths
 
     steam_root = tmp_path / "Steam"
     lib_root = tmp_path / "ExternalLib"
@@ -759,7 +759,7 @@ def test_resolve_game_prefix_resolves_builtin_steam_proton(
         compatdata_dir=compat_dir,
     )
 
-    monkeypatch.setattr(steam_vdf, "get_shortcut_proton", lambda _cfg, _appid: "proton_10")
+    monkeypatch.setattr(steam_compat, "get_shortcut_proton", lambda _cfg, _appid: "proton_10")
     monkeypatch.setattr(rm, "_all_compat_tool_dirs", lambda _root=None: [])
     monkeypatch.setattr(steam_paths, "_list_steam_library_roots", lambda _root: [steam_root, lib_root])
 

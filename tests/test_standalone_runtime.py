@@ -33,6 +33,7 @@ from deckinstall import runtime_manager, standalone, steam_vdf
 from deckinstall import runtime_manager as rm
 from deckinstall.cleanup import find_cleanup_candidates
 from deckinstall.fsutil import copy_or_move_dir_contents
+from deckinstall.launch_options import apply_launch_presets
 from deckinstall.scanner import detect_exe_kind, detect_steam_appid
 from deckinstall.standalone import (
     StandaloneGame,
@@ -43,9 +44,6 @@ from deckinstall.standalone import (
     resolve_standalone_proton_fallback,
 )
 from deckinstall.steam_paths import SteamPaths
-from deckinstall.steam_vdf import (
-    apply_launch_presets,
-)
 
 
 def _make_steam_paths(root: Path, user_id: str = "123456") -> SteamPaths:

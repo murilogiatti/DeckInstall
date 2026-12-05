@@ -68,7 +68,8 @@ from ..save_sync import (
 )
 from ..standalone import StandaloneGame, game_log_dir
 from ..steam_paths import SteamPaths, invalidate_process_cache, is_steam_running
-from ..steam_vdf import DEFAULT_SAVES_DIR, shutdown_steam
+from ..steam_prefixes import DEFAULT_SAVES_DIR
+from ..steam_vdf import shutdown_steam
 from ..ui_cards import (
     _dialog_parent,
     _format_worker_error,

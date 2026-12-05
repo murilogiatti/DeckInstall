@@ -23,7 +23,7 @@ from .runtime_manager import (
     list_default_proton_dirs,
 )
 from .steam_paths import SteamPaths, dir_size_bytes_many, find_proton_binary, find_steam_root
-from .steam_vdf import (
+from .steam_prefixes import (
     _prefix_has_unconventional_saves,
     backup_prefix_candidates_to_zip,
     sync_all_external_saves,

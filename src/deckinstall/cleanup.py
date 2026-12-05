@@ -17,6 +17,29 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .fsutil import _rmtree_force, desktop_exec_tokens, file_sha256
+from .manifest import find_manifest
+from .steam_compat import get_compat_tool_map
+from .steam_paths import SteamPaths, _read_compat_tool_id, dir_size_bytes
+from .steam_prefixes import (
+    _active_compat_tools,
+    _add_manifest_prefix,
+    _all_user_shortcuts,
+    _entry_steam_appid,
+    _infer_prefix_game_name,
+    _installed_steam_appids,
+    _is_prefix_referenced_by_shortcuts,
+    _iter_prefix_save_pairs,
+    _iter_programdata_save_pairs,
+    _norm_key,
+    _prefix_has_unconventional_saves,
+    _prefix_programdata_dir,
+    _prefix_users_dir,
+    _safe_parents_within,
+    external_prefix_roots,
+)
+from .steam_vdf import ShortcutEntry, _file_lock, _steam_transaction_lock
+
 if TYPE_CHECKING:
     from .standalone import StandaloneGame
 
@@ -36,32 +59,6 @@ class CleanupCandidate:
     group: str = ""
     review_only: bool = False
 
-
-# Imported after CleanupCandidate: steam_vdf re-exports it and may import this module mid-load.
-from .fsutil import _rmtree_force, desktop_exec_tokens, file_sha256  # noqa: E402
-from .manifest import find_manifest  # noqa: E402
-from .steam_paths import SteamPaths, _read_compat_tool_id, dir_size_bytes  # noqa: E402
-from .steam_vdf import (  # noqa: E402
-    ShortcutEntry,
-    _active_compat_tools,
-    _add_manifest_prefix,
-    _all_user_shortcuts,
-    _entry_steam_appid,
-    _file_lock,
-    _infer_prefix_game_name,
-    _installed_steam_appids,
-    _is_prefix_referenced_by_shortcuts,
-    _iter_prefix_save_pairs,
-    _iter_programdata_save_pairs,
-    _norm_key,
-    _prefix_has_unconventional_saves,
-    _prefix_programdata_dir,
-    _prefix_users_dir,
-    _safe_parents_within,
-    _steam_transaction_lock,
-    external_prefix_roots,
-    get_compat_tool_map,
-)
 
 GROUP_ORDER = ("games", "runtimes", "launchers", "system")
 GROUP_DEFAULT_CHECKED = {"games": True, "runtimes": False, "launchers": True, "system": False}
@@ -834,7 +831,7 @@ def _find_old_compat_tools(ctx: _ScanContext) -> Iterator[_Found]:
 def _find_imported_save_backups(ctx: _ScanContext) -> Iterator[_Found]:
     """Find backup zips whose mapped restore destinations still hold all their contents."""
     from .save_sync import list_save_archives
-    from .steam_vdf import DEFAULT_SAVES_DIR, save_backup_matches_installed_games
+    from .steam_prefixes import DEFAULT_SAVES_DIR, save_backup_matches_installed_games
 
     if not ctx.shortcuts_readable:
         return
@@ -1119,7 +1116,7 @@ def delete_cleanup_candidates_checked(
                 if fresh.category == "Empty Game Folder":
                     item.path.rmdir()
                 elif fresh.category == "Imported Save Backup":
-                    from .steam_vdf import remove_imported_save_backup
+                    from .steam_prefixes import remove_imported_save_backup
 
                     if not remove_imported_save_backup(paths, item.path):
                         errors.append(f"{item.label}: backup or restore destinations changed.")

@@ -23,7 +23,7 @@ except ImportError:
     fake_vdf.dumps = lambda d, pretty=True: "{}"
     sys.modules["vdf"] = fake_vdf
 
-from deckinstall import cleanup, runtime_manager, standalone, steam_vdf
+from deckinstall import cleanup, launch_options, runtime_manager, standalone, steam_prefixes
 from deckinstall.cleanup import delete_cleanup_candidates_checked, find_cleanup_candidates
 
 
@@ -198,7 +198,7 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(len(desktop_files), 2)
 
     def test_gamemode_and_mangohud_presets(self) -> None:
-        opts = steam_vdf.apply_launch_presets(
+        opts = launch_options.apply_launch_presets(
             "",
             gamemode=True,
             mangohud=True,
@@ -219,7 +219,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(format_size_bytes(int(1.5 * 1024 * 1024 * 1024)), "1.50 GB")
 
     def test_mangohud_levels_and_system_package_cmds(self) -> None:
-        opts = steam_vdf.apply_launch_presets(
+        opts = launch_options.apply_launch_presets(
             "",
             gamemode=True,
             mangohud=True,
@@ -233,7 +233,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertIn("gamemoderun", opts)
 
         # Turning off MangoHud & GameMode strips MANGOHUD_CONFIG and gamemoderun
-        stripped = steam_vdf.apply_launch_presets(
+        stripped = launch_options.apply_launch_presets(
             opts,
             gamemode=False,
             mangohud=False,
@@ -243,7 +243,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(stripped, "")
 
         # MangoHud position options
-        opts_l2 = steam_vdf.apply_launch_presets(
+        opts_l2 = launch_options.apply_launch_presets(
             "",
             gamemode=False,
             mangohud=True,
@@ -257,7 +257,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertIn("horizontal", opts_l2)
         self.assertNotIn("position=top-center", opts_l2)
 
-        opts_l1 = steam_vdf.apply_launch_presets(
+        opts_l1 = launch_options.apply_launch_presets(
             opts_l2,
             gamemode=False,
             mangohud=True,
@@ -268,7 +268,7 @@ class MaintenanceTests(unittest.TestCase):
         )
         self.assertIn("MANGOHUD_CONFIG=preset=1,position=top-left", opts_l1)
 
-        opts_default = steam_vdf.apply_launch_presets(
+        opts_default = launch_options.apply_launch_presets(
             opts_l1,
             gamemode=False,
             mangohud=True,
@@ -279,7 +279,7 @@ class MaintenanceTests(unittest.TestCase):
         )
         self.assertIn("MANGOHUD_CONFIG=position=top-right", opts_default)
 
-        opts_reset = steam_vdf.apply_launch_presets(
+        opts_reset = launch_options.apply_launch_presets(
             opts_default,
             gamemode=False,
             mangohud=True,
@@ -291,7 +291,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(opts_reset, "MANGOHUD=1 %command%")
 
     def test_gpu_presets_and_unverified_prefix_cleanup(self) -> None:
-        opts = steam_vdf.apply_launch_presets(
+        opts = launch_options.apply_launch_presets(
             "",
             gamemode=True,
             mangohud=True,
@@ -306,7 +306,7 @@ class MaintenanceTests(unittest.TestCase):
         for gone in ("PROTON_ENABLE_NVAPI", "DXVK_ENABLE_NVAPI", "PROTON_ENABLE_WAYLAND"):  # not read by UMU-Proton
             self.assertNotIn(gone, opts)
 
-        stripped = steam_vdf.apply_launch_presets(
+        stripped = launch_options.apply_launch_presets(
             opts,
             gamemode=False,
             mangohud=False,
@@ -339,7 +339,7 @@ class MaintenanceTests(unittest.TestCase):
                 self.assertTrue(errs)
                 self.assertTrue(hydra_pfx.is_dir())
 
-                zpath, gcount, fcount = steam_vdf.backup_prefix_candidates_to_zip(cands, dest_root=root / "backups")
+                zpath, gcount, fcount = steam_prefixes.backup_prefix_candidates_to_zip(cands, dest_root=root / "backups")
                 self.assertTrue(zpath.is_file())
                 self.assertEqual((gcount, fcount), (1, 1))
 

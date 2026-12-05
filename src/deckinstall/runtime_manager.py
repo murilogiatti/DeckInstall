@@ -2442,8 +2442,8 @@ def resolve_game_prefix(
         if not isinstance(appid, int):
             raise ValueError(f"Expected integer appid or ShortcutEntry, got {type(obj).__name__}.")
         prefix_dir = paths.compatdata_dir / str(appid) / "pfx"
+        from .steam_compat import get_shortcut_proton
         from .steam_paths import find_proton_binary, resolve_proton_dir
-        from .steam_vdf import get_shortcut_proton
 
         proton_name = get_shortcut_proton(paths.config_vdf, appid)
         proton_dir = resolve_proton_dir(proton_name, paths.steam_root) if proton_name else None

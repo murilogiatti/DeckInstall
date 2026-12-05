@@ -8,7 +8,7 @@ from unittest import mock
 import pytest
 import vdf
 
-from deckinstall import extractor, optiscaler, steam_vdf, uninstall
+from deckinstall import extractor, optiscaler, steam_paths, steam_prefixes, steam_vdf, uninstall
 from deckinstall.standalone import StandaloneGame
 from deckinstall.vdf_queue import QueuedVdfEdit, VdfEditQueue
 
@@ -58,20 +58,20 @@ def test_prefix_unconventional_saves_detects_drive_c_root_and_program_files(tmp_
     # 1. File directly under drive_c/
     pfx1 = tmp_path / "pfx1"
     (pfx1 / "drive_c" / "users" / "steamuser").mkdir(parents=True)
-    assert steam_vdf._prefix_has_unconventional_saves(pfx1) is False
+    assert steam_prefixes._prefix_has_unconventional_saves(pfx1) is False
     (pfx1 / "drive_c" / "save.dat").write_bytes(b"root-save")
-    assert steam_vdf._prefix_has_unconventional_saves(pfx1) is True
+    assert steam_prefixes._prefix_has_unconventional_saves(pfx1) is True
 
     # 2. Game folder under Program Files (outside standard Windows system dirs)
     pfx2 = tmp_path / "pfx2"
     (pfx2 / "drive_c" / "users" / "steamuser").mkdir(parents=True)
     (pfx2 / "drive_c" / "Program Files" / "Common Files").mkdir(parents=True)
     (pfx2 / "drive_c" / "Program Files" / "Common Files" / "wine.dll").write_bytes(b"sys")
-    assert steam_vdf._prefix_has_unconventional_saves(pfx2) is False
+    assert steam_prefixes._prefix_has_unconventional_saves(pfx2) is False
     game_pf = pfx2 / "drive_c" / "Program Files" / "MyIndieGame"
     game_pf.mkdir(parents=True)
     (game_pf / "slot1.sav").write_bytes(b"portable-save")
-    assert steam_vdf._prefix_has_unconventional_saves(pfx2) is True
+    assert steam_prefixes._prefix_has_unconventional_saves(pfx2) is True
 
 
 def test_uninstall_locks_game_files_when_protected_prefix_is_nested(tmp_path: Path) -> None:
@@ -168,7 +168,7 @@ def test_vdf_queue_detects_steam_launch_options_conflict(tmp_path: Path) -> None
             }
         )
     )
-    paths = steam_vdf.SteamPaths(
+    paths = steam_paths.SteamPaths(
         steam_root=tmp_path,
         user_id="12345",
         userdata_dir=userdata,
@@ -207,7 +207,7 @@ def test_vdf_shortcut_rejects_control_chars_and_allows_unicode(tmp_path: Path) -
     steam_root = tmp_path / "steam"
     cfg_dir = steam_root / "userdata" / "12345" / "config"
     cfg_dir.mkdir(parents=True)
-    paths = steam_vdf.SteamPaths(
+    paths = steam_paths.SteamPaths(
         steam_root=steam_root,
         user_id="12345",
         userdata_dir=steam_root / "userdata" / "12345",

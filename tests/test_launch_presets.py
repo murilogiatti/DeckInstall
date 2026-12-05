@@ -8,7 +8,7 @@ from unittest import mock
 
 from deckinstall import app_updater, launch_presets
 from deckinstall import launch_presets as lp
-from deckinstall.steam_vdf import apply_launch_presets
+from deckinstall.launch_options import apply_launch_presets
 from tests import dialog_hosts
 
 FULL = (
@@ -269,9 +269,9 @@ class TestLaunchPresetsRegressions(unittest.TestCase):
     def test_apply_launch_presets_keeps_lsfg_vk_before_command_and_preserves_winedlloverrides_when_none(
         self,
     ) -> None:
-        from deckinstall import steam_vdf
+        from deckinstall import launch_options
 
-        res1 = steam_vdf.apply_launch_presets(
+        res1 = launch_options.apply_launch_presets(
             "lsfg-vk --flag",
             gamemode=False,
             mangohud=False,
@@ -281,7 +281,7 @@ class TestLaunchPresetsRegressions(unittest.TestCase):
         )
         self.assertEqual(res1, "lsfg-vk %command% --flag")
 
-        res2 = steam_vdf.apply_launch_presets(
+        res2 = launch_options.apply_launch_presets(
             "WINEDLLOVERRIDES=dxgi=n,b lsfg-vk %command% --flag",
             gamemode=True,
             mangohud=False,

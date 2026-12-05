@@ -15,16 +15,16 @@ from .fsutil import symlink_points_to
 from .launcher_scan import ExternalLauncherGame
 from .standalone import resolve_game_icon
 from .steam_paths import SteamPaths
-from .steam_vdf import (
+from .steam_prefixes import (
     _copy_save_pair_if_newer,
     _iter_prefix_save_pairs,
     _iter_programdata_save_pairs,
     _prefix_programdata_dir,
     _prefix_users_dir,
     _safe_parents_within,
-    add_or_update_shortcut,
     sync_prefix_symlinks,
 )
+from .steam_vdf import add_or_update_shortcut
 
 _PRESETS_FALLBACK_FILE = Path.home() / ".config" / "DeckInstall" / "external_launch_presets.json"
 

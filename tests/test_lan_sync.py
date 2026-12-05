@@ -447,7 +447,7 @@ def test_probe_reports_incompatible_protocol(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: Path) -> None:
-    from deckinstall.steam_vdf import restore_entry_blocked
+    from deckinstall.steam_prefixes import restore_entry_blocked
 
     # 1. Impersonation with same device_id but different TLS cert is rejected by pinned cert_fp
     repo_real = tmp_path / "real"

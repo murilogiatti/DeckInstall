@@ -70,14 +70,10 @@ from .standalone import (
     shortcut_game_dir,
     shortcut_launch_options,
 )
+from .steam_compat import get_shortcut_proton
 from .steam_paths import SteamPaths, dir_size_bytes, is_gamescope_session, is_steam_running
-from .steam_vdf import (
-    _PREFIX_REL_DIRS,
-    _strip_vdf_quotes,
-    get_shortcut_proton,
-    load_shortcuts,
-    remove_shortcut,
-)
+from .steam_prefixes import _PREFIX_REL_DIRS
+from .steam_vdf import _strip_vdf_quotes, load_shortcuts, remove_shortcut
 
 # Source kinds.
 HEROIC = "heroic"
@@ -647,7 +643,7 @@ def _finish(c: AdoptionCandidate, prefix_users: dict[Path, int], managed_prefixe
             if len(games) > 1:
                 c.prefix_shared = True
     if c.exe is not None and _needs_inferred_game_dir(c) and not c.in_drive_c:
-        from .steam_vdf import infer_game_root_from_exe
+        from .game_root import infer_game_root_from_exe
 
         try:
             c.game_dir = infer_game_root_from_exe(c.exe)
@@ -751,7 +747,7 @@ def _candidate_game_dir(c: AdoptionCandidate) -> Path | None:
         return c.game_dir
     if c.exe is None:
         return None
-    from .steam_vdf import infer_game_root_from_exe
+    from .game_root import infer_game_root_from_exe
 
     try:
         return infer_game_root_from_exe(c.exe)

@@ -19,7 +19,7 @@ from pathlib import Path
 from . import save_sync_repo as repo
 from .fsutil import atomic_write_bytes, file_identity, file_lock, is_within, needs_zip64, open_regular_fd
 from .i18n import tr
-from .steam_vdf import (
+from .steam_prefixes import (
     _RESTORE_MAX_ENTRIES,
     _RESTORE_MAX_FILE_BYTES,
     _RESTORE_MAX_TOTAL_BYTES,
@@ -38,7 +38,7 @@ from .steam_vdf import (
 DEFAULT_SNAPSHOTS_DIR = DEFAULT_SAVES_DIR / "snapshots"
 DEFAULT_SYNC_DIR = DEFAULT_SAVES_DIR / "sync"
 
-# SNAPSHOT_KEEP_DEFAULT (steam_vdf): snapshots kept per game unless the Backup/Sync screen changes it.
+# SNAPSHOT_KEEP_DEFAULT (steam_prefixes): snapshots kept per game unless the Backup/Sync screen changes it.
 # Per-game sidecar in snapshots/<slug>/: {"digest": last content hash, "zip": its file, "played": run.log mtime}.
 _SNAPSHOT_INDEX = ".index.json"
 _RUN_EXIT_MARKER = b"== DeckInstall: exit code"

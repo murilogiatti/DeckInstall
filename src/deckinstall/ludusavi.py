@@ -46,7 +46,7 @@ from typing import Any, NamedTuple
 from . import save_sync
 from .fsutil import file_identity, is_within, needs_zip64
 from .launcher_scan import _split_yaml_key_value, _strip_yaml_comment, _unquote_yaml_scalar
-from .steam_vdf import (
+from .steam_prefixes import (
     _RESTORE_MAX_ENTRIES,
     _RESTORE_MAX_FILE_BYTES,
     _RESTORE_MAX_TOTAL_BYTES,

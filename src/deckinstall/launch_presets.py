@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from .steam_vdf import apply_launch_presets
+from .launch_options import apply_launch_presets
 
 # Boolean presets, in the order the dialog and the summary show them.
 FLAGS: tuple[str, ...] = (
