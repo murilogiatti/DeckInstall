@@ -351,8 +351,8 @@ def _is_protected_dir(path: Path) -> bool:
             and os.path.ismount(resolved)
         ):
             return True
-    except OSError:
-        pass
+    except OSError as exc:
+        logging.debug("Could not check mount point for %s: %s", resolved, exc)
     return False
 
 
@@ -971,8 +971,8 @@ def get_desktop_dir() -> Path:
             out = res.stdout.strip()
             if res.returncode == 0 and out:
                 result = Path(out).expanduser()
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.debug("Could not resolve DESKTOP dir via xdg-user-dir: %s", exc)
     if memo is not None:
         memo["desktop_dir"] = result
     return result
@@ -1213,8 +1213,8 @@ def resolve_game_icon(
         try:
             if is_within(explicit_icon.resolve(), target_game_dir.resolve()):
                 return explicit_icon
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.debug("Could not resolve explicit icon %s: %s", explicit_icon, exc)
         dest = target_game_dir / f".deckinstall_icon{explicit_icon.suffix.lower()}"
         if not dest.is_symlink():
             try:
@@ -1324,8 +1324,8 @@ def _write_desktop_file(
                     timeout=3,
                     check=False,
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.debug("Could not mark desktop launcher %s as trusted via gio: %s", desktop_path, exc)
 
 
 def _game_fields(game: StandaloneGame) -> dict[str, Any]:
@@ -2244,15 +2244,15 @@ def find_orphan_shader_caches(games_dir: Path | None = None) -> list[OrphanCache
         if game.cache_dir is not None:
             try:
                 active_caches.add(game.cache_dir.resolve())
-            except OSError:
-                pass
+            except OSError as exc:
+                logging.debug("Could not resolve active cache dir %s: %s", game.cache_dir, exc)
         else:
             fallback_name = get_game_cache_dir(game.game_dir).name
             for caches_dir in caches_dirs:
                 try:
                     active_caches.add((caches_dir / fallback_name).resolve())
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logging.debug("Could not resolve fallback cache dir %s: %s", caches_dir / fallback_name, exc)
     # Games on an unmounted disk may keep their cache on the internal disk (exFAT/NTFS).
     protected_uids = {game.uid for game in active_games if game.uid}
     if games_dir is None:
@@ -2468,8 +2468,8 @@ def _adopt_steam_prefix(src_compat: Path, prefix_dir: Path) -> None:
         if real_inner and not inner.exists():
             try:
                 inner.mkdir(parents=True, exist_ok=True)
-            except OSError:
-                pass
+            except OSError as rb_exc:
+                logging.warning("Could not recreate %s during prefix adoption rollback: %s", inner, rb_exc)
         for orig_src, cur_dst in reversed(moved):
             try:
                 if cur_dst.is_dir() and not cur_dst.is_symlink():
@@ -2512,8 +2512,8 @@ def link_compatdata_to_prefix(compat: Path, prefix_dir: Path) -> Path | None:
             if compat.resolve() == prefix_dir.resolve():
                 _ensure_umu_pfx_link(prefix_dir)
                 return None
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.debug("Could not resolve compatdata symlink %s: %s", compat, exc)
         if compat.exists():
             raise RuntimeError(
                 f"{compat} already points to another prefix ({os.readlink(compat)}); "

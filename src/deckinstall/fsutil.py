@@ -659,8 +659,8 @@ def copy_or_move_dir_contents(src_dir: Path, dst_dir: Path, move: bool) -> None:
                     try:
                         if not target.exists() and not target.is_symlink():
                             os.rename(backup_path, target)
-                    except OSError:
-                        pass
+                    except OSError as rb_exc:
+                        logging.warning("Could not restore %s from %s during rollback: %s", target, backup_path, rb_exc)
                 raise
             if backup_path is not None:
                 remove_path_or_tree(backup_path)

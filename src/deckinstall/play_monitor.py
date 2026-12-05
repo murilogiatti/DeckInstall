@@ -293,8 +293,8 @@ def running_game_prefixes(prefixes: Iterable[Path], proc_root: Path | str | None
                         resolved = _resolved(candidate)
                         if resolved is not None and resolved in watched:
                             running.update(watched[resolved])
-    except OSError:
-        pass
+    except OSError as exc:
+        logging.debug("Could not scan %s for running game environments: %s", proc_root, exc)
     return running
 
 
@@ -590,8 +590,8 @@ class PlayMonitor(QObject):
                 log_file.parent.mkdir(parents=True, exist_ok=True)
                 log_file.write_bytes(b"")  # this run only; both streams then append to it
                 out = str(log_file)
-            except OSError:
-                pass
+            except OSError as exc:
+                logging.debug("Could not prepare game log file %s: %s", log_file, exc)
         proc.setStandardInputFile(QProcess.nullDevice())
         proc.setStandardOutputFile(out, QProcess.OpenModeFlag.Append)
         proc.setStandardErrorFile(out, QProcess.OpenModeFlag.Append)

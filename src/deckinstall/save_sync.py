@@ -305,8 +305,8 @@ def _ci_path(base: Path, parts: tuple[str, ...], *, match_file: bool = False) ->
                 if not child.is_symlink() and child.is_file() and child.name.lower() == leaf_low:
                     leaf = child.name
                     break
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.debug("Could not list %s for case-insensitive save match: %s", cur, exc)
     return (*out, leaf)
 
 
@@ -324,8 +324,8 @@ def _collect_prefix_state_entries(
             for item in sorted(wine_root.iterdir()):
                 if not item.is_symlink() and item.is_file() and item.suffix.lower() == ".reg":
                     entries.append(("reg", item, Path(item.name)))
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.debug("Could not list registry files in %s: %s", wine_root, exc)
 
     drive_c = _resolve_drive_c_target(root)
     windows_dir = _find_child_ci(drive_c, "windows") if include_system_dlls else None
@@ -1134,8 +1134,8 @@ def _commit_staged_files(
                     os.replace(bak_path, target)
                 else:
                     target.unlink(missing_ok=True)
-            except OSError:
-                pass
+            except OSError as rb_exc:
+                logging.warning("Could not roll back save file %s: %s", target, rb_exc)
         for tmp_path, _target in staged[remaining_idx:]:
             tmp_path.unlink(missing_ok=True)
         raise
@@ -1729,8 +1729,8 @@ def _resolve_drive_c_target(prefix_dir: Path) -> Path:
             # Our self-link pfx -> . stores files directly in root/drive_c.
             if pfx_dir.resolve() == root.resolve():
                 return root / "drive_c"
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.debug("Could not resolve prefix symlink %s: %s", pfx_dir, exc)
         return pfx_dir / "drive_c"  # external symlink: _safe_parents_within rejects it safely
     pfx_drive_c = pfx_dir / "drive_c"
     if pfx_drive_c.is_dir() or pfx_dir.is_dir():

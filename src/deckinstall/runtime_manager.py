@@ -223,8 +223,8 @@ def detect_gpu_profile() -> GpuProfile:
                         has_amd = True
                     if "[8086:" in low or "intel" in low:
                         has_intel = True
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            logging.debug("GPU detection via lspci failed: %s", exc)
 
     # Two vendors, or two GPUs of one vendor (Ryzen iGPU + Radeon dGPU, Intel iGPU + Arc).
     is_hybrid = sum((has_nvidia, has_amd, has_intel)) >= 2 or gpu_cards >= 2
@@ -408,8 +408,8 @@ def ensure_mangohud(force_update: bool = False, progress_cb: ProgressCb | None =
     if not force_update:
         try:
             layers = _mangohud_layers(mh_dir, mh_dir)
-        except (OSError, ValueError, TypeError, KeyError):
-            pass  # An incomplete cache is repaired with a fresh download.
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            logging.debug("MangoHud cache at %s is incomplete (%s); redownloading", mh_dir, exc)
         else:
             _write_mangohud_layers(layers)
             return mh_dir
@@ -1385,8 +1385,8 @@ def find_system_umu_run() -> Path | None:
     try:
         if candidate.resolve().is_relative_to(get_umu_dir().resolve()):
             return None
-    except OSError:
-        pass
+    except OSError as exc:
+        logging.debug("Could not resolve system umu-run path %s: %s", candidate, exc)
     return candidate if candidate.is_file() else None
 
 

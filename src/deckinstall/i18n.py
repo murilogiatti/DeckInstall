@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import locale
+import logging
 import os
 from pathlib import Path
 
@@ -37,8 +38,8 @@ def _load_catalog(lang: str) -> dict[str, str]:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
             return {str(k): str(v) for k, v in data.items()}
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.warning("Could not load locale catalog %s: %s", path, exc)
     return {}
 
 

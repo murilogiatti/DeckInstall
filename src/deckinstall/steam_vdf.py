@@ -310,8 +310,8 @@ def _shutdown_steam(timeout_seconds: int, steam_root: Path | None) -> bool:
             check=False,
             timeout=10,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logging.debug("Steam shutdown command %s failed: %s", cmd, exc)
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
         invalidate_process_cache()
@@ -327,8 +327,8 @@ def _shutdown_steam(timeout_seconds: int, steam_root: Path | None) -> bool:
                 check=False,
                 timeout=10,
             )
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            logging.debug("flatpak kill Steam failed: %s", exc)
     else:
         try:
             subprocess.run(
@@ -338,8 +338,8 @@ def _shutdown_steam(timeout_seconds: int, steam_root: Path | None) -> bool:
                 check=False,
                 timeout=10,
             )
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            logging.debug("pkill Steam failed: %s", exc)
     time.sleep(2.0)
     invalidate_process_cache()
     return not is_steam_running()
@@ -669,14 +669,16 @@ def add_or_update_shortcut(
                             if not dest_art.exists():
                                 try:
                                     shutil.move(str(art_file), str(dest_art))
-                                except OSError:
-                                    pass
+                                except OSError as exc:
+                                    logging.debug(
+                                        "Could not migrate grid artwork %s -> %s: %s", art_file, dest_art, exc
+                                    )
         for stale_id in stale_appids:
             if stale_id not in shared_stale_ids:
                 try:
                     remove_compat_tool(paths.config_vdf, stale_id)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logging.debug("Could not remove stale compat tool for %s: %s", stale_id, exc)
 
     return appid_u32
 
@@ -962,8 +964,8 @@ def _installed_steam_app_names(steam_root: Path) -> dict[int, str]:
                 state = parsed.get("AppState") or parsed.get("appstate") or {}
                 if isinstance(state, dict) and state.get("name"):
                     app_name = str(state["name"])
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.debug("Could not parse Steam manifest %s: %s", acf, exc)
             names[appid] = app_name
     return names
 
@@ -1772,8 +1774,8 @@ def _resolve_prefix_drive_c_layout(
             # DeckInstall links pfx -> . so Steam Proton sees drive_c directly inside Prefixes/<uid>.
             if pfx.resolve() == root_resolved:
                 return target_prefix, root_resolved, ("drive_c",)
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.debug("Could not resolve prefix symlink %s: %s", pfx, exc)
         return None
     if (pfx / "drive_c").is_dir() or pfx.is_dir():
         return target_prefix, root_resolved, ("pfx", "drive_c")
@@ -2053,8 +2055,8 @@ def _entry_steam_appid(entry: ShortcutEntry) -> int | None:
             return sa
         try:
             return detect_steam_appid(infer_game_root_from_exe(exe_path))
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.debug("Could not infer Steam AppID from %s: %s", exe_path, exc)
     return None
 
 
@@ -2102,8 +2104,8 @@ def _add_manifest_prefix(manifest: Path, out: set[Path]) -> None:
         return
     try:
         out.add(Path(fields["prefix_dir"]).resolve())
-    except OSError:
-        pass
+    except OSError as exc:
+        logging.debug("Could not resolve manifest prefix %s: %s", fields["prefix_dir"], exc)
 
 
 def _installed_steam_appids(steam_root: Path) -> set[int]:
@@ -2637,8 +2639,8 @@ def sync_prefix_symlinks(
                 if link.resolve() == target.resolve():
                     managed_now.add(name)
                     continue
-            except OSError:
-                pass
+            except OSError as exc:
+                logging.debug("Could not resolve managed symlink %s: %s", link, exc)
             if name not in managed_prev:
                 continue
             link.unlink()
@@ -2653,8 +2655,8 @@ def sync_prefix_symlinks(
             manifest_file,
             json.dumps(sorted(managed_now), indent=2, ensure_ascii=False),
         )
-    except OSError:
-        pass
+    except OSError as exc:
+        logging.debug("Could not write managed links manifest %s: %s", manifest_file, exc)
     return created, removed
 
 
@@ -3265,8 +3267,11 @@ def migrate_compatdata_to_microsd(
                 pass
             try:
                 backup_local.rename(src_compat)
-            except OSError:
-                pass
+            except OSError as rb_exc:
+                logging.warning(
+                    "Could not restore %s from %s during compatdata rollback: %s",
+                    src_compat, backup_local, rb_exc,
+                )
             shutil.rmtree(dst_compat, ignore_errors=True)
             raise
 
@@ -3315,8 +3320,11 @@ def restore_compatdata_from_microsd(
         except Exception:
             try:
                 compat_link.symlink_to(src_microsd)
-            except OSError:
-                pass
+            except OSError as rb_exc:
+                logging.warning(
+                    "Could not restore symlink %s -> %s during compatdata rollback: %s",
+                    compat_link, src_microsd, rb_exc,
+                )
             shutil.rmtree(stage_dir, ignore_errors=True)
             raise
 

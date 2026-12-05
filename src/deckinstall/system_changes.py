@@ -38,8 +38,8 @@ def _read(path: Path, *, preserve_corrupt: bool = False) -> list[dict[str, Any]]
             try:
                 os.replace(path, backup)
                 logging.warning("Preserved unreadable system-changes ledger at %s", backup)
-            except OSError:
-                pass
+            except OSError as backup_exc:
+                logging.debug("Could not preserve unreadable system-changes ledger %s: %s", path, backup_exc)
         return []
     items = data.get("changes") if isinstance(data, dict) else None
     return [c for c in items if isinstance(c, dict)] if isinstance(items, list) else []

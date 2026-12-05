@@ -868,8 +868,8 @@ def _drive_c_search_bases(drive_c: Path) -> tuple[list[Path], list[Path]]:
                     progs = local_app / "Programs"
                     if progs.is_dir() and not progs.is_symlink():
                         appdata.append(progs)
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.debug("Could not scan prefix AppData under %s: %s", users_dir, exc)
     return primary, appdata
 
 

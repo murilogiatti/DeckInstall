@@ -243,8 +243,8 @@ def umu_id_for(root: Path, store: str, codename: str) -> str:
             for row in csv.reader(handle):
                 if len(row) > 3 and row[1] == store and row[2] == codename:
                     return row[3]
-    except OSError:
-        pass
+    except OSError as exc:
+        logging.debug("Could not read umu-database.csv under %s: %s", root, exc)
     return ""
 
 
