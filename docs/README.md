@@ -1,6 +1,6 @@
-# DeckInstall guides
+# home2play guides
 
-These guides cover DeckInstall 0.51.1. If you're new, start with [Getting started](GETTING_STARTED.md). The other guides follow the app's tabs, so you can jump to the one that matches the screen you're on.
+These guides cover home2play 0.52.0. If you're new, start with [Getting started](GETTING_STARTED.md). The other guides follow the app's tabs, so you can jump to the one that matches the screen you're on.
 
 | Guide | Tab | What it covers |
 |---|---|---|
@@ -9,7 +9,7 @@ These guides cover DeckInstall 0.51.1. If you're new, start with [Getting starte
 | [Installing and adopting games](INSTALL_AND_ADOPT.md) | Install game | The 3-step Install game flow, Scan Folders, supported Windows installers (GOG, repacks, Inno/NSIS/MSI), which options a new install inherits, the Adopt games wizard and moving old `~/Games` installs. |
 | [Configure Game and prefix tools](CONFIGURE_GAME.md) | Library > Configure | The Mode and Executable header, Proton and rollback, launch options, OptiScaler, switching modes, Winetricks, running `.exe` or `.msi` files in the prefix and Wine tools. |
 | [Save sync and backups](SAVE_SYNC.md) | Saves | Automatic save snapshots, direct LAN or Tailscale sync (TLS 1.3 with saved pairings and certificate pinning), folder sync (Syncthing, rclone, rsync, SFTP), conflicts, shared microSD cards, and Ludusavi import and export. |
-| [Settings, components and cleanup](SETTINGS_AND_CLEANUP.md) | Settings | Updates, components (Proton, `umu-run`, MangoHud, OptiScaler, system tools), preferences, system info, cleanup with Open folder and Backup saves, and how to remove DeckInstall. |
+| [Settings, components and cleanup](SETTINGS_AND_CLEANUP.md) | Settings | Updates, components (Proton, `umu-run`, MangoHud, OptiScaler, system tools), preferences, system info, cleanup with Open folder and Backup saves, and how to remove home2play. |
 | [Troubleshooting](TROUBLESHOOTING.md) | Any | `--doctor --share`, FUSE, Flatpak Steam, `bwrap` user namespaces, run logs, interrupted moves or adoptions, and turning off update checks. |
 
 ## Common tasks
