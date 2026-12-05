@@ -88,6 +88,15 @@ def restart_steam_after_edit(
     return ok
 
 
+def _refresh_outdated_launchers(games: list[StandaloneGame]) -> None:
+    """Regenerate managed launch.sh scripts written in an older format, off the UI thread."""
+    for game in games:
+        try:
+            refresh_launcher_if_outdated(game)
+        except Exception as exc:
+            logging.warning("Could not refresh the launcher of %s: %s", game.name, exc)
+
+
 def compute_library_runner_labels(
     paths: SteamPaths | None,
     entries: list[ShortcutEntry],
@@ -255,6 +264,7 @@ class SteamDetectWorker(QThread):
             except Exception as exc:
                 vdf_err = str(exc)
         standalone_games = self._list_standalone_games()
+        _refresh_outdated_launchers(standalone_games)
         external_games = self._scan_external_launcher_games()
         runner_labels = compute_library_runner_labels(
             paths, entries, standalone_games, external_games
@@ -316,6 +326,7 @@ class ShortcutsRefreshWorker(QThread):
             except Exception as exc:
                 vdf_err = str(exc)
         standalone_games = self._list_standalone_games()
+        _refresh_outdated_launchers(standalone_games)
         external_games = self._scan_external_launcher_games()
         runner_labels = compute_library_runner_labels(
             self._paths, entries, standalone_games, external_games

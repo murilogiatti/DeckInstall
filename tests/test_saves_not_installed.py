@@ -169,34 +169,23 @@ def test_import_keeps_unix_paths_steam_cloud_heroic_and_home(tmp_path: Path) -> 
     })
     snaps = tmp_path / "snaps"
     snap, stored, skipped, _ = lds.import_ludusavi_to_snapshot(folder, home=tmp_path / "other-home", dest_root=snaps)
-    assert snap is not None and (stored, skipped) == (3, 3)
+    assert snap is not None and (stored, skipped) == (2, 4)
     with zipfile.ZipFile(snap) as zf:
         assert {n: zf.read(n) for n in zf.namelist()} == {
             "snap/steamcloud/TPP_GAME_DATA": b"steam-cloud",
             "snap/users/steamuser/AppData/Local/Mixed/s.sav": b"heroic",
-            "snap/home/.local/share/Mixed/saves/auto-1.save": b"native",
         }
 
-    # Restore into an installed game: Steam cloud and prefix files land, the home file is replaced
-    # after the safety snapshot took a copy of it.
+    # Restore into an installed game: Steam cloud and prefix files land; $HOME is untouched.
     prefix, cloud, home = tmp_path / "pfx", tmp_path / "userdata" / "311340" / "remote", tmp_path / "home"
     (prefix / "drive_c").mkdir(parents=True)
-    (home / ".local/share/Mixed/saves").mkdir(parents=True)
-    (home / ".local/share/Mixed/saves/auto-1.save").write_bytes(b"mine")
-    orig = save_sync._home_root
-    save_sync._home_root = lambda: home
-    try:
-        count, safety = save_sync.restore_snapshot_safely(
-            snap, prefix, "Mixed", dest_root=snaps, extra_dirs=(("steamcloud", cloud),), steam_appid=311340
-        )
-    finally:
-        save_sync._home_root = orig
-    assert count == 3 and safety is not None
+    count, safety = save_sync.restore_snapshot_safely(
+        snap, prefix, "Mixed", dest_root=snaps, extra_dirs=(("steamcloud", cloud),), steam_appid=311340
+    )
+    assert count == 2 and safety is None
     assert (cloud / "TPP_GAME_DATA").read_bytes() == b"steam-cloud"
     assert (prefix / "drive_c/users/steamuser/AppData/Local/Mixed/s.sav").read_bytes() == b"heroic"
-    assert (home / ".local/share/Mixed/saves/auto-1.save").read_bytes() == b"native"
-    with zipfile.ZipFile(safety) as zf:
-        assert zf.read("snap/home/.local/share/Mixed/saves/auto-1.save") == b"mine"
+    assert not home.exists()
 
 
 def test_ludusavi_backup_path_from_config(tmp_path: Path) -> None:

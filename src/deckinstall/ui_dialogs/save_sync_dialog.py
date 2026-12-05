@@ -63,7 +63,6 @@ from ..save_sync import (
     snapshot_after_play,
     snapshot_dir_for,
     snapshot_display_name,
-    snapshot_home_files,
     snapshot_steamcloud_appid,
 )
 from ..standalone import StandaloneGame, game_log_dir
@@ -604,14 +603,12 @@ def _start_sources_scan(win: MainWindow) -> None:
         for t in [*base, *extra]:
             skey = _target_size_key(t)
             if skey not in sizes:
-                home_files = snapshot_home_files(snapshot_dir_for(t.name))
                 sz = saves_size(
                     t.prefix_dir,
                     t.extra_dirs,
                     game_name=t.name,
                     game_dir=t.game_dir,
                     steam_appid=t.steam_appid,
-                    home_files=home_files,
                 )[0]
                 sizes[skey] = sz
                 sizes.setdefault(_slugify(t.name), sz)
@@ -1582,6 +1579,7 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
                                     raise RuntimeError(tr("saves.steam_running"))
                             if _is_wine_game_running():
                                 raise RuntimeError(tr("saves.game_running"))
+                            skipped_home: list[str] = []
                             restored, _ = pull_game_saves(
                                 item.game_name,
                                 item.prefix_dir,
@@ -1592,9 +1590,12 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
                                 extra_dirs=item.extra_dirs,
                                 rev_id=pull_rev,
                                 expected_heads=expected_heads,
+                                skipped=skipped_home,
                             )
                             if restored > 0:
                                 pulled += 1
+                            if skipped_home:
+                                errors.append(f"{item.game_name}: {tr('saves.home_skipped', count=len(skipped_home))}")
                             if pull_rev and len(item.heads) > 1:
                                 # Publish the chosen saves only if the reviewed versions are still current.
                                 push_game_saves(

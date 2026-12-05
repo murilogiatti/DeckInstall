@@ -18,6 +18,7 @@ from pathlib import Path
 
 from . import save_sync_repo as repo
 from .fsutil import atomic_write_bytes, file_identity, file_lock, is_within, needs_zip64, open_regular_fd
+from .i18n import tr
 from .steam_vdf import (
     _RESTORE_MAX_ENTRIES,
     _RESTORE_MAX_FILE_BYTES,
@@ -355,101 +356,9 @@ ExtraDirs = tuple[tuple[str, Path], ...]
 _EXTRA_SKIP_DIRS = frozenset({"shadercache", "cache", "logs", "dxvk", "temp", "gpucache"})
 _EXTRA_SKIP_SUFFIXES = (".log", ".dxvk-cache", ".tmp")
 
-# "home" section (native games' saves under $HOME, from Ludusavi import or home_files): only these folders, each with a
-# game folder below it; the blocked ones and the names/suffixes below are refused even inside them.
-_HOME_ALLOWED_ROOTS = (
-    (".local", "share"), (".local", "state"), (".config",), (".renpy",), ("documents", "my games"),
-    ("documents", "paradox interactive"), (".paradoxinteractive",), (".unity3d",), (".godot",),
-)
-_HOME_BLOCKED_ROOTS = (
-    (".ssh",), (".gnupg",), (".password-store",), (".mozilla",), (".steam",),
-    (".config", "autostart"), (".config", "systemd"), (".config", "environment.d"),
-    (".config", "google-chrome"), (".config", "chromium"), (".config", "fish"),
-    (".config", "plasma-workspace"), (".local", "bin"), (".local", "share", "applications"),
-    (".local", "share", "keyrings"), (".local", "share", "systemd"), (".local", "share", "dbus-1"),
-    (".local", "share", "steam"),
-    # Config read by tools that run code or change permissions (hooks, plugins, sandbox overrides).
-    (".config", "git"), (".config", "nvim"), (".config", "vim"), (".vim",), (".config", "pip"),
-    (".config", "code"), (".config", "vscodium"), (".config", "kitty"), (".config", "alacritty"),
-    (".config", "mpv"), (".config", "containers"), (".config", "pipewire"), (".config", "wireplumber"),
-    (".config", "xdg-desktop-portal"), (".config", "kservicemenus"), (".config", "menus"),
-    (".config", "gtk-3.0"), (".config", "gtk-4.0"), (".config", "dconf"),
-    (".local", "share", "flatpak"), (".local", "share", "kservices5"), (".local", "share", "kservices6"),
-    (".local", "share", "kio"), (".local", "share", "plasma"), (".local", "share", "dolphin"),
-    (".local", "share", "kwin"), (".local", "share", "trash"),
-    (".local", "share", "vulkan"), (".local", "share", "deckinstall"), (".config", "deckinstall"),
-    (".local", "share", "bash-completion"), (".local", "share", "konsole"),
-    (".local", "share", "nautilus"), (".local", "share", "nemo"),
-    (".config", "autostart-scripts"), (".config", "gdb"), (".config", "tmux"),
-    (".config", "direnv"), (".config", "wezterm"), (".config", "hypr"),
-    (".config", "sway"), (".config", "i3"), (".config", "cargo"),
-    (".config", "nix"), (".config", "npm"), (".config", "zsh"), (".config", "bash"),
-    # Session/WM startup and shell-extension code that runs at the next login.
-    (".local", "share", "gnome-shell"), (".config", "openbox"), (".config", "lxsession"),
-    (".config", "lxqt"), (".config", "awesome"), (".config", "qtile"), (".config", "niri"),
-    (".config", "river"), (".config", "bspwm"), (".config", "sxhkd"), (".config", "xfce4"),
-    (".config", "labwc"), (".config", "wayfire"), (".config", "foot"), (".config", "ranger"),
-    (".local", "share", "autostart"),
-)
-_HOME_BLOCKED_NAMES = frozenset({
-    ".bashrc", ".profile", ".bash_profile", ".bash_login", ".bash_logout", ".zshrc", ".zprofile",
-    ".zshenv", ".pam_environment", ".xprofile", ".xinitrc", ".xsession",
-})
-_HOME_BLOCKED_SUFFIXES = (
-    ".desktop", ".service", ".sh", ".jar", ".exe", ".dll", ".so", ".bat", ".cmd", ".appimage",
-)
-# Under ~/.config these are scripts/configs of the session (WM rc files, plugins); elsewhere they may be saves.
-_HOME_CONFIG_BLOCKED_SUFFIXES = (".js", ".mjs", ".py", ".lua", ".rb", ".pl", ".kdl", ".rc")
-_HOME_BLOCKED_PREFIXES = ("autostart", "rc.", "xinitrc", "xprofile")
-
-
-def home_entry_allowed(parts: tuple[str, ...], mode: int = 0) -> bool:
-    """True when a "home" save path (relative to $HOME) may be imported, snapshotted or restored.
-
-    mode is the file's Unix mode (st_mode, or a zip entry's external_attr >> 16): executables
-    and symlinks are refused.
-    """
-    if not parts or any(p in ("", ".", "..") or "/" in p or "\\" in p or "\0" in p for p in parts):
-        return False
-    if mode & 0o111 or stat.S_ISLNK(mode):
-        return False
-    low = tuple(p.lower() for p in parts)
-    if (
-        low[-1] in _HOME_BLOCKED_NAMES
-        or low[-1].endswith(_HOME_BLOCKED_SUFFIXES)
-        or low[-1].startswith(_HOME_BLOCKED_PREFIXES)
-        or (low[0] == ".config" and low[-1].endswith(_HOME_CONFIG_BLOCKED_SUFFIXES))
-    ):
-        return False
-    if any(low[: len(root)] == root for root in _HOME_BLOCKED_ROOTS):
-        return False
-    return any(len(low) >= len(root) + 2 and low[: len(root)] == root for root in _HOME_ALLOWED_ROOTS)
-
-
 def _home_root() -> Path:
-    """Home folder for "home" snapshot entries (a seam for tests)."""
+    """Home folder (a seam for tests)."""
     return Path.home()
-
-
-def _home_save_entries(home_files: tuple[str, ...]) -> list[tuple[str, Path, Path]]:
-    """("home", file, path under $HOME) for the game's recorded home files that exist and are allowed."""
-    if not home_files:
-        return []
-    root = _home_root()
-    root_resolved = root.resolve()
-    entries: list[tuple[str, Path, Path]] = []
-    for rel in sorted(set(home_files)):
-        parts = tuple(rel.split("/"))
-        if not home_entry_allowed(parts) or not _safe_parents_within(root, root_resolved, parts[:-1]):
-            continue
-        src = root.joinpath(*parts)
-        try:
-            st = src.lstat()
-        except OSError:
-            continue
-        if stat.S_ISREG(st.st_mode) and home_entry_allowed(parts, st.st_mode):
-            entries.append(("home", src, Path(*parts)))
-    return entries
 
 
 def _extra_save_entries(extra_dirs: ExtraDirs | None) -> list[tuple[str, Path, Path]]:
@@ -477,15 +386,11 @@ def _collect_prefix_save_entries(
     game_dir: Path | None = None,
     steam_appid: int | None = None,
     extra_dirs: ExtraDirs | None = None,
-    home_files: tuple[str, ...] = (),
     *,
     strict: bool = False,
 ) -> list[tuple[str, Path, Path]]:
-    """Collect sorted (section, src_file, rel_path) tuples for save files in prefix_dir (and extra_dirs).
-
-    home_files: paths under $HOME (recorded in the snapshot index) added as the "home" section.
-    """
-    entries: list[tuple[str, Path, Path]] = _extra_save_entries(extra_dirs) + _home_save_entries(home_files)
+    """Collect sorted (section, src_file, rel_path) tuples for save files in prefix_dir (and extra_dirs)."""
+    entries: list[tuple[str, Path, Path]] = _extra_save_entries(extra_dirs)
     seen: set[tuple[str, str]] = {(sec, rel.as_posix()) for sec, _src, rel in entries}
     if prefix_dir.is_dir():
         src_users = _prefix_users_dir(prefix_dir)
@@ -600,6 +505,69 @@ def prune_all_snapshots(
     return removed
 
 
+def _format_limit_bytes(num_bytes: int) -> str:
+    """Format byte count using binary units (B, KiB, MiB, GiB) for save limit messages."""
+    if num_bytes >= 1024 ** 3:
+        return f"{num_bytes / (1024 ** 3):.2f} GiB"
+    if num_bytes >= 1024 ** 2:
+        mib = num_bytes / (1024 ** 2)
+        return f"{int(mib)} MiB" if num_bytes % (1024 ** 2) == 0 else f"{mib:.1f} MiB"
+    if num_bytes >= 1024:
+        return f"{num_bytes / 1024:.1f} KiB"
+    return f"{num_bytes} B"
+
+
+def check_save_limits(
+    items: Iterable[tuple[str, int]],
+    *,
+    error_cls: type[Exception] = RuntimeError,
+) -> None:
+    """Validate entry count, per-file size, and total size before compressing or copying saves."""
+    count = 0
+    total = 0
+    for name, size in items:
+        count += 1
+        if count > _RESTORE_MAX_ENTRIES:
+            raise error_cls(tr("saves.too_many_entries", limit=_RESTORE_MAX_ENTRIES))
+        if size > _RESTORE_MAX_FILE_BYTES:
+            raise error_cls(
+                tr(
+                    "saves.file_too_large",
+                    name=name,
+                    size=_format_limit_bytes(size),
+                    limit=_format_limit_bytes(_RESTORE_MAX_FILE_BYTES),
+                )
+            )
+        total += size
+    if total > _RESTORE_MAX_TOTAL_BYTES:
+        raise error_cls(
+            tr(
+                "saves.total_too_large",
+                size=_format_limit_bytes(total),
+                limit=_format_limit_bytes(_RESTORE_MAX_TOTAL_BYTES),
+            )
+        )
+
+
+def _check_save_entries_limits(entries: list[tuple[str, Path, Path]]) -> None:
+    """Stat unique save entries and fail immediately if count, file size, or total size exceeds limits."""
+    items: list[tuple[str, int]] = []
+    seen: set[str] = set()
+    for section, src_file, rel_path in entries:
+        key = f"{section}/{rel_path.as_posix()}"
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            st = src_file.lstat()
+        except OSError:
+            continue
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            continue
+        items.append((src_file.name, st.st_size))
+    check_save_limits(items)
+
+
 def _write_saves_zip_atomic(
     prefix_dir: Path,
     target_zip: Path | None,
@@ -608,15 +576,15 @@ def _write_saves_zip_atomic(
     game_dir: Path | None = None,
     steam_appid: int | None = None,
     extra_dirs: ExtraDirs | None = None,
-    home_files: tuple[str, ...] = (),
 ) -> tuple[int, str]:
     """Write and fingerprint the same save bytes in one pass.
 
     With target_zip None nothing is written: only (count, digest) are computed, the same way.
     """
     entries = _collect_prefix_save_entries(
-        prefix_dir, game_name, game_dir, steam_appid, extra_dirs, home_files, strict=True,
+        prefix_dir, game_name, game_dir, steam_appid, extra_dirs, strict=True,
     )
+    _check_save_entries_limits(entries)
     written = 0
     total_bytes = 0
     has_content = False
@@ -639,9 +607,24 @@ def _write_saves_zip_atomic(
                     before = os.fstat(source.fileno())
                     size = before.st_size
                     if written >= _RESTORE_MAX_ENTRIES:
-                        raise RuntimeError(f"Snapshot exceeds maximum entry count ({_RESTORE_MAX_ENTRIES})")
-                    if size > _RESTORE_MAX_FILE_BYTES or total_bytes + size > _RESTORE_MAX_TOTAL_BYTES:
-                        raise RuntimeError(f"Snapshot size limit exceeded on {src_file.name}")
+                        raise RuntimeError(tr("saves.too_many_entries", limit=_RESTORE_MAX_ENTRIES))
+                    if size > _RESTORE_MAX_FILE_BYTES:
+                        raise RuntimeError(
+                            tr(
+                                "saves.file_too_large",
+                                name=src_file.name,
+                                size=_format_limit_bytes(size),
+                                limit=_format_limit_bytes(_RESTORE_MAX_FILE_BYTES),
+                            )
+                        )
+                    if total_bytes + size > _RESTORE_MAX_TOTAL_BYTES:
+                        raise RuntimeError(
+                            tr(
+                                "saves.total_too_large",
+                                size=_format_limit_bytes(total_bytes + size),
+                                limit=_format_limit_bytes(_RESTORE_MAX_TOTAL_BYTES),
+                            )
+                        )
                     if size:
                         digest.update(f"{name}\0{size}\0".encode())
                         has_content = True
@@ -740,30 +723,6 @@ def remember_import_fingerprint(snap_dir: Path, zip_name: str, fingerprint: str)
         _write_snapshot_index(snap_dir, index)
 
 
-def snapshot_home_files(snap_dir: Path) -> tuple[str, ...]:
-    """The game's files under $HOME recorded in the index (allowed relative paths only)."""
-    raw = _read_snapshot_index(snap_dir).get("home")
-    if not isinstance(raw, list):
-        return ()
-    return tuple(sorted({r for r in raw if isinstance(r, str) and home_entry_allowed(tuple(r.split("/")))}))
-
-
-def remember_home_files(snap_dir: Path, rels: list[str] | tuple[str, ...]) -> None:
-    """Add home save paths to the index, so every later snapshot (and its fingerprint) holds them."""
-    incoming = {r for r in rels if home_entry_allowed(tuple(r.split("/")))}
-    if not incoming:
-        return
-    with _snapshot_dir_lock(snap_dir):
-        merged = set(snapshot_home_files(snap_dir)) | incoming
-        if not merged:
-            return
-        snap_dir.mkdir(parents=True, exist_ok=True)
-        index = _read_snapshot_index(snap_dir)
-        if index.get("home") != sorted(merged):
-            index["home"] = sorted(merged)
-            _write_snapshot_index(snap_dir, index)
-
-
 def remember_steamcloud_appid(snap_dir: Path, zip_name: str, appid: str) -> None:
     """Record which Steam app the "steamcloud" files of one snapshot zip belong to."""
     with _snapshot_dir_lock(snap_dir):
@@ -782,25 +741,14 @@ def snapshot_steamcloud_appid(snapshot_zip: Path) -> str | None:
     return value if isinstance(value, str) and value.isdigit() else None
 
 
-def _archive_home_and_cloud(archive_path: Path) -> tuple[list[str], bool]:
-    """(allowed "home" paths, has "steamcloud" files) of a snapshot zip."""
-    home: list[str] = []
-    cloud = False
+def archive_has_steamcloud(archive_path: Path) -> bool:
+    """True when a snapshot zip holds Steam cloud ("steamcloud") files."""
     with zipfile.ZipFile(archive_path, "r") as zf:
         for info in zf.infolist()[:_RESTORE_MAX_ENTRIES]:
             parsed = None if info.is_dir() else _parse_sync_zip_entry(info.filename)
-            if parsed is None:
-                continue
-            section, rel_parts = parsed
-            if section == "home" and home_entry_allowed(rel_parts, info.external_attr >> 16):
-                home.append("/".join(rel_parts))
-            cloud = cloud or section == "steamcloud"
-    return home, cloud
-
-
-def archive_has_steamcloud(archive_path: Path) -> bool:
-    """True when a snapshot zip holds Steam cloud ("steamcloud") files."""
-    return _archive_home_and_cloud(archive_path)[1]
+            if parsed is not None and parsed[0] == "steamcloud":
+                return True
+    return False
 
 
 class SteamCloudAppMismatch(RuntimeError):
@@ -826,10 +774,9 @@ def newest_save_mtime(
     extra_dirs: ExtraDirs | None = None,
 ) -> float:
     """Modification time of the newest save file the game has now (0 when it has none)."""
-    home_files = snapshot_home_files(snapshot_dir_for(game_name))
     newest = 0.0
     for _section, src, _rel in _collect_prefix_save_entries(
-        prefix_dir, game_name, game_dir, steam_appid, extra_dirs, home_files
+        prefix_dir, game_name, game_dir, steam_appid, extra_dirs
     ):
         try:
             newest = max(newest, src.stat().st_mtime)
@@ -856,8 +803,7 @@ def snapshot_prefix_saves(
     """
     snap_dir = snapshot_dir_for(game_name, dest_root)
     with _snapshot_dir_lock(snap_dir):
-        home_files = snapshot_home_files(snap_dir)
-        if not prefix_dir.is_dir() and not extra_dirs and not home_files and not (game_dir and game_dir.is_dir()):
+        if not prefix_dir.is_dir() and not extra_dirs and not (game_dir and game_dir.is_dir()):
             return None
         if dedup:
             # Compare first, write only when something changed (no rewrite of an unchanged
@@ -867,7 +813,7 @@ def snapshot_prefix_saves(
             if last_zip.suffix == ".zip" and last_zip.is_file() and not last_zip.is_symlink() and index.get("digest"):
                 count, pre_digest = _write_saves_zip_atomic(
                     prefix_dir, None, key_prefix, game_name=game_name,
-                    game_dir=game_dir, steam_appid=steam_appid, extra_dirs=extra_dirs, home_files=home_files,
+                    game_dir=game_dir, steam_appid=steam_appid, extra_dirs=extra_dirs,
                 )
                 if count and pre_digest == index.get("digest"):
                     return last_zip
@@ -877,7 +823,7 @@ def snapshot_prefix_saves(
         try:
             written, digest = _write_saves_zip_atomic(
                 prefix_dir, target_zip, key_prefix, game_name=game_name,
-                game_dir=game_dir, steam_appid=steam_appid, extra_dirs=extra_dirs, home_files=home_files,
+                game_dir=game_dir, steam_appid=steam_appid, extra_dirs=extra_dirs,
             )
             if written == 0 or (dedup and not digest):
                 target_zip.unlink(missing_ok=True)
@@ -1009,23 +955,19 @@ def restore_snapshot_safely(
     """Snapshot the current saves (never rotated away), then restore snapshot_zip.
 
     Returns (items restored, safety snapshot). A failed safety snapshot aborts the restore.
-    Files under $HOME are overwritten only when the safety snapshot holds them; the others are
-    left alone and their paths appended to skipped. Steam cloud files go only into the cloud
-    folder of the Steam app recorded for the snapshot (SteamCloudAppMismatch otherwise).
+    Legacy home/ entries are skipped and appended to skipped. Steam cloud files go only into the
+    cloud folder of the Steam app recorded for the snapshot (SteamCloudAppMismatch otherwise).
     """
     if snapshot_zip.is_symlink() or not snapshot_zip.is_file():
         raise FileNotFoundError(f"Snapshot not found: {snapshot_zip}")
-    home_rels: list[str] = []
     if not state:
-        home_rels, has_cloud = _archive_home_and_cloud(snapshot_zip)
+        has_cloud = archive_has_steamcloud(snapshot_zip)
         if has_cloud and any(name == "steamcloud" for name, _ in extra_dirs or ()):
             want = snapshot_steamcloud_appid(snapshot_zip)
             # Snapshots taken before the app id was recorded: only the app's own ones (never an import).
             legacy_ok = want is None and "ludusavi-import" not in snapshot_zip.name and steam_appid is not None
             if not legacy_ok and (want is None or want != str(steam_appid)):
                 raise SteamCloudAppMismatch(want, steam_appid)
-        if home_rels:  # the safety snapshot (and every later one) must hold the home files replaced now
-            remember_home_files(snapshot_dir_for(game_name, dest_root), home_rels)
     if state:
         state_snap = snapshot_prefix_state(
             prefix_dir, game_name, "pre-restore", dest_root=dest_root,
@@ -1040,25 +982,22 @@ def restore_snapshot_safely(
         prefix_dir, game_name, "pre-restore", keep=0,
         game_dir=game_dir, steam_appid=steam_appid, dest_root=dest_root, extra_dirs=extra_dirs,
     )
-    covered: set[str] = set()
-    if safety is not None and home_rels:
-        with zipfile.ZipFile(safety) as zf:
-            covered = {n.split("/", 2)[2] for n in zf.namelist() if n.count("/") >= 2 and n.split("/", 2)[1] == "home"}
+    skipped_list = skipped if skipped is not None else []
     try:
         count = _restore_saves_archive(
             snapshot_zip,
             prefix_dir,
             game_dir,
             extra_dirs=extra_dirs,
-            home_overwrite=covered,
-            skipped=skipped,
-            allow_home=True,
+            skipped=skipped_list,
             game_name=game_name,
             steam_appid=steam_appid,
             enforce_game_roots=False,
         )
     except Exception as exc:
         raise _wrap_restore_error(exc, safety) from exc
+    if count == 0 and skipped_list:
+        raise RuntimeError(tr("save_sync.home_only_unsupported", name=game_name))
     return count, safety
 
 
@@ -1078,6 +1017,7 @@ def snapshot_prefix_state(
     entries = _collect_prefix_state_entries(root, include_system_dlls=include_system_dlls)
     if not entries:
         return None
+    _check_save_entries_limits(entries)
 
     dest = dest_root or DEFAULT_SNAPSHOTS_DIR
     safe_slug = _slugify(game_name)
@@ -1315,16 +1255,14 @@ def compute_prefix_saves_fingerprint(
     game_dir: Path | None = None,
     steam_appid: int | None = None,
     extra_dirs: ExtraDirs | None = None,
-    home_files: tuple[str, ...] = (),
 ) -> SaveFingerprint:
-    """Compute a deterministic fingerprint over all non-empty save files in prefix_dir (and extra_dirs, home_files)."""
+    """Compute a deterministic fingerprint over all non-empty save files in prefix_dir (and extra_dirs)."""
     entries = _collect_prefix_save_entries(
         prefix_dir,
         game_name=game_name,
         game_dir=game_dir,
         steam_appid=steam_appid,
         extra_dirs=extra_dirs,
-        home_files=home_files,
     )
     if not entries:
         return SaveFingerprint(latest_mtime=0.0, file_count=0, digest="")
@@ -1624,6 +1562,7 @@ def push_game_saves(
     )
     if not entries:
         return None
+    _check_save_entries_limits(entries)
 
     repo.open_sync_root(sync_root)  # never creates a missing (unmounted) folder
     slug, game_sync_dir, linked_save_id = _game_sync_folder(sync_root, game_name, prefix_dir, game_dir)
@@ -1730,20 +1669,48 @@ def _write_save_entries(
         fsize = st.st_size
         if file_count + 1 > _RESTORE_MAX_ENTRIES:
             os.close(sfd)
-            raise RuntimeError(f"Backup exceeds maximum entry count ({_RESTORE_MAX_ENTRIES})")
-        if fsize > _RESTORE_MAX_FILE_BYTES or total_uncompressed + fsize > _RESTORE_MAX_TOTAL_BYTES:
+            raise RuntimeError(tr("saves.too_many_entries", limit=_RESTORE_MAX_ENTRIES))
+        if fsize > _RESTORE_MAX_FILE_BYTES:
             os.close(sfd)
-            raise RuntimeError(f"Backup size limit exceeded on {src_file.name}")
+            raise RuntimeError(
+                tr(
+                    "saves.file_too_large",
+                    name=src_file.name,
+                    size=_format_limit_bytes(fsize),
+                    limit=_format_limit_bytes(_RESTORE_MAX_FILE_BYTES),
+                )
+            )
+        if total_uncompressed + fsize > _RESTORE_MAX_TOTAL_BYTES:
+            os.close(sfd)
+            raise RuntimeError(
+                tr(
+                    "saves.total_too_large",
+                    size=_format_limit_bytes(total_uncompressed + fsize),
+                    limit=_format_limit_bytes(_RESTORE_MAX_TOTAL_BYTES),
+                )
+            )
         arcname = f"save/{section}/{rel_path.as_posix()}"
         file_bytes = 0
         with os.fdopen(sfd, "rb") as fh, zf.open(arcname, "w", force_zip64=needs_zip64(fsize)) as zout:
             while chunk := fh.read(65536):
                 file_bytes += len(chunk)
-                if (
-                    file_bytes > _RESTORE_MAX_FILE_BYTES
-                    or total_uncompressed + file_bytes > _RESTORE_MAX_TOTAL_BYTES
-                ):
-                    raise RuntimeError(f"Backup size limit exceeded on {src_file.name}")
+                if file_bytes > _RESTORE_MAX_FILE_BYTES:
+                    raise RuntimeError(
+                        tr(
+                            "saves.file_too_large",
+                            name=src_file.name,
+                            size=_format_limit_bytes(file_bytes),
+                            limit=_format_limit_bytes(_RESTORE_MAX_FILE_BYTES),
+                        )
+                    )
+                if total_uncompressed + file_bytes > _RESTORE_MAX_TOTAL_BYTES:
+                    raise RuntimeError(
+                        tr(
+                            "saves.total_too_large",
+                            size=_format_limit_bytes(total_uncompressed + file_bytes),
+                            limit=_format_limit_bytes(_RESTORE_MAX_TOTAL_BYTES),
+                        )
+                    )
                 zout.write(chunk)
             after_id = file_identity(os.fstat(fh.fileno()))
             if after_id != before_id or file_bytes != fsize:
@@ -1792,8 +1759,6 @@ def _parse_sync_zip_entry(
         found = parts[1], parts[2:]
     else:
         return None
-    if found[0] == "home" and not home_entry_allowed(found[1]):
-        return None
     return found
 
 
@@ -1807,10 +1772,10 @@ def pull_game_saves(
     steam_appid: int | None = None,
     *,
     max_keep: int = SNAPSHOT_KEEP_DEFAULT,
-    allow_home: bool = False,
     extra_dirs: ExtraDirs | None = None,
     rev_id: str = "",
     expected_heads: set[str] | frozenset[str] | None = None,
+    skipped: list[str] | None = None,
 ) -> tuple[int, Path | None]:
     """Verify a private copy of the shared version, snapshot local saves, then restore that copy.
 
@@ -1889,6 +1854,7 @@ def pull_game_saves(
                 steam_appid=steam_appid,
                 extra_dirs=extra_dirs,
             )
+            skipped_list = skipped if skipped is not None else []
             try:
                 restored_files = _restore_saves_archive(
                     copy,
@@ -1896,7 +1862,7 @@ def pull_game_saves(
                     game_dir,
                     source.created_at or None,
                     extra_dirs=extra_dirs,
-                    allow_home=allow_home,
+                    skipped=skipped_list,
                     game_name=game_name,
                     steam_appid=steam_appid,
                 )
@@ -1904,6 +1870,11 @@ def pull_game_saves(
                 raise _wrap_restore_error(exc, snap_path) from exc
         finally:
             copy.unlink(missing_ok=True)
+
+        if restored_files == 0:
+            if skipped_list:
+                raise RuntimeError(tr("save_sync.home_only_unsupported", name=game_name))
+            return 0, snap_path
 
         if source.content_digest and prefix_dir.is_dir():
             post_fp = compute_prefix_saves_fingerprint(
@@ -1969,7 +1940,7 @@ def restored_snapshot_matches(
                 return False
         return _restore_saves_archive(
             archive_path, prefix_dir, game_dir, extra_dirs=extra_dirs,
-            allow_home=True, verify_only=True, game_name=game_name, steam_appid=steam_appid,
+            verify_only=True, game_name=game_name, steam_appid=steam_appid,
             enforce_game_roots=False,
         ) > 0
     except (OSError, ValueError, RuntimeError, NotImplementedError, zipfile.BadZipFile):
@@ -2056,10 +2027,8 @@ def _restore_saves_archive(
     game_dir: Path | None,
     remote_updated_at: float | None = None,
     extra_dirs: ExtraDirs | None = None,
-    home_overwrite: set[str] | None = None,
     skipped: list[str] | None = None,
     *,
-    allow_home: bool = False,
     verify_only: bool = False,
     game_name: str = "",
     steam_appid: int | None = None,
@@ -2067,8 +2036,7 @@ def _restore_saves_archive(
 ) -> int:
     """Extract bounded save entries into explicitly selected prefix, game and extra roots.
 
-    Existing files under $HOME are replaced only when allow_home is True and the file is listed
-    in home_overwrite (held by a safety snapshot); the others are kept and appended to skipped.
+    Legacy "home" entries are not restored and their paths are appended to skipped.
     """
     root_prefix = _unwrap_prefix_root(prefix_dir)
     extras = {name: root for name, root in (extra_dirs or ()) if name in EXTRA_SECTIONS}
@@ -2118,13 +2086,17 @@ def _restore_saves_archive(
                 if info.is_dir():
                     continue
                 expected_files += 1
-                # Block symlink entries stored in POSIX zip attributes.
-                if stat.S_ISLNK((info.external_attr >> 16) & 0o170000):
-                    continue
                 parsed = _parse_sync_zip_entry(info.filename, game_dir=game_dir)
                 if parsed is None:
                     continue
                 section, rel_parts = parsed
+                if section == "home":
+                    if skipped is not None:
+                        skipped.append("/".join(rel_parts))
+                    continue
+                # Block symlink entries stored in POSIX zip attributes.
+                if stat.S_ISLNK((info.external_attr >> 16) & 0o170000):
+                    continue
                 if restore_entry_blocked(rel_parts, info.external_attr):
                     continue
                 if info.file_size > _RESTORE_MAX_FILE_BYTES:
@@ -2135,24 +2107,6 @@ def _restore_saves_archive(
                     # index); an old snapshot's copy is never written over the install folder,
                     # which the safety snapshot would not cover.
                     continue
-                if section == "home":
-                    if not allow_home:
-                        continue
-                    # Native games' files under $HOME: allowed save folders only, and an
-                    # existing file is replaced only when the safety snapshot holds it.
-                    if not home_entry_allowed(rel_parts, info.external_attr >> 16):
-                        continue
-                    home_root = _home_root()
-                    base_dir = home_root
-                    base_resolved = home_root.resolve()
-                    check_parts = rel_parts[:-1]
-                    target = home_root.joinpath(*rel_parts)
-                    rel = "/".join(rel_parts)
-                    covered = target.is_file() and rel in (home_overwrite or ())
-                    if target.is_symlink() or (not verify_only and target.exists() and not covered):
-                        if skipped is not None:
-                            skipped.append(rel)
-                        continue
                 elif section in EXTRA_SECTIONS:
                     extra_root = extras.get(section)
                     if extra_root is None or extra_root.is_symlink():

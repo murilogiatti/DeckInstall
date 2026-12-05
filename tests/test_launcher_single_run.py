@@ -27,7 +27,7 @@ CODES = [0, 1, 7, 42]
 
 
 def _install(
-    tmp_path: Path, name: str, runner_body: str, hooks: tuple[str, str] = ("", ""),
+    tmp_path: Path, name: str, runner_body: str,
 ) -> standalone.StandaloneGame:
     src = tmp_path / "Games" / name
     src.mkdir(parents=True)
@@ -37,18 +37,16 @@ def _install(
         fake_umu_run(tmp_path, runner_body),
         mock.patch.object(standalone, "resolve_game_icon", return_value=None),
     ):
-        game = standalone.install_standalone_game(name, exe, src)
-        return standalone.set_launch_hooks(game, *hooks) if any(hooks) else game
+        return standalone.install_standalone_game(name, exe, src)
 
 
-def _game(tmp_path: Path, hooks: tuple[str, str] = ("", "")) -> standalone.StandaloneGame:
+def _game(tmp_path: Path) -> standalone.StandaloneGame:
     return _install(
         tmp_path, "Counter",
         'echo run >> "$COUNTER"\n'
         'echo "game stderr line" >&2\n'
         'if [ -n "$GAME_SIG" ]; then kill -s "$GAME_SIG" $$; fi\n'
         'exit "${GAME_RC:-0}"\n',
-        hooks=hooks,
     )
 
 
@@ -112,15 +110,6 @@ def test_game_killed_by_a_signal_is_not_restarted(tmp_path: Path, case: str) -> 
     assert rc == 128 + signal.SIGTERM
 
 
-@pytest.mark.parametrize("case", ["works", "refused"])
-def test_hooks_run_once_around_the_single_run(tmp_path: Path, case: str) -> None:
-    game = _game(tmp_path, hooks=('echo pre >> "$COUNTER.hooks"', 'echo post >> "$COUNTER.hooks"'))
-    rc, runs, _ = _run(game, tmp_path, case, GAME_RC="42")
-    assert (rc, runs) == (42, 1)
-    hooks = Path(str(next(tmp_path.glob(f"count-{case}-42"))) + ".hooks").read_text().split()
-    assert hooks == ["pre", "post"]
-
-
 def test_old_managed_launcher_is_upgraded_with_a_copy_and_own_script_untouched(tmp_path: Path) -> None:
     game = _game(tmp_path)
     script = game.launch_script
@@ -136,6 +125,52 @@ def test_old_managed_launcher_is_upgraded_with_a_copy_and_own_script_untouched(t
     script.write_text(own, encoding="utf-8")
     assert not standalone.refresh_launcher_if_outdated(game)
     assert script.read_text(encoding="utf-8") == own
+
+
+def test_launcher_with_post_hook_beyond_8kib_is_regenerated_and_prev_kept_0600(tmp_path: Path) -> None:
+    game = _game(tmp_path)
+    script = game.launch_script
+    padding = "# " + ("x" * 9000) + "\n"
+    old = script.read_text(encoding="utf-8").replace(
+        f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}",
+        "# DeckInstall launcher format 6",
+    ) + padding + 'bash -c \'echo post\' || echo "== DeckInstall: the command after the game failed"\n'
+    assert len(old.encode("utf-8")) > 8192
+    script.write_text(old, encoding="utf-8")
+    prev = script.with_name("launch.sh.prev")
+    prev.write_text("stale-prev", encoding="utf-8")
+    prev.chmod(0o755)
+
+    assert standalone.refresh_launcher_if_outdated(game)
+    regenerated = script.read_text(encoding="utf-8")
+    assert f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}" in regenerated
+    assert "== DeckInstall: the command after the game failed" not in regenerated
+    assert prev.exists()
+    assert prev.read_text(encoding="utf-8") == old
+    assert (prev.stat().st_mode & 0o777) == 0o600
+
+
+def test_library_worker_refreshes_outdated_launchers_in_background(tmp_path: Path) -> None:
+    from deckinstall.ui_workers_library import ShortcutsRefreshWorker
+
+    game = _game(tmp_path)
+    script = game.launch_script
+    script.write_text(
+        script.read_text(encoding="utf-8").replace(
+            f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}",
+            "# DeckInstall launcher format 6",
+        ),
+        encoding="utf-8",
+    )
+    worker = ShortcutsRefreshWorker(
+        1,
+        None,
+        load_shortcuts_fn=lambda _p: [],
+        list_standalone_games_fn=lambda: [game],
+        scan_external_launcher_games_fn=lambda: [],
+    )
+    worker._refresh()
+    assert f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}" in script.read_text(encoding="utf-8")
 
 
 def test_sleep_inhibit_problem_reports_the_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

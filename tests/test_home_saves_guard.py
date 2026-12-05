@@ -60,114 +60,84 @@ def _unix_backup(tmp_path: Path, name: str, files: dict[str, bytes]) -> Path:
     return folder
 
 
-def test_home_entry_allowed_lists() -> None:
-    ok = (ALLOWED, ".config/MyGame/slot", ".renpy/game-123/persistent", "Documents/My Games/G/s.sav",
-          ".paradoxinteractive/Stellaris/save.sav", ".godot/app_userdata/G/s.save", ".local/share/godot/app/s")
-    for rel in ok:
-        assert save_sync.home_entry_allowed(tuple(rel.split("/"))), rel
-    bad = (*BLOCKED, ".gnupg/pubring.kbx", ".config/systemd/user/x.timer", ".config/environment.d/x.conf",
-           ".local/share/keyrings/login.keyring", ".password-store/x.gpg", ".mozilla/firefox/p/key4.db",
-           ".config/google-chrome/Default/Cookies", ".config/chromium/x", ".config/fish/config.fish",
-           ".profile", ".bash_profile", ".zshrc", ".pam_environment", ".config/G/run.sh", ".config/G/x.service",
-           ".config/settings.ini", ".local/share/x", "../etc/passwd", ".config/git/config",
-           ".config/nvim/init.lua", ".local/share/flatpak/overrides/global", ".local/share/kservices5/x/y",
-           ".config/Code/User/settings.json")
-    for rel in bad:
-        assert not save_sync.home_entry_allowed(tuple(rel.split("/"))), rel
-    assert not save_sync.home_entry_allowed(tuple(ALLOWED.split("/")), 0o100755)
-
-
-def test_import_keeps_only_allowed_home_files(tmp_path: Path) -> None:
+def test_import_skips_home_files_and_writes_nothing_to_home(tmp_path: Path) -> None:
     files = {f"/home/deck/{rel}": rel.encode() for rel in (ALLOWED, *BLOCKED)}
     folder = _unix_backup(tmp_path, "Game", files)
     snaps = tmp_path / "snaps"
     snap, stored, skipped, _ = lds.import_ludusavi_to_snapshot(folder, home=tmp_path / "x", dest_root=snaps)
-    assert snap is not None and (stored, skipped) == (1, len(BLOCKED))
-    with zipfile.ZipFile(snap) as zf:
-        assert zf.namelist() == [f"snap/home/{ALLOWED}"]
-    assert save_sync.snapshot_home_files(snap.parent) == (ALLOWED,)
+    assert snap is None and (stored, skipped) == (0, 1 + len(BLOCKED))
 
-    # The direct import into an installed game follows the same list.
     home = tmp_path / "deckhome"
     home.mkdir()
     direct = _unix_backup(tmp_path / "d", "Game", {f"{home}/{rel}": rel.encode() for rel in (ALLOWED, *BLOCKED)})
     res = lds.import_ludusavi(direct, tmp_path / "pfx", "Game", home=home, dest_root=snaps)
-    assert (res.restored, res.skipped) == (1, len(BLOCKED))
-    assert sorted(p.relative_to(home).as_posix() for p in home.rglob("*") if p.is_file()) == [ALLOWED]
+    assert (res.restored, res.skipped) == (0, 1 + len(BLOCKED))
+    assert list(home.rglob("*")) == []
 
 
-def test_restore_refuses_blocked_and_executable_home_files(tmp_path: Path, home: Path) -> None:
-    entries = {f"snap/home/{rel}": b"x" for rel in (ALLOWED, *BLOCKED, ".local/share/Game/tool")}
-    snap = _zip(tmp_path / "snaps" / "game" / "s.zip", entries, executable=("snap/home/.local/share/Game/tool",))
-    count, _safety = save_sync.restore_snapshot_safely(snap, tmp_path / "pfx", "Game", dest_root=tmp_path / "snaps")
+def test_restore_skips_legacy_home_entries_and_lists_them(tmp_path: Path, home: Path) -> None:
+    snap_path = tmp_path / "snaps" / "game" / "s.zip"
+    snap_path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(snap_path, "w") as zf:
+        zf.writestr("snap/users/steamuser/Documents/save.dat", b"pfx-save")
+        zf.writestr(f"snap/home/{ALLOWED}", b"legacy-home")
+        zf.writestr("snap/home/.config/Game/config.lua", b"legacy-lua")
+        sym_info = zipfile.ZipInfo("snap/home/.local/share/Game/link")
+        sym_info.external_attr = 0o120777 << 16
+        zf.writestr(sym_info, b"/etc/passwd")
+    skipped: list[str] = []
+    count, _safety = save_sync.restore_snapshot_safely(
+        snap_path, tmp_path / "pfx", "Game", dest_root=tmp_path / "snaps", skipped=skipped
+    )
     assert count == 1
-    written = sorted(p.relative_to(home).as_posix() for p in home.rglob("*") if p.is_file())
-    assert written == [ALLOWED]
+    assert sorted(skipped) == [".config/Game/config.lua", ".local/share/Game/link", ALLOWED]
+    assert (tmp_path / "pfx" / "drive_c" / "users" / "steamuser" / "Documents" / "save.dat").read_bytes() == b"pfx-save"
+    assert list(home.rglob("*")) == []
 
 
-def test_sync_zip_refuses_blocked_home_files(tmp_path: Path, home: Path) -> None:
-    for rel in BLOCKED:
-        assert save_sync._parse_sync_zip_entry(f"home/{rel}") is None
-        assert save_sync._parse_sync_zip_entry(f"snap/home/{rel}") is None
-    assert save_sync._parse_sync_zip_entry(f"home/{ALLOWED}") == ("home", tuple(ALLOWED.split("/")))
+def test_restore_and_pull_reject_home_only_archives_without_recording_sync_base(tmp_path: Path, home: Path) -> None:
+    snap = tmp_path / "snaps" / "game" / "home-only.zip"
+    snap.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(snap, "w") as zf:
+        zf.writestr("snap/home/.config/Game/config.lua", b"legacy-lua")
+        sym_info = zipfile.ZipInfo("snap/home/.local/share/Game/link")
+        sym_info.external_attr = 0o120777 << 16
+        zf.writestr(sym_info, b"/etc/passwd")
+    with pytest.raises(RuntimeError, match="legacy home-folder"):
+        save_sync.restore_snapshot_safely(snap, tmp_path / "pfx", "Game", dest_root=tmp_path / "snaps")
+    assert list(home.rglob("*")) == []
 
+    sync_root = tmp_path / "sync"
+    latest = _zip(sync_root / "game" / "latest.zip", {"home/.config/Game/config.lua": b"legacy"})
+    (sync_root / "game" / "meta.json").write_text(json.dumps({"sha256": fsutil.file_sha256(latest)}))
+    pfx = tmp_path / "pfx"
+    (pfx / "drive_c").mkdir(parents=True)
+    with pytest.raises(RuntimeError, match="legacy home-folder"):
+        save_sync.pull_game_saves("Game", pfx, sync_root, snapshots_root=tmp_path / "snaps", allow_unverified=True)
+    assert list(home.rglob("*")) == []
+    assert not (pfx / ".deckinstall_sync_base.json").exists()
+    assert not (pfx / ".deckinstall_sync_link.json").exists()
+
+
+def test_mixed_pull_reports_skipped_home_entries(tmp_path: Path, home: Path) -> None:
     sync_root = tmp_path / "sync"
     latest = _zip(
         sync_root / "game" / "latest.zip",
-        {f"home/{rel}": b"x" for rel in (ALLOWED, *BLOCKED, ".config/Game/run")},
-        executable=("home/.config/Game/run",),
+        {
+            "users/steamuser/Documents/save.dat": b"pfx-save",
+            f"home/{ALLOWED}": b"legacy-home",
+        },
     )
     (sync_root / "game" / "meta.json").write_text(json.dumps({"sha256": fsutil.file_sha256(latest)}))
-    count_default, _ = save_sync.pull_game_saves("Game", tmp_path / "pfx", sync_root, snapshots_root=tmp_path / "snaps")
-    assert count_default == 0
-    assert sorted(p.relative_to(home).as_posix() for p in home.rglob("*") if p.is_file()) == []
-
-    count, _ = save_sync.pull_game_saves(
-        "Game", tmp_path / "pfx", sync_root, snapshots_root=tmp_path / "snaps", allow_home=True
+    pfx = tmp_path / "pfx"
+    (pfx / "drive_c").mkdir(parents=True)
+    skipped: list[str] = []
+    restored, _ = save_sync.pull_game_saves(
+        "Game", pfx, sync_root, snapshots_root=tmp_path / "snaps", allow_unverified=True, skipped=skipped
     )
-    assert count == 1
-    assert sorted(p.relative_to(home).as_posix() for p in home.rglob("*") if p.is_file()) == [ALLOWED]
-
-
-def test_home_overwrite_is_covered_by_safety_snapshot_and_later_snapshots(tmp_path: Path, home: Path) -> None:
-    snaps = tmp_path / "snaps"
-    folder = _unix_backup(tmp_path, "Game", {f"/home/deck/{ALLOWED}": b"from-backup"})
-    snap, _, _, _ = lds.import_ludusavi_to_snapshot(folder, home=tmp_path / "x", dest_root=snaps)
-    assert snap is not None
-    (home / ALLOWED).parent.mkdir(parents=True)
-    (home / ALLOWED).write_bytes(b"mine")
-    prefix = tmp_path / "pfx"  # native game: no prefix
-
-    skipped: list[str] = []
-    count, safety = save_sync.restore_snapshot_safely(snap, prefix, "Game", dest_root=snaps, skipped=skipped)
-    assert (count, skipped) == (1, []) and safety is not None
-    assert (home / ALLOWED).read_bytes() == b"from-backup"
-    with zipfile.ZipFile(safety) as zf:
-        assert zf.read(f"snap/home/{ALLOWED}") == b"mine"
-
-    # The previous content comes back from the safety snapshot.
-    save_sync.restore_snapshot_safely(safety, prefix, "Game", dest_root=snaps)
-    assert (home / ALLOWED).read_bytes() == b"mine"
-
-    # Later snapshots hold the home file too, and its changes change the fingerprint.
-    later = save_sync.auto_snapshot(prefix, "Game", "manual", dest_root=snaps)
-    assert later is not None
-    with zipfile.ZipFile(later) as zf:
-        assert zf.read(f"snap/home/{ALLOWED}") == b"mine"
-    (home / ALLOWED).write_bytes(b"played-more")
-    newer = save_sync.auto_snapshot(prefix, "Game", "manual", dest_root=snaps)
-    assert newer is not None and newer != later
-    assert prefix.exists() is False
-
-
-def test_home_file_not_in_safety_snapshot_is_skipped_and_reported(tmp_path: Path, home: Path) -> None:
-    snap = _zip(tmp_path / "snaps" / "game" / "s.zip", {f"snap/home/{ALLOWED}": b"new"})
-    (home / ALLOWED).mkdir(parents=True)  # a folder where the file should go: never replaced
-    skipped: list[str] = []
-    count, _ = save_sync.restore_snapshot_safely(snap, tmp_path / "pfx", "Game", dest_root=tmp_path / "snaps",
-                                                 skipped=skipped)
-    assert (count, skipped) == (0, [ALLOWED])
-    assert (home / ALLOWED).is_dir()
+    assert restored == 1
+    assert skipped == [ALLOWED]
+    assert list(home.rglob("*")) == []
 
 
 def _cloud_import(tmp_path: Path) -> tuple[Path, Path]:
@@ -222,40 +192,7 @@ def test_steam_cloud_restore_refused_while_steam_runs(tmp_path: Path) -> None:
     restore.assert_called_once()
 
 
-@pytest.mark.parametrize(
-    "parts",
-    [
-        (".local", "share", "gnome-shell", "extensions", "x@y", "extension.js"),
-        (".config", "openbox", "autostart"),
-        (".config", "lxsession", "LXDE", "autostart"),
-        (".config", "awesome", "rc.lua"),
-        (".config", "qtile", "config.py"),
-        (".config", "niri", "config.kdl"),
-        (".config", "Game", "run.py"),
-    ],
-)
-def test_home_blocks_session_code(parts: tuple[str, ...]) -> None:
-    assert not save_sync.home_entry_allowed(parts)
-
-
-@pytest.mark.parametrize(
-    "parts",
-    [
-        (".local", "share", "MyGame", "save1.dat"),
-        (".config", "MyGame", "settings.ini"),
-        (".renpy", "Game", "persistent"),
-    ],
-)
-def test_home_still_allows_saves(parts: tuple[str, ...]) -> None:
-    assert save_sync.home_entry_allowed(parts)
-
-
-def test_home_blocked_roots_and_zip_total_size_guard(tmp_path: Path) -> None:
-    assert not save_sync.home_entry_allowed((".local", "share", "vulkan", "implicit_layer.d", "x.json"))
-    assert not save_sync.home_entry_allowed((".local", "share", "deckinstall", "library.json"))
-    assert not save_sync.home_entry_allowed((".config", "deckinstall", "state.json"))
-    assert save_sync.home_entry_allowed((".local", "share", "CoolGame", "save1.sav"))
-
+def test_zip_total_size_guard(tmp_path: Path) -> None:
     # Craft zip metadata exceeding _RESTORE_MAX_TOTAL_BYTES without writing huge payload.
     zpath = tmp_path / "big.zip"
     with zipfile.ZipFile(zpath, "w") as zf:
@@ -276,22 +213,6 @@ def test_home_blocked_roots_and_zip_total_size_guard(tmp_path: Path) -> None:
         pytest.raises(RuntimeError, match="maximum uncompressed size"),
     ):
         save_sync._restore_saves_archive(zpath, tmp_path / "pfx", None)
-
-
-def test_c08_newly_blocked_home_execution_roots() -> None:
-    newly_blocked = (
-        ".local/share/bash-completion/completions/git",
-        ".local/share/konsole/Evil.profile",
-        ".config/autostart-scripts/run.txt",
-        ".config/gdb/gdbinit",
-        ".config/tmux/tmux.conf",
-        ".config/direnv/direnvrc",
-        ".config/hypr/hyprland.conf",
-        ".config/cargo/config.toml",
-        ".config/npm/npmrc",
-    )
-    for rel in newly_blocked:
-        assert not save_sync.home_entry_allowed(tuple(rel.split("/"))), rel
 
 
 def test_a37_restore_job_invalidates_process_cache_and_checks_running_wine_game(tmp_path: Path) -> None:

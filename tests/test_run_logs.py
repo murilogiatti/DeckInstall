@@ -14,7 +14,7 @@ from deckinstall.manifest import MANIFEST_V2, decode_path
 
 
 def _install(
-    tmp_path: Path, name: str, runner_body: str = "exit 0\n", hooks: tuple[str, str] = ("", ""),
+    tmp_path: Path, name: str, runner_body: str = "exit 0\n",
 ) -> standalone.StandaloneGame:
     src = tmp_path / "Downloads" / name
     src.mkdir(parents=True)
@@ -24,8 +24,7 @@ def _install(
         fake_umu_run(tmp_path, runner_body),
         mock.patch.object(standalone, "resolve_game_icon", return_value=None),
     ):
-        game = standalone.install_standalone_game(name, exe, src)
-        return standalone.set_launch_hooks(game, *hooks) if any(hooks) else game
+        return standalone.install_standalone_game(name, exe, src)
 
 
 def test_windows_runs_are_logged_rotated_and_recorded(tmp_path: Path) -> None:
@@ -83,26 +82,3 @@ def test_old_launcher_is_rewritten_once_and_foreign_one_kept(tmp_path: Path) -> 
     script.write_text("#!/bin/sh\nexec wine Game.exe\n", encoding="utf-8")  # the user's own launcher
     assert standalone.refresh_launcher_if_outdated(game) is False
     assert script.read_text(encoding="utf-8") == "#!/bin/sh\nexec wine Game.exe\n"
-
-
-def test_before_and_after_commands_run_around_the_game(tmp_path: Path) -> None:
-    marker = tmp_path / "order.txt"
-    game = _install(
-        tmp_path, "Hook Game", f"echo game >> {marker}\necho game-ran\nexit 4\n",
-        hooks=(f"echo before >> {marker}; false", f"echo after >> {marker}"),
-    )
-    done = subprocess.run(["bash", str(game.launch_script)], capture_output=True, timeout=30)
-    assert done.returncode == 4  # the game's exit code, not the hook's
-    assert marker.read_text(encoding="utf-8").split() == ["before", "game", "after"]
-    log = standalone.game_run_logs(game)[0].read_text(encoding="utf-8")
-    assert "the command before the game failed" in log and "game-ran" in log
-    data = json.loads((game.game_dir / MANIFEST_V2).read_text(encoding="utf-8"))
-    assert data["runtime"]["hooks"] == {"pre": f"echo before >> {marker}; false", "post": f"echo after >> {marker}"}
-    standalone.set_launch_hooks(game, "", "")
-    assert "the command before the game failed" not in game.launch_script.read_text(encoding="utf-8")
-    try:
-        standalone.set_launch_hooks(game, "a\nb", "")
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("multi-line command accepted")
