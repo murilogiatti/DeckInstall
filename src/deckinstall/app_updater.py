@@ -32,13 +32,11 @@ GITHUB_RELEASE_DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/dow
 RELEASE_SIGNING_PUBLIC_KEY = (
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICzxaLnAqYnH2TJe2bgkF3G5f4dcXa/Vv1W4XvGGmIrF deckinstall-release"
 )
-MANIFEST_REQUIRED_SINCE = (0, 48, 0)
 _SIGNER_IDENTITY = "release"
 _SIGNER_NAMESPACE = "deckinstall-release"
 _VERIFY_TIMEOUT_SECONDS = 15
 
 _CHUNK_SIZE = 65536
-_MAX_CHECKSUM_BYTES = 512 * 1024
 _MAX_RELEASE_MANIFEST_BYTES = 512 * 1024
 _MAX_SIGNATURE_BYTES = 64 * 1024
 _MAX_APPIMAGE_BYTES = 512 * 1024 * 1024  # 512 MiB hard cap on downloaded AppImage stream
@@ -279,39 +277,6 @@ def _verify_release_signature(payload: bytes, sig_bytes: bytes) -> str:
     return "" if proc.returncode == 0 else "bad_signature"
 
 
-def _parse_sha256sums(sums_bytes: bytes, name: str) -> str:
-    """Extract the unique SHA-256 hex digest for name from verified SHA256SUMS bytes."""
-    try:
-        text = sums_bytes.decode("utf-8")
-    except UnicodeDecodeError:
-        return ""
-    matches = set()
-    for line in text.splitlines():
-        fields = line.split(maxsplit=1)
-        if len(fields) == 2 and fields[1].removeprefix("*") == name and _SHA256_HEX_RE.fullmatch(fields[0]):
-            matches.add(fields[0].lower())
-    return next(iter(matches)) if len(matches) == 1 else ""
-
-
-def _resolve_signed_checksum(
-    assets: list[dict], name: str, headers: dict[str, str], timeout: float,
-) -> tuple[str, str]:
-    """Fetch and verify SHA256SUMS + SHA256SUMS.sig, returning (sha256, cannot_update_reason)."""
-    sums_bytes = _download_small_asset(assets, "SHA256SUMS", headers, timeout, _MAX_CHECKSUM_BYTES)
-    if sums_bytes is None:
-        return "", "no_checksum"
-    sig_bytes = _download_small_asset(assets, "SHA256SUMS.sig", headers, timeout, _MAX_SIGNATURE_BYTES)
-    if sig_bytes is None:
-        return "", "no_signature"
-    verify_err = _verify_release_signature(sums_bytes, sig_bytes)
-    if verify_err:
-        return "", verify_err
-    sha256 = _parse_sha256sums(sums_bytes, name)
-    if not sha256:
-        return "", "no_checksum"
-    return sha256, ""
-
-
 def _verify_release_manifest(info: AppUpdateInfo, payload: bytes, signature: bytes, actual_sha256: str) -> None:
     verify_err = _verify_release_signature(payload, signature)
     if verify_err == "no_verifier":
@@ -406,10 +371,7 @@ def check_app_update(
     elif has_update and not download_url:
         can_self_update = False
         cannot_update_reason = "no_asset"
-    elif has_update and (
-        current_semver >= MANIFEST_REQUIRED_SINCE
-        or any(a.get("name") in ("release.json", "release.json.sig") for a in assets)
-    ):
+    elif has_update:
         payload = _download_small_asset(assets, "release.json", headers, timeout, _MAX_RELEASE_MANIFEST_BYTES)
         signature = _download_small_asset(assets, "release.json.sig", headers, timeout, _MAX_SIGNATURE_BYTES)
         cannot_update_reason = "no_release_manifest"
@@ -422,19 +384,6 @@ def check_app_update(
                 release_manifest = (payload, signature)
                 cannot_update_reason = ""
         can_self_update = release_manifest is not None
-    elif has_update:
-        expected_sha256, cannot_update_reason = _resolve_signed_checksum(assets, asset_name, headers, timeout)
-        if expected_sha256 and asset is not None:
-            try:
-                api_digest = _extract_sha256(asset)
-            except ValueError:
-                expected_sha256 = ""
-                cannot_update_reason = "bad_signature"
-            else:
-                if api_digest and api_digest != expected_sha256:
-                    expected_sha256 = ""
-                    cannot_update_reason = "bad_signature"
-        can_self_update = bool(expected_sha256) and not cannot_update_reason
     else:
         can_self_update = False
         cannot_update_reason = ""
@@ -468,11 +417,9 @@ def download_and_replace_appimage(
     """Download the new AppImage, verify its SHA-256, and atomically replace the current one."""
     if not info.can_self_update or not info.download_url or info.appimage_path is None:
         raise ValueError("Self-update is not available for the provided AppUpdateInfo.")
-    if info.release_manifest is None:
-        if parse_semver(__version__) >= MANIFEST_REQUIRED_SINCE:
-            raise RuntimeError(tr("updates.reason_no_release_manifest"))
-        if not info.expected_sha256:
-            raise RuntimeError("Missing expected SHA-256 digest")
+    release_manifest = info.release_manifest
+    if release_manifest is None:
+        raise RuntimeError(tr("updates.reason_no_release_manifest"))
     if info.expected_sha256 and not _SHA256_HEX_RE.match(info.expected_sha256):
         raise RuntimeError("Invalid expected SHA-256 digest")
     download_url = _validate_release_asset_url(info.download_url)
@@ -481,13 +428,14 @@ def download_and_replace_appimage(
     if target_path != get_running_appimage():
         raise RuntimeError("The update target is not the running DeckInstall AppImage")
     with file_lock(target_path.with_name(f".{target_path.name}.update.lock")):
-        return _replace_appimage(info, target_path, download_url, progress_cb, cancel_cb)
+        return _replace_appimage(info, target_path, download_url, release_manifest, progress_cb, cancel_cb)
 
 
 def _replace_appimage(
     info: AppUpdateInfo,
     target_path: Path,
     download_url: str,
+    release_manifest: tuple[bytes, bytes],
     progress_cb: Callable[[int], None] | None,
     cancel_cb: Callable[[], bool] | None = None,
 ) -> Path:
@@ -541,11 +489,7 @@ def _replace_appimage(
             progress_cb(100)
 
         actual_sha256 = hasher.hexdigest()
-        if info.release_manifest is None and actual_sha256 != info.expected_sha256.lower():
-            raise RuntimeError("SHA256 mismatch")
-
-        if info.release_manifest is not None:
-            _verify_release_manifest(info, *info.release_manifest, actual_sha256)
+        _verify_release_manifest(info, *release_manifest, actual_sha256)
 
         current = target_path.lstat()
         if (
