@@ -11,6 +11,7 @@ from unittest import mock
 from unittest.mock import Mock
 
 import pytest
+from launcher_fixtures import run_plan_text
 
 from deckinstall import optiscaler, standalone
 from deckinstall import optiscaler as opti
@@ -239,7 +240,7 @@ def test_bulk_install_and_remove(tmp_path: Path) -> None:
     games = {g.name: g for g in standalone.list_standalone_games()}
     assert "dxgi=n,b" in games["Alpha"].winedlloverrides
     assert "winmm=n,b" in games["Beta"].winedlloverrides
-    assert "winmm=n,b" in games["Beta"].launch_script.read_text(encoding="utf-8")
+    assert "winmm=n,b" in run_plan_text(games["Beta"])
 
     out = _run(list(games.values()), True)
     assert [o.status for o in out] == ["removed", "removed"]

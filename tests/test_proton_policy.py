@@ -34,10 +34,7 @@ def _install(tmp_path: Path, name: str, proton: str = "") -> standalone.Standalo
 
 
 def _protonpath(game: standalone.StandaloneGame) -> str:
-    for line in game.launch_script.read_text(encoding="utf-8").splitlines():
-        if line.startswith("export PROTONPATH="):
-            return line.split("=", 1)[1].strip("'")
-    return ""
+    return standalone._resolve_proton_path(game.proton_name)
 
 
 def test_default_game_uses_newest_and_moves_on_update(tmp_path: Path) -> None:
@@ -132,8 +129,7 @@ def test_legacy_default_launcher_moves_from_ge_to_umu_proton(tmp_path: Path) -> 
     game = _install(tmp_path, "Alpha")
     pinned = _install(tmp_path, "Beta", proton="GE-Proton11-14")
     assert _protonpath(game) == "UMU-Proton"
-    script = game.launch_script.read_text(encoding="utf-8")
-    game.launch_script.write_text(script.replace("PROTONPATH=UMU-Proton", f"PROTONPATH={ge}"), encoding="utf-8")
+    game.launch_script.write_text(f"export PROTONPATH={ge}\n", encoding="utf-8")
 
     umu = _proton("UMU-Proton-11.0-2e-x86_64")
     older = _proton("UMU-Proton-10.0-4")

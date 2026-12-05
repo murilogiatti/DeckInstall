@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from launcher_fixtures import run_plan_text
 
 from deckinstall import fsutil, library, manifest, relocate, standalone, steam_vdf
 from deckinstall.manifest import MANIFEST_V2, encode_path
@@ -87,7 +88,7 @@ def test_move_updates_everything(tmp_path: Path, disk: library.Library) -> None:
     assert again.prefix_dir == moved.prefix_dir and again.cache_dir == moved.cache_dir
     assert again.exe_path == moved.game_dir / "Game.exe"
     assert (moved.game_dir / MANIFEST_V2).is_file()
-    script = again.launch_script.read_text(encoding="utf-8")
+    script = run_plan_text(again)
     assert str(moved.game_dir) in script and str(old_dir) not in script
     assert str(moved.game_dir) in again.desktop_file.read_text(encoding="utf-8")
     data = library.read_library_file(disk.root)

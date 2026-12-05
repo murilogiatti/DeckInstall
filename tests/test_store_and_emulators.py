@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from launcher_fixtures import run_plan_text
 
 from deckinstall import runtime_manager, scanner, standalone
 from deckinstall.manifest import MANIFEST_V2
@@ -64,7 +65,7 @@ def test_install_applies_onlinefix_overrides(tmp_path: Path) -> None:
         game = standalone.install_standalone_game("Game", exe, exe.parent, winedlloverrides="dxgi=n,b")
     # Wine DLL names are case-insensitive; the override helper stores them in lower case.
     assert "onlinefix64=n" in game.winedlloverrides.lower() and "dxgi=n,b" in game.winedlloverrides
-    assert "onlinefix64=n" in game.launch_script.read_text(encoding="utf-8").lower()
+    assert "onlinefix64=n" in run_plan_text(game).lower()
     data = json.loads((game.game_dir / MANIFEST_V2).read_text(encoding="utf-8"))
     assert data["runtime"]["emulator"] == "onlinefix"
     reloaded = standalone._load_manifest(game.game_dir / MANIFEST_V2)
@@ -82,7 +83,7 @@ def test_gog_game_gets_store_gog_and_gameid(tmp_path: Path) -> None:
 
     with mock.patch.object(standalone, "resolve_game_icon", return_value=None):
         game = standalone.install_standalone_game("Age of Wonders", exe, src)
-    script = game.launch_script.read_text(encoding="utf-8")
+    script = run_plan_text(game)
     assert "export GAMEID=umu-61500" in script
     assert "export STORE=gog" in script
     data = json.loads((game.game_dir / MANIFEST_V2).read_text(encoding="utf-8"))
@@ -90,7 +91,7 @@ def test_gog_game_gets_store_gog_and_gameid(tmp_path: Path) -> None:
 
     # Rewriting the launcher later (e.g. new launch options) keeps STORE/GAMEID.
     standalone.update_standalone_launch_options(game.game_dir, launch_options="gamemoderun %command%")
-    assert "export STORE=gog" in game.launch_script.read_text(encoding="utf-8")
+    assert "export STORE=gog" in run_plan_text(game)
 
 
 def test_codename_lookup_needs_matching_store(tmp_path: Path) -> None:

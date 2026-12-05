@@ -12,6 +12,7 @@ from unittest import mock
 
 import pytest
 from conftest import pe_exe_bytes
+from launcher_fixtures import run_plan_text
 
 from deckinstall import extractor, scanner, standalone
 from deckinstall.manifest import MANIFEST_V2
@@ -107,7 +108,7 @@ def test_switch_exe_in_one_step(tmp_path: Path) -> None:
     data = json.loads((game.game_dir / MANIFEST_V2).read_text(encoding="utf-8"))
     assert data["game"]["exe"] == "Binaries/Win64/Game-Win64-Shipping.exe"
     assert data["id"] == game.uid
-    assert "Game-Win64-Shipping.exe" in game.launch_script.read_text(encoding="utf-8")
+    assert "Game-Win64-Shipping.exe" in run_plan_text(game)
 
 
 def test_switch_exe_rejects_outside_and_cross_platform(tmp_path: Path) -> None:

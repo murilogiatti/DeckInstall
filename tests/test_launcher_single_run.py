@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import os
 import signal
-import subprocess
 from pathlib import Path
 from unittest import mock
 
 import pytest
 from launcher_fixtures import PE, fake_umu_run
 
-from deckinstall import fsutil, standalone
+from deckinstall import fsutil, game_runner, standalone
 
 # A fake systemd-inhibit for each case. "works" behaves like the real one: options, then runs the command.
 FAKE_INHIBIT = {
@@ -59,30 +58,35 @@ def _run(game: standalone.StandaloneGame, tmp_path: Path, case: str, **env: str)
         fake.chmod(0o755)
     counter = tmp_path / f"count-{case}-{env.get('GAME_RC', '')}{env.get('GAME_SIG', '')}"
     counter.unlink(missing_ok=True)
-    # "absent": PATH without any systemd-inhibit (only the basic tools the launcher needs)
+    # "absent": PATH without any systemd-inhibit (only the basic tools the runner/fake umu-run needs)
     tools = tmp_path / "tools"
     if not tools.exists():
         tools.mkdir()
-        for name in ("bash", "sh", "mktemp", "rm", "tr", "date", "mkdir", "chmod", "touch", "find", "cat", "mv",
-                     "ls", "printf", "kill", "dirname", "basename", "env", "tee", "head", "sed", "stat", "sleep", "tail"):
+        for name in ("bash", "sh", "rm", "tr", "head", "sleep"):
             for base in ("/usr/bin", "/bin"):
                 if (Path(base) / name).exists():
                     (tools / name).symlink_to(Path(base) / name)
                     break
+    umu_dir = game.exe_path.parent.parent.parent  # keep fake umu-run from _install if in tmp_path
+    del umu_dir
     runtime = tmp_path / "runtime"
     runtime.mkdir(exist_ok=True)
-    proc = subprocess.run(
-        ["bash", str(game.launch_script)],
-        env={
-            "PATH": f"{bin_dir}:{tools}", "HOME": str(tmp_path), "XDG_RUNTIME_DIR": str(runtime),
-            "COUNTER": str(counter), **env,
+    with mock.patch.dict(
+        os.environ,
+        {
+            "PATH": f"{tmp_path}:{bin_dir}:{tools}",
+            "HOME": str(tmp_path),
+            "XDG_RUNTIME_DIR": str(runtime),
+            "COUNTER": str(counter),
+            **env,
         },
-        capture_output=True, text=True, timeout=60,
-    )
+        clear=True,
+    ):
+        rc = game_runner.run_game(game.uid)
     runs = len(counter.read_text().splitlines()) if counter.exists() else 0
     assert not list(runtime.glob("deckinstall-run.*")), "marker files are cleaned up"
     log = standalone.game_run_logs(game)[0].read_text(encoding="utf-8")
-    return proc.returncode, runs, log
+    return rc, runs, log
 
 
 @pytest.mark.parametrize("case", ["absent", "works", "refused", "no_bus"])
@@ -214,26 +218,25 @@ def test_uninstall_also_removes_the_kept_previous_launcher(tmp_path: Path) -> No
 
 
 def test_launcher_exits_even_when_a_helper_keeps_the_log_pipe_open(tmp_path: Path) -> None:
-    """wineserver and friends may outlive the game with its stdout: launch.sh must not wait for them."""
+    """wineserver and friends may outlive the game with its stdout: runner must not wait for them."""
     import time as _time
 
-    game = _install(tmp_path, "Helper", 'echo run >> "$COUNTER"\n(sleep 30; echo late) &\nexit 3\n')
+    game = _install(tmp_path, "Helper", 'echo run >> "$COUNTER"\n(sleep 5; echo late) &\nexit 3\n')
     counter = tmp_path / "count-helper"
     runtime = tmp_path / "runtime-helper"
     runtime.mkdir()
     t0 = _time.monotonic()
-    proc = subprocess.Popen(
-        ["bash", str(game.launch_script)],
-        env={"PATH": os.defpath, "HOME": str(tmp_path), "XDG_RUNTIME_DIR": str(runtime), "COUNTER": str(counter)},
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
-    )
-    try:
-        rc = proc.wait(timeout=15)  # used to block until the helper ended
-    finally:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)  # the helper
-        except ProcessLookupError:
-            pass
-    assert rc == 3 and _time.monotonic() - t0 < 15
+    with mock.patch.dict(
+        os.environ,
+        {
+            "PATH": f"{tmp_path}:{os.defpath}",
+            "HOME": str(tmp_path),
+            "XDG_RUNTIME_DIR": str(runtime),
+            "COUNTER": str(counter),
+        },
+        clear=True,
+    ):
+        rc = game_runner.run_game(game.uid)
+    assert rc == 3 and _time.monotonic() - t0 < 4.5
     assert len(counter.read_text().splitlines()) == 1
     assert "exit code 3" in standalone.game_run_logs(game)[0].read_text(encoding="utf-8")
