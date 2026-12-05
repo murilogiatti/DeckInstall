@@ -5,6 +5,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import (
+    QEvent,
+    QObject,
+    QPoint,
     Qt,
     QTimer,
 )
@@ -25,6 +28,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -758,8 +762,37 @@ def build_library_page(win: MainWindow) -> QWidget:
     all_layout.addLayout(all_grid)
     my_lib_layout.addWidget(lib_card, 1)
     my_lib_layout.addWidget(all_card)
+    win.library_card = lib_card
     layout.addWidget(my_lib_page, 1)
     return page
+
+
+class _FillViewport(QObject):
+    """Keep `card` as tall as the visible part of its scroll area, so its stretchy list gets the screen
+    (on a 1280x800 Deck the Games card fills the view; the "All games at once" card sits below the fold)."""
+
+    def __init__(self, area: QScrollArea, card: QWidget) -> None:
+        super().__init__(area)
+        self._area = area
+        self._card = card
+        area.viewport().installEventFilter(self)
+
+    def refit(self) -> None:
+        page = self._area.widget()
+        if page is None:
+            return
+        top = self._card.mapTo(page, QPoint(0, 0)).y()
+        self._card.setMinimumHeight(max(0, self._area.viewport().height() - top - 4))
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Resize:
+            self.refit()
+            QTimer.singleShot(0, self.refit)  # again once the layout has placed the card
+        return False
+
+
+def fit_card_to_viewport(area: QScrollArea, card: QWidget) -> None:
+    area._fill_viewport = _FillViewport(area, card)  # type: ignore[attr-defined]
 
 
 def action_button(action: QAction, object_name: str = "") -> QPushButton:

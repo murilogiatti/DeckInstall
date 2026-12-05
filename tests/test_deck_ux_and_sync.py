@@ -460,3 +460,35 @@ def test_tech_walk_does_not_stat_code_folder_names_per_game(tmp_path: Path, monk
     gameinfo._cache.clear()
     gameinfo.detect_game_tech(exe, game)
     assert not {"bin64", "BIN64", "Bin64", "wingdk", "WINGDK"} & set(probed)
+
+
+def test_library_list_uses_the_screen_at_1280x800(tmp_path: Path, monkeypatch) -> None:
+    # At the Deck's 1280x800 the Games card fills the view: the list shows many rows and Play stays visible.
+    app = QApplication.instance() or QApplication([])
+    win = _make_offscreen_window(tmp_path, monkeypatch)
+    try:
+        win.resize(1280, 800)
+        win.nav_tabs.setCurrentIndex(ui.NAV_PAGES.index(ui.PAGE_LIBRARY))
+        win.shortcuts_list.setRowCount(30)
+        for r in range(30):
+            win.shortcuts_list.setItem(r, 0, QTableWidgetItem(f"Game {r}"))
+        win.shortcuts_list.setCurrentCell(0, 0)
+        win._filter_library_list()
+        win._update_library_action_states()
+        win.show()
+        for _ in range(5):
+            app.processEvents()
+        rows = win.shortcuts_list.viewport().height() // win.shortcuts_list.verticalHeader().defaultSectionSize()
+        assert rows >= 7, f"only {rows} rows visible"
+        area = win.stack.currentWidget()
+        assert isinstance(area, QScrollArea)
+        # The Games card reaches the bottom of the view whatever sits below it (in the full app the
+        # "All games at once" card used to squeeze the list to ~5 rows).
+        card_bottom = win.library_card.mapTo(area.viewport(), QPoint(0, win.library_card.height())).y()
+        assert card_bottom >= area.viewport().height() - 8, (card_bottom, area.viewport().height())
+        bottom = win.btn_play_game.mapTo(area.viewport(), QPoint(0, win.btn_play_game.height() - 1)).y()
+        assert bottom <= area.viewport().height()
+    finally:
+        win._closing_pending = True
+        win.close()
+        app.processEvents()

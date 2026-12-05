@@ -734,7 +734,7 @@ def shoot_lan_client(out: Path) -> None:
     _patch_discovery([peer])
     open_lan_sync_dialog(win)
     dlg = _dialog(tr("lan_sync.title"))
-    peers = dlg.findChild(QListWidget)
+    peers = dlg.findChild(QListWidget, "lan_peers")  # the dialog also has failure lists
     wait_for(lambda: peers.count() > 0 and peers.item(0).data(256) is not None, 60, "peer list")
     peers.setCurrentRow(0)
     code_box = [e for e in dlg.findChildren(QLineEdit) if e.placeholderText() == "123-456"][0]

@@ -302,6 +302,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     c_top.addWidget(btn_scan)
 
     peers_list = QListWidget()
+    peers_list.setObjectName("lan_peers")
+    peers_list.setAccessibleName(tr("lan_sync.card_connect"))
     peers_list.setMaximumHeight(100)
     peers_list.setWordWrap(True)
     peers_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)

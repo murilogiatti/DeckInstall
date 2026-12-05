@@ -331,6 +331,7 @@ class MainWindow(QMainWindow):
     lbl_shortcuts_note: QLabel
     lbl_vdf_queue: QLabel
     lbl_library_details: QLabel
+    library_card: QWidget
     library_loading_state: QWidget
     library_search_input: QLineEdit
     preview_label: QLabel
@@ -796,7 +797,11 @@ class MainWindow(QMainWindow):
         right_layout.addWidget(self.message_bar)
         self.stack = QStackedWidget()
         self.stack.addWidget(_wrap_scroll(self._build_extract_page()))  # PAGE_INSTALL
-        self.stack.addWidget(_wrap_scroll(self._build_library_page()))  # PAGE_LIBRARY
+        library_area = _wrap_scroll(self._build_library_page())
+        self.stack.addWidget(library_area)  # PAGE_LIBRARY
+        from .ui_pages import fit_card_to_viewport
+
+        fit_card_to_viewport(library_area, self.library_card)
         self.stack.addWidget(_wrap_scroll(self._build_saves_page()))  # PAGE_SAVES
         # Settings: one page, top to bottom: updates and components, preferences and system, cleanup.
         maint_section = self._build_maintenance_page()
@@ -2857,17 +2862,14 @@ class MainWindow(QMainWindow):
         play_txt = self._playtime_tooltip(*sel)
         if play_txt:
             parts.append(play_txt)
-        meta = " · ".join(
-            txt
-            for col in (3, 4)
-            if (it := self.shortcuts_list.item(row, col)) is not None
-            and (txt := it.text().strip())
-            and txt != "-"
-        )
-        if meta:
-            parts.append(meta)
+        for col in (3, 4):  # Graphics and Engine (hidden columns): name each value, "Other" alone means nothing
+            it = self.shortcuts_list.item(row, col)
+            txt = it.text().strip() if it is not None else ""
+            if txt and txt != "-":
+                head = self.shortcuts_list.horizontalHeaderItem(col)
+                parts.append(f"{head.text()}: {txt}" if head is not None and head.text() else txt)
         exe_item = self.shortcuts_list.item(row, 6)
-        if exe_item is not None and (exe_txt := exe_item.text().strip()):
+        if exe_item is not None and (exe_txt := exe_item.text().strip().strip('"')):
             parts.append(exe_txt)
         if parts:
             lbl.setText(" · ".join(parts))

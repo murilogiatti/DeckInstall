@@ -206,6 +206,8 @@ def test_app_update_download_cancel_deletes_partial_tmp(tmp_path: Path, monkeypa
         appimage_path=target,
         can_self_update=True,
         cannot_update_reason="",
+        # From 0.48.0 a release must carry a signed manifest; the cancel happens before it is checked.
+        release_manifest=(b"{}", b"sig"),
     )
     cancel_flag = False
 
