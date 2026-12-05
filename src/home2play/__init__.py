@@ -1,4 +1,4 @@
 """home2play package."""
 
-__version__ = "0.51.1"
+__version__ = "0.52.0"
 __app_name__ = "home2play"
