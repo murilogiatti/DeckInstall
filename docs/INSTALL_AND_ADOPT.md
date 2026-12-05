@@ -13,10 +13,13 @@ If you just want the short version, see step 3 of [Getting started](GETTING_STAR
 
 ### Step 1: pick the source
 
-DeckInstall scans for games on its own after the Library finishes loading. It looks through your home folder and through mounted filesystems listed in `/proc/self/mountinfo`, such as microSD cards and USB disks. It skips hidden folders, prefixes, caches and `node_modules`. Scanning has per-disk and total time limits; if a scan hits a limit, results are marked as partial, and games whose analysis did not finish remain visible in the list.
+DeckInstall scans for games on its own after the Library finishes loading, but only in the folders listed in **Scan Folders…**. By default that's your Downloads folder (the one your desktop sets, whatever its name in your language) and `~/Games`, if they exist. Each folder can hold game folders, or be a game folder itself. Scanning skips hidden folders, prefixes and caches, and has time limits; if a scan hits a limit, results are marked as partial.
 
-- Only Windows games show up. DeckInstall spots them by their graphics API imports or a known engine. Tick **Also show other programs found** to see other Windows programs and installers too.
-- Click **Scan Folders…** to add your own folders (**Add Folder…**), remove one (**Remove**) or bring the defaults back (**Restore Defaults**). Changes are saved as you make them, and DeckInstall rescans the list once when you close the dialog, so adding several folders stays quick.
+- Only Windows games show up. A store marker (GOG, Epic, Steam, itch) makes a folder a game right away; otherwise DeckInstall looks for graphics API imports or a known engine. The **Why** column shows the reason. Tick **Also show other programs found** to see other Windows programs and installers too.
+- If DeckInstall gets one wrong, select it and click **Not a game** (or **Is a game** among the other programs), or **Ignore this folder** to hide it. DeckInstall remembers the choice, even if the disk mounts somewhere else, and you can undo it under **Decisions** in **Scan Folders…**.
+- MicroSD cards and USB disks are not searched on their own. **Scan Folders…** lists them under **Connected drives**; click **Add** to search one. When a new disk is connected, DeckInstall tells you once.
+- Click **Scan Folders…** to add your own folders (**Add Folder…**), remove one (**Remove**) or bring the defaults back (**Restore Defaults**). Changes are saved as you make them, and DeckInstall rescans the list once when you close the dialog.
+- Updating from 0.48 or earlier: the first scan looks through your home folder one last time and adds the folders where it finds games, plus the folders your installed games came from.
 
 ![The Scan Folders dialog](screenshots/scan_folders.png)
 

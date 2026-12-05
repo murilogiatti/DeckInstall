@@ -103,7 +103,7 @@ def open_scan_folders_dialog(win: MainWindow) -> None:
     """Open a dialog to enable/disable default scan roots and manage custom folders."""
     dlg = QDialog(_dialog_parent(win))
     dlg.setWindowTitle(tr("scan_folders.title"))
-    dlg.resize(560, 420)
+    dlg.resize(680, 620)  # folders, connected drives and decisions without scrolling on 1280x800
     lay = QVBoxLayout(dlg)
 
     sub = QLabel(tr("scan_folders.subtitle"))

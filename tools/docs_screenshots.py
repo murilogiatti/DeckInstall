@@ -338,13 +338,13 @@ def _tidy_paths(widget) -> list:  # type: ignore[no-untyped-def, type-arg]
                     undo.append(lambda i=item, c=c, t=text: i.setText(c, t))
             it += 1
     for table in widget.findChildren(QTableWidget):
-        for r in range(table.rowCount()):
-            for c in range(table.columnCount()):
-                item = table.item(r, c)
-                if item is not None and fake in item.text():
-                    text = item.text()
-                    item.setText(text.replace(fake, shown))
-                    undo.append(lambda it=item, t=text: it.setText(t))
+        # Collect first: in a sorted table, renaming one item moves its row and the loop would skip one.
+        items = [table.item(r, c) for r in range(table.rowCount()) for c in range(table.columnCount())]
+        for item in items:
+            if item is not None and fake in item.text():
+                text = item.text()
+                item.setText(text.replace(fake, shown))
+                undo.append(lambda it=item, t=text: it.setText(t))
     return undo
 
 
@@ -502,7 +502,18 @@ def shoot_extras(app, win, out: Path) -> None:  # type: ignore[no-untyped-def]
     win.chk_keep_in_place.setChecked(False)  # the usual case: copy into the library
     pump(1.0)
     grab(_card(win, tr("install.run_title")), out / "install_step3.png")
-    _shoot_dialog(lambda: open_scan_folders_dialog(win), out / "scan_folders.png")
+    # Show the 0.49 sections too: a connected disk offered as a suggestion and one remembered decision.
+    from unittest import mock
+
+    from deckinstall.fsutil import folder_key
+
+    tools = Path(os.environ["HOME"]) / "Downloads" / "Driver Tools"
+    tools.mkdir(parents=True, exist_ok=True)
+    win._set_scan_decision(folder_key(tools), "not_game", tools)
+    disk = [Path("/run/media/alex/GAMES")]
+    with mock.patch("deckinstall.ui_dialogs.configure_game_dialog.mounted_disks", return_value=disk):
+        _shoot_dialog(lambda: open_scan_folders_dialog(win), out / "scan_folders.png")
+    win._set_scan_decision(folder_key(tools), None)
     _shoot_dialog(win._open_adopt_wizard, out / "adopt_games.png", (1000, 560), _tick_all)
     win._show_page(ui.PAGE_SETTINGS)
     win.btn_maint_scan.click()

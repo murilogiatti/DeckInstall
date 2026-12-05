@@ -43,7 +43,7 @@ Open the **Install game** tab. It has three steps.
 
 1. Pick the source. This can be a game folder you already extracted or a Windows `setup.exe` or `.msi` installer (Inno Setup, NSIS, GOG offline installer, FitGirl or DODI repack). Click it in the list, click **Browse…**, or drag it onto the page.
    - Extract `.zip`, `.rar` and `.7z` archives with your file manager first.
-   - DeckInstall looks for games in your home folder and on mounted disks. Use **Scan Folders…** to change where it looks. The list refreshes once when you close that dialog.
+   - DeckInstall looks for games in your Downloads folder, `~/Games` and the folders you add in **Scan Folders…**, where you can also add a microSD card or USB disk. The list refreshes once when you close that dialog.
 2. Check the game. Make sure the name and executable are right. If DeckInstall picked the wrong `.exe`, click **Pick an executable…**.
 3. Choose where and how it runs. Pick the mode and the disk: your internal library (`~/DeckInstall`) or a mounted microSD card or USB disk (`<disk>/DeckInstall`). Then click **Install**.
    - On `exFAT` or `NTFS` disks, game files go on the external disk and the Wine prefix stays on internal Linux storage.
