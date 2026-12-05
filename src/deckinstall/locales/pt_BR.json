@@ -632,7 +632,7 @@
   "relocate.line_rename": "Mesmo disco: as pastas são renomeadas, nada é copiado.",
   "relocate.warn_prefix_stays": "O disco de destino não aceita prefixo Wine (exFAT/FAT/NTFS): o prefixo e o cache ficam no disco interno.",
   "relocate.warn_steam_shortcut": "Este jogo tem um atalho na Steam que continua apontando para o local antigo. Adicione-o à Steam de novo depois de mover.",
-  "relocate.block_missing_uid": "O manifesto do jogo não contém um ID de jogo válido.",
+  "relocate.block_missing_uid": "O registro deste jogo no DeckInstall está danificado (sem ID do jogo), então ele não pode ser movido.",
   "relocate.block_unavailable": "O disco de destino não está disponível.",
   "relocate.block_same_library": "O jogo já está nessa biblioteca.",
   "relocate.block_symlink": "O jogo ou o prefixo é um link simbólico; não será movido.",

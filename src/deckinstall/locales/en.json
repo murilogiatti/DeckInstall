@@ -632,7 +632,7 @@
   "relocate.line_rename": "Same disk: the folders are renamed, nothing is copied.",
   "relocate.warn_prefix_stays": "The target disk cannot hold a Wine prefix (exFAT/FAT/NTFS): the prefix and cache stay on the internal disk.",
   "relocate.warn_steam_shortcut": "This game has a Steam shortcut that still points to the old location. Add it to Steam again after the move.",
-  "relocate.block_missing_uid": "The game manifest is missing a valid game ID.",
+  "relocate.block_missing_uid": "This game's DeckInstall record is damaged (no game ID), so it can't be moved.",
   "relocate.block_unavailable": "The target disk is not available.",
   "relocate.block_same_library": "The game is already in that library.",
   "relocate.block_symlink": "The game or its prefix is a symbolic link; it will not be moved.",
