@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import stat
 import subprocess
 from pathlib import Path
 from unittest import mock
@@ -10,6 +11,7 @@ from unittest import mock
 from launcher_fixtures import PE, fake_umu_run
 
 from deckinstall import standalone
+from deckinstall.i18n import tr
 from deckinstall.manifest import MANIFEST_V2, decode_path
 
 
@@ -73,12 +75,98 @@ def test_windows_launcher_logs_and_keeps_args(tmp_path: Path) -> None:
 def test_old_launcher_is_rewritten_once_and_foreign_one_kept(tmp_path: Path) -> None:
     game = _install(tmp_path, "Old Game")
     script = game.launch_script
-    old = script.read_text(encoding="utf-8").replace(standalone._LAUNCHER_FORMAT_LINE + "\n", "")
+    old = script.read_text(encoding="utf-8").replace(
+        standalone._LAUNCHER_FORMAT_LINE, "# DeckInstall launcher format 7",
+    )
     script.write_text(old, encoding="utf-8")
     assert standalone.refresh_launcher_if_outdated(game) is True
-    assert standalone._LAUNCHER_FORMAT_LINE in script.read_text(encoding="utf-8")
+    assert "# DeckInstall launcher format 8" in script.read_text(encoding="utf-8")
     assert standalone.refresh_launcher_if_outdated(game) is False
 
     script.write_text("#!/bin/sh\nexec wine Game.exe\n", encoding="utf-8")  # the user's own launcher
     assert standalone.refresh_launcher_if_outdated(game) is False
     assert script.read_text(encoding="utf-8") == "#!/bin/sh\nexec wine Game.exe\n"
+
+
+def test_format_8_launcher_with_public_mode_is_regenerated(tmp_path: Path) -> None:
+    game = _install(tmp_path, "Public Launcher")
+    script = game.launch_script
+    script.chmod(0o755)
+    assert "# DeckInstall launcher format 8" in script.read_text()
+
+    assert standalone.refresh_launcher_if_outdated(game)
+    assert stat.S_IMODE(script.stat().st_mode) == 0o700
+    assert not standalone.refresh_launcher_if_outdated(game)
+
+
+def test_format_8_launcher_without_log_permissions_is_regenerated(tmp_path: Path) -> None:
+    game = _install(tmp_path, "Old Log Permissions")
+    script = game.launch_script
+    text = script.read_text().replace('  chmod 700 -- "$LOG_DIR"\n', "")
+    script.write_text(text)
+    script.chmod(0o700)
+
+    assert standalone.refresh_launcher_if_outdated(game)
+    assert 'chmod 700 -- "$LOG_DIR"' in script.read_text()
+    assert not standalone.refresh_launcher_if_outdated(game)
+
+
+def test_windows_launcher_makes_existing_logs_private_before_rotation(tmp_path: Path) -> None:
+    game = _install(tmp_path, "Existing Logs")
+    log_dir = standalone.game_log_dir(game)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_dir.chmod(0o755)
+    for name in ["run.log", "run.1.log", "run.old.log"]:
+        path = log_dir / name
+        path.write_text(name)
+        path.chmod(0o644)
+
+    subprocess.run(["bash", str(game.launch_script)], check=True, timeout=30)
+
+    assert stat.S_IMODE(game.launch_script.stat().st_mode) == 0o700
+    assert stat.S_IMODE(log_dir.stat().st_mode) == 0o700
+    for name, previous in [("run.1.log", "run.log"), ("run.2.log", "run.1.log"), ("run.old.log", "run.old.log")]:
+        path = log_dir / name
+        assert path.read_text() == previous
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE((log_dir / "run.log").stat().st_mode) == 0o600
+
+
+def test_windows_launcher_ignores_whitespace_only_dll_overrides(tmp_path: Path) -> None:
+    game = _install(tmp_path, "Whitespace Overrides")
+    standalone._write_launch_script(
+        game.launch_script, game.exe_path, game.prefix_dir, game.proton_name, "   ", "",
+        log_dir=standalone.game_log_dir(game),
+    )
+    script = game.launch_script.read_text()
+    assert "WINEDLLOVERRIDES=" not in script
+
+
+def test_windows_run_log_is_private_and_masks_launch_environment(tmp_path: Path) -> None:
+    body = """[ "$MY_TOKEN" = 'a log secret' ] &&
+[ "$PROTON_LOCAL_SHADER_CACHE" = 'custom-cache-value' ] &&
+[ "$WINEDLLOVERRIDES" = 'special-dll=n' ] || exit 9
+echo 'game received launch options'
+"""
+    game = _install(tmp_path, "Private Game", body)
+    with fake_umu_run(tmp_path, body):
+        standalone.update_standalone_launch_options(
+            game.game_dir,
+            launch_options="MY_TOKEN='a log secret' PROTON_LOCAL_SHADER_CACHE=custom-cache-value "
+                           "WINEDLLOVERRIDES=special-dll=n %command% -dx11",
+        )
+    subprocess.run(
+        ["bash", "-c", 'umask 000; exec bash "$1"', "bash", str(game.launch_script)], check=True, timeout=30,
+    )
+    log = standalone.game_log_dir(game) / "run.log"
+    assert stat.S_IMODE(log.stat().st_mode) == 0o600
+    text = log.read_text()
+    command = next(line for line in text.splitlines() if line.startswith("== DeckInstall: command: "))
+    for key in ["MY_TOKEN", "PROTON_LOCAL_SHADER_CACHE", "WINEDLLOVERRIDES"]:
+        assignment = f"{key}={tr('launcher.env_defined')}"
+        assert assignment in command
+        assert f"   {assignment}" in text.splitlines()
+    assert f"   WINEPREFIX={game.prefix_dir}" in text.splitlines()
+    for secret in ["a log secret", "custom-cache-value", "special-dll=n"]:
+        assert secret not in text
+    assert "-dx11" in command and "game received launch options" in text

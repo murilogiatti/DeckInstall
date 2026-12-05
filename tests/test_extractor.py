@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import shlex
 import subprocess
 import tarfile
 import tempfile
@@ -11,8 +12,11 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 from deckinstall import extractor
 from deckinstall.extractor import _is_non_game_helper_exe
+from deckinstall.i18n import tr
 
 
 def _completed(stdout: str = "", stderr: str = "", returncode: int = 0) -> subprocess.CompletedProcess[str]:
@@ -238,7 +242,7 @@ class TestExtractArchiveToDirStaging(unittest.TestCase):
 class TestPrecheckSizeAndEntryLimits(unittest.TestCase):
     """Tests for _MAX_ARCHIVE_ENTRIES, _MAX_ARCHIVE_FILE_BYTES, and _MAX_ARCHIVE_TOTAL_BYTES."""
 
-    def test_7z_rejects_entry_count_file_size_and_total_size(self) -> None:
+    def test_7z_rejects_file_size_and_total_size(self) -> None:
         with (
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.multiple(
@@ -251,20 +255,63 @@ class TestPrecheckSizeAndEntryLimits(unittest.TestCase):
             archive = Path(tmp) / "test.7z"
             archive.write_bytes(b"7z")
 
-            too_many = "----------\nPath = a.txt\nSize = 1\nPath = b.txt\nSize = 1\nPath = c.txt\nSize = 1\n"
-            with mock.patch.object(extractor.subprocess, "run", return_value=_completed(stdout=too_many)):
-                with self.assertRaisesRegex(RuntimeError, "maximum allowed entry count"):
-                    extractor._precheck_7z_archive("7z", archive)
+            listing = Path(tmp) / "fake-7z"
+            for output, error in [
+                ("----------\nPath = big.bin\nSize = 101\n", "maximum allowed size"),
+                ("----------\nPath = a.bin\nSize = 80\nPath = b.bin\nSize = 80\n", "maximum allowed total"),
+            ]:
+                listing.write_text(f"#!/bin/sh\nprintf %s {shlex.quote(output)}\n")
+                listing.chmod(0o755)
+                with self.assertRaisesRegex(RuntimeError, error):
+                    extractor._precheck_7z_archive(str(listing), archive)
 
-            too_big_file = "----------\nPath = big.bin\nSize = 101\n"
-            with mock.patch.object(extractor.subprocess, "run", return_value=_completed(stdout=too_big_file)):
-                with self.assertRaisesRegex(RuntimeError, "maximum allowed size"):
-                    extractor._precheck_7z_archive("7z", archive)
 
-            too_big_total = "----------\nPath = a.bin\nSize = 80\nPath = b.bin\nSize = 80\n"
-            with mock.patch.object(extractor.subprocess, "run", return_value=_completed(stdout=too_big_total)):
-                with self.assertRaisesRegex(RuntimeError, "maximum allowed total"):
-                    extractor._precheck_7z_archive("7z", archive)
+@pytest.mark.parametrize(("limit", "maximum", "output"), [
+    ("_MAX_ARCHIVE_ENTRIES", 20, 'echo "----------"\nfor i in $(seq 1 10000); do echo "Path = $i"; done\n'),
+    ("_MAX_7Z_LINE_BYTES", 4096, "printf '%070000d' 0\n"),
+    ("_MAX_7Z_LISTING_LINES", 20, "yes metadata | head -n 1000\n"),
+    ("_MAX_7Z_LISTING_BYTES", 4096, "yes metadata | head -n 1000\n"),
+])
+def test_7z_precheck_stops_before_listing_finishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str, maximum: int, output: str,
+) -> None:
+    monkeypatch.setattr(extractor, limit, maximum)
+    archive = tmp_path / "test.7z"
+    archive.write_bytes(b"7z")
+    completed = tmp_path / "completed"
+    listing = tmp_path / "fake-7z"
+    listing.write_text("#!/bin/sh\n" + output + f"sleep 1\ntouch {shlex.quote(str(completed))}\n")
+    listing.chmod(0o755)
+
+    with pytest.raises(RuntimeError) as err:
+        extractor._precheck_7z_archive(str(listing), archive)
+
+    expected = (
+        tr("archive.entry_limit") if limit == "_MAX_ARCHIVE_ENTRIES" else tr("archive.listing_limit", name=archive.name)
+    )
+    assert str(err.value) == expected
+    assert not completed.exists()
+
+
+def test_7z_precheck_includes_diagnostics_before_summary(tmp_path: Path) -> None:
+    archive = tmp_path / "broken.7z"
+    archive.write_bytes(b"7z")
+    listing = tmp_path / "fake-7z"
+    listing.write_text(
+        "#!/bin/sh\n"
+        "echo 'ERROR: Failed to open archive' >&2\n"
+        "echo 'Can not open the file as archive' >&2\n"
+        "echo 'Files: 0'\n"
+        "exit 2\n"
+    )
+    listing.chmod(0o755)
+
+    with pytest.raises(RuntimeError) as err:
+        extractor._precheck_7z_archive(str(listing), archive)
+
+    assert "ERROR: Failed to open archive" in str(err.value)
+    assert "Can not open the file as archive" in str(err.value)
+    assert "Files: 0" not in str(err.value)
 
 
 class TestExtractorRegressions(unittest.TestCase):

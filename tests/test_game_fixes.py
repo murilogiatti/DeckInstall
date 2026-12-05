@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import shlex
 import tarfile
@@ -130,21 +131,27 @@ class _Response(io.BytesIO):
         return False
 
 
-def test_protonfixes_download_keeps_only_fix_files(tmp_path: Path) -> None:
+def test_protonfixes_download_keeps_only_fix_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     data = _archive({
         "umu-protonfixes-master/gamefixes-steam/1.py": b"def main():\n    pass\n",
         "umu-protonfixes-master/umu-database.csv": b"TITLE,STORE,CODENAME,UMU_ID\n",
         "umu-protonfixes-master/../../evil.py": b"x",
         "umu-protonfixes-master/util.py": b"code we never need",
     }, symlink="umu-protonfixes-master/gamefixes-steam/2.py")
-    calls: list[object] = []
+    commit = "a" * 40
+    monkeypatch.setattr(game_fixes, "PROTONFIXES_COMMIT", commit)
+    monkeypatch.setattr(game_fixes, "PROTONFIXES_SHA256", hashlib.sha256(data).hexdigest())
+    calls: list[str] = []
 
     def opener(request, timeout):
-        calls.append(request)
+        calls.append(request.full_url)
         return _Response(data)
 
     cache = tmp_path / "pf"
     assert game_fixes.refresh_protonfixes(cache, opener=opener, now=1000.0) == cache
+    assert calls == [f"https://codeload.github.com/Open-Wine-Components/umu-protonfixes/tar.gz/{commit}"]
     kept = sorted(str(p.relative_to(cache)) for p in cache.rglob("*") if p.is_file())
     assert kept == [".fetched", "gamefixes-steam/1.py", "umu-database.csv"]
     assert not (tmp_path / "evil.py").exists()
@@ -156,6 +163,26 @@ def test_protonfixes_download_keeps_only_fix_files(tmp_path: Path) -> None:
     week = game_fixes.PROTONFIXES_MAX_AGE_S
     assert game_fixes.refresh_protonfixes(cache, opener=offline, now=1000.0 + week + 1) == cache  # old copy kept
     assert game_fixes.refresh_protonfixes(tmp_path / "none", opener=offline) is None
+
+
+def test_protonfixes_rejects_hash_mismatch_and_legacy_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    cache = tmp_path / "pf"
+    old_fixes = cache / "gamefixes-steam"
+    old_fixes.mkdir(parents=True)
+    (old_fixes / "1.py").write_text("old content")
+    (cache / ".fetched").write_text("1000")
+    data = _archive({"repo/gamefixes-steam/2.py": b"new content"})
+    monkeypatch.setattr(game_fixes, "PROTONFIXES_COMMIT", "a" * 40)
+    monkeypatch.setattr(game_fixes, "PROTONFIXES_SHA256", "0" * 64)
+
+    with caplog.at_level("INFO"):
+        assert game_fixes.refresh_protonfixes(cache, opener=lambda *_a, **_kw: _Response(data), now=1100) is None
+
+    assert "SHA-256 mismatch" in caplog.text
+    assert not (old_fixes / "2.py").exists()
+    assert (old_fixes / "1.py").read_text() == "old content"
 
 
 def test_fixes_go_into_the_launch_options_in_the_right_order() -> None:

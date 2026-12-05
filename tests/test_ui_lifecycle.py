@@ -245,7 +245,9 @@ class UiLifecycleTests(unittest.TestCase):
             with mock.patch.object(ui_workers, "run_exe_in_prefix") as mock_run:
                 worker.run()
 
-            mock_run.assert_called_once_with(exe, prefix, proton_path=proton)
+            mock_run.assert_called_once_with(
+                exe, prefix, proton_path=proton, cancel_flag=worker.isInterruptionRequested,
+            )
 
 
 def test_busy_dialog_ignores_escape_and_window_close() -> None:

@@ -8,8 +8,12 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from requests import Response
+from requests.exceptions import ConnectionError as RequestsConnectionError
+from requests.exceptions import HTTPError, SSLError
 
 from deckinstall import extractor, library
+from deckinstall.i18n import tr
 
 INNO = b"MZ" + b"\x00" * 64 + b"Inno Setup Setup Data (6.2.0)" + b"\x00" * 64
 
@@ -175,23 +179,117 @@ def test_plain_installer_keeps_prefix_and_plain_error(tmp_path: Path) -> None:
     assert not isinstance(err.value, extractor.UnarcError)
 
 
-def test_system_wine_fallback(tmp_path: Path) -> None:
+@pytest.mark.parametrize("missing_component", ["ensure_umu_run", "ensure_umu_proton"])
+def test_system_wine_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing_component: str,
+) -> None:
     setup = _repack(tmp_path)
-    with (
-        mock.patch.object(extractor, "find_steam_root", return_value=None),
-        mock.patch.object(extractor.runtime_manager, "ensure_umu_run", side_effect=RuntimeError("offline")),
-        mock.patch.object(extractor.shutil, "which", return_value="/usr/bin/wine"),
-    ):
-        cmd, env, pfx = extractor._installer_command(setup, ["/DIR=Z:\\x"], tmp_path / "pfx", None, None)
+    manager = extractor.runtime_manager
+    monkeypatch.setattr(extractor, "find_steam_root", lambda: None)
+    monkeypatch.setattr(manager, "ensure_umu_run", lambda: tmp_path / "umu-run")
+    monkeypatch.setattr(manager, "list_umu_proton_dirs", lambda **_: [])
+    monkeypatch.setattr(manager, missing_component, mock.Mock(side_effect=RequestsConnectionError("offline")))
+    monkeypatch.setattr(extractor.shutil, "which", lambda _: "/usr/bin/wine")
+    cmd, env, pfx = extractor._installer_command(setup, ["/DIR=Z:\\x"], tmp_path / "pfx", None, None)
     assert cmd == ["/usr/bin/wine", str(setup), "/DIR=Z:\\x"]
     assert env["WINEPREFIX"] == str(tmp_path / "pfx") and pfx == tmp_path / "pfx"
-    with (
-        mock.patch.object(extractor, "find_steam_root", return_value=None),
-        mock.patch.object(extractor.runtime_manager, "ensure_umu_run", side_effect=RuntimeError("offline")),
-        mock.patch.object(extractor.shutil, "which", return_value=None),
-    ):
-        with pytest.raises(RuntimeError, match="offline"):
-            extractor._installer_command(setup, [], tmp_path / "pfx", None, None)
+
+    monkeypatch.setattr(extractor.shutil, "which", lambda _: None)
+    with pytest.raises(RuntimeError) as err:
+        extractor._installer_command(setup, [], tmp_path / "pfx", None, None)
+    assert str(err.value) == tr("install.umu_offline")
+
+
+@pytest.mark.parametrize("failure", [
+    RuntimeError("SHA-256 mismatch"),
+    PermissionError("Cannot write runtime"),
+    SSLError("Certificate verification failed"),
+    RequestsConnectionError("offline while trying to repair installed Proton"),
+    None,
+])
+def test_installer_runtime_failure_never_uses_system_wine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: Exception | None,
+) -> None:
+    setup = _repack(tmp_path)
+    monkeypatch.setattr(extractor, "find_steam_root", lambda: None)
+    manager = extractor.runtime_manager
+    monkeypatch.setattr(manager, "ensure_umu_run", lambda: tmp_path / "umu-run")
+    monkeypatch.setattr(manager, "ensure_umu_proton", mock.Mock(return_value=tmp_path / "proton", side_effect=failure))
+    monkeypatch.setattr(manager, "list_umu_proton_dirs", lambda **_: [tmp_path / "proton"])
+    monkeypatch.setattr(manager, "validate_steamrt4_integrity", lambda: False)
+    wine = mock.Mock(return_value="/usr/bin/wine")
+    monkeypatch.setattr(extractor.shutil, "which", wine)
+
+    with pytest.raises(RuntimeError) as err:
+        extractor._installer_command(setup, [], tmp_path / "pfx", None, None)
+
+    assert str(err.value) == tr("install.umu_verification_failed")
+    if failure is not None:
+        assert err.value.__cause__ is failure
+    wine.assert_not_called()
+
+
+def test_installer_corrupt_proton_without_binary_blocks_wine_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = _repack(tmp_path)
+    manager = extractor.runtime_manager
+    corrupt = tmp_path / "compatibilitytools.d" / "UMU-Proton-11.0-2e"
+    corrupt.mkdir(parents=True)
+    monkeypatch.setattr(extractor, "find_steam_root", lambda: None)
+    monkeypatch.setattr(manager, "_all_compat_tool_dirs", lambda: [corrupt.parent])
+    monkeypatch.setattr(manager, "ensure_umu_run", lambda: tmp_path / "umu-run")
+    monkeypatch.setattr(
+        manager, "_fetch_latest_umu_proton_release", mock.Mock(side_effect=RequestsConnectionError("offline")),
+    )
+    wine = mock.Mock(return_value="/usr/bin/wine")
+    monkeypatch.setattr(extractor.shutil, "which", wine)
+
+    with pytest.raises(RuntimeError) as err:
+        extractor._installer_command(setup, [], tmp_path / "pfx", None, None)
+
+    assert str(err.value) == tr("install.umu_verification_failed")
+    wine.assert_not_called()
+
+
+def test_installer_reports_removed_corrupt_steamrt4(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = _repack(tmp_path)
+    manager = extractor.runtime_manager
+    runtime = tmp_path / "steamrt4"
+    runtime.mkdir()
+    monkeypatch.setattr(extractor, "find_steam_root", lambda: None)
+    monkeypatch.setattr(manager, "ensure_umu_run", lambda: tmp_path / "umu-run")
+    monkeypatch.setattr(manager, "ensure_umu_proton", lambda: tmp_path / "proton")
+    monkeypatch.setattr(manager, "get_steamrt4_dir", lambda: runtime)
+
+    with pytest.raises(RuntimeError) as err:
+        extractor._installer_command(setup, [], tmp_path / "pfx", None, None)
+
+    assert str(err.value) == tr("install.steamrt4_removed")
+    assert not runtime.exists()
+
+
+@pytest.mark.parametrize("status", [403, 429, 503])
+def test_installer_reports_http_download_error_without_umu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int,
+) -> None:
+    setup = _repack(tmp_path)
+    manager = extractor.runtime_manager
+    response = Response()
+    response.status_code = status
+    monkeypatch.setattr(extractor, "find_steam_root", lambda: None)
+    monkeypatch.setattr(manager, "_all_compat_tool_dirs", lambda: [tmp_path / "empty"])
+    monkeypatch.setattr(manager, "ensure_umu_run", mock.Mock(side_effect=HTTPError(response=response)))
+    wine = mock.Mock(return_value="/usr/bin/wine")
+    monkeypatch.setattr(extractor.shutil, "which", wine)
+
+    with pytest.raises(RuntimeError) as err:
+        extractor._installer_command(setup, [], tmp_path / "pfx", None, None)
+
+    assert str(err.value) == tr("install.umu_download_failed")
+    wine.assert_not_called()
 
 
 def test_installer_prefix_never_on_exfat(tmp_path: Path) -> None:

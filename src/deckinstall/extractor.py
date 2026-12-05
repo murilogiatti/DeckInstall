@@ -17,8 +17,12 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
+from requests.exceptions import ConnectionError as RequestsConnectionError
+from requests.exceptions import HTTPError, SSLError, Timeout
+
 from . import library, runtime_manager
 from .fsutil import _safe_chmod, atomic_copy_file, clean_child_env, copy_dir_no_symlinks, move_dir_safely
+from .i18n import tr
 from .scanner import clean_game_name
 from .steam_paths import find_proton_binary, find_steam_root
 
@@ -109,6 +113,9 @@ def _find_7z_bin() -> str | None:
 
 
 _MAX_ARCHIVE_ENTRIES = 50_000
+_MAX_7Z_LISTING_BYTES = 128 * 1024 * 1024
+_MAX_7Z_LISTING_LINES = 2_000_000
+_MAX_7Z_LINE_BYTES = 64 * 1024
 # Zip-bomb guard: the declared uncompressed size may be at most this many times the size of
 # the archive (all its parts). Game data compresses far less; bombs go well past 1000x.
 MAX_COMPRESSION_RATIO = 100
@@ -293,59 +300,80 @@ def _check_unsafe_member_path(raw_path: str) -> None:
 def _precheck_7z_archive(seven_z_bin: str, archive: Path) -> int:
     """List .7z/.rar archive via 7z l -slt and abort if symlinks or traversal paths are present."""
     max_file, max_total = _archive_limits(archive)
-    try:
-        proc = subprocess.run(
-            [seven_z_bin, "l", "-slt", "-p-", "--", str(archive)],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(f"Timed out inspecting {archive.name}.") from exc
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()[:300]
-        raise RuntimeError(
-            f"Failed to inspect {archive.name} (code {proc.returncode})"
-            + (f": {detail}" if detail else ".")
-        )
+    deadline = time.monotonic() + 60
+    listing_bytes = 0
+    listing_lines = 0
+    line_bytes = 0
     in_entries = False
     entry_count = 0
     total_bytes = 0
-    for raw_line in proc.stdout.splitlines():
+    detail = ""
+    diagnostics = ""
+
+    def check_output(chunk: bytes) -> None:
+        nonlocal listing_bytes, listing_lines, line_bytes
+        listing_bytes += len(chunk)
+        parts = chunk.split(b"\n")
+        listing_lines += len(parts) - 1
+        longest = max(line_bytes + len(parts[0]), max(map(len, parts[1:]), default=0))
+        line_bytes = len(parts[-1]) if len(parts) > 1 else longest
+        if (
+            listing_bytes > _MAX_7Z_LISTING_BYTES
+            or listing_lines > _MAX_7Z_LISTING_LINES
+            or longest > _MAX_7Z_LINE_BYTES
+        ):
+            raise RuntimeError(tr("archive.listing_limit", name=archive.name))
+
+    def inspect_line(raw_line: str) -> None:
+        nonlocal in_entries, entry_count, total_bytes, detail, diagnostics
+        detail = raw_line.strip()[:300]
+        if len(diagnostics) < 300 and re.search(r"\berror\b|\bcan ?not open\b", detail, re.IGNORECASE):
+            diagnostics = "\n".join(filter(None, (diagnostics, detail)))[:300]
         if not in_entries:
             if raw_line.strip().startswith("----------"):
                 in_entries = True
-            continue
+            return
         if "=" not in raw_line:
-            continue
+            return
         key, _, val = raw_line.partition("=")
         key_low = key.strip().lower()
         val_str = val.strip()
         if key_low == "path":
             entry_count += 1
             if entry_count > _MAX_ARCHIVE_ENTRIES:
-                raise RuntimeError("Archive exceeds maximum allowed entry count.")
+                raise RuntimeError(tr("archive.entry_limit"))
             _check_unsafe_member_path(val_str)
         elif key_low == "size" and val_str.isdigit():
             size = int(val_str)
             if size > max_file:
-                raise RuntimeError(f"Archive member exceeds maximum allowed size: {size}")
+                raise RuntimeError(tr("archive.member_size_limit", size=size))
             total_bytes += size
             if total_bytes > max_total:
                 raise _too_big_error(total_bytes)
         elif key_low in ("symbolic link", "hard link") and val_str:
-            raise RuntimeError(f"Unsafe link in archive {archive.name}: {val_str}")
+            raise RuntimeError(tr("archive.unsafe_link", name=archive.name, target=val_str))
         elif key_low == "mode" and val_str.startswith("l"):
-            raise RuntimeError(f"Unsafe symlink in archive {archive.name}.")
+            raise RuntimeError(tr("archive.unsafe_symlink", name=archive.name))
         elif key_low == "attributes":
             tokens = val_str.split()
             if any(
                 ("L" in tok and not tok.startswith("l")) or (len(tok) == 10 and tok.startswith("l"))
                 for tok in tokens
             ):
-                raise RuntimeError(f"Unsafe symlink attribute in archive {archive.name}.")
+                raise RuntimeError(tr("archive.unsafe_symlink_attribute", name=archive.name))
+    proc = subprocess.Popen(
+        [seven_z_bin, "l", "-slt", "-p-", "--", str(archive)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    rc = runtime_manager.drain_stream_lines(
+        proc, lambda: time.monotonic() >= deadline, inspect_line,
+        tr("archive.inspection_timeout", name=archive.name), on_chunk=check_output,
+    )
+    if rc != 0:
+        raise RuntimeError(tr("archive.inspection_failed", name=archive.name, code=rc, detail=diagnostics or detail))
     return total_bytes
 
 
@@ -689,7 +717,6 @@ def isolate_installer_prefix(wine_pfx: Path, drives: dict[str, Path], home: Path
     missing but leaves an existing one alone. The installer folder and the library get their own
     letters (drives). Done before the installer starts, so it never sees the rest of the disk.
     """
-    from .i18n import tr
 
     home_r = (home or Path.home()).resolve()
     for root in drives.values():
@@ -747,7 +774,7 @@ def _installer_command(
     on_log: Callable[[str], None] | None,
     cancel_flag: Callable[[], bool] | None,
 ) -> tuple[list[str], dict[str, str], Path]:
-    """Return (command, env, wine prefix): Steam Proton, else umu-run + UMU-Proton, else system wine."""
+    """Prefer Steam Proton, then UMU, with system Wine as a fallback if UMU is absent and offline."""
     is_msi = installer_exe.suffix.lower() == ".msi"
     run_target = (
         ["msiexec", "/i", f"{INSTALLER_SOURCE_DRIVE.rstrip(':').upper()}:\\{installer_exe.name}"]
@@ -761,28 +788,48 @@ def _installer_command(
         env["STEAM_COMPAT_CLIENT_INSTALL_PATH"] = str(steam_root)
         env["STEAM_COMPAT_DATA_PATH"] = str(tmp_pfx)
         if on_log:
-            on_log(f"Starting {installer_exe.name} via Proton.")
+            on_log(tr("install.running_installer", name=installer_exe.name))
         return [str(proton), "run", *run_target, *args], env, tmp_pfx / "pfx"
     if cancel_flag and cancel_flag():
-        raise RuntimeError("Installer cancelled by user.")
+        raise RuntimeError(tr("install.cancelled"))
     try:
         umu_run = runtime_manager.ensure_umu_run()
         resolved_proton = runtime_manager.ensure_umu_proton()
-        runtime_manager.validate_steamrt4_integrity()
-        env = runtime_manager.build_umu_env(tmp_pfx, resolved_proton)
-        if on_log:
-            on_log(f"Starting {installer_exe.name} via umu-run.")
-        return [str(umu_run), *run_target, *args], env, tmp_pfx
     except Exception as exc:
+        logging.warning("Could not prepare UMU for the installer: %s", exc)
+        if isinstance(exc, SSLError) or not isinstance(exc, (HTTPError, RequestsConnectionError, Timeout)):
+            raise RuntimeError(tr("install.umu_verification_failed")) from exc
+        if runtime_manager.list_umu_proton_dirs(require_binary=False):
+            raise RuntimeError(tr("install.umu_verification_failed")) from exc
+        if isinstance(exc, HTTPError):
+            raise RuntimeError(tr("install.umu_download_failed")) from exc
+
         wine = shutil.which("wine")
         if wine is None:
-            raise
+            raise RuntimeError(tr("install.umu_offline")) from exc
         logging.warning("umu-run/UMU-Proton unavailable (%s); using system wine", exc)
         env = clean_child_env()
         env["WINEPREFIX"] = str(tmp_pfx)
         if on_log:
-            on_log(f"umu-run is unavailable ({exc}); starting {installer_exe.name} with the system wine.")
+            on_log(tr("install.umu_offline_wine", name=installer_exe.name))
         return [wine, *run_target, *args], env, tmp_pfx
+
+    steamrt4_dir = runtime_manager.get_steamrt4_dir()
+    had_runtime = steamrt4_dir.is_dir()
+    try:
+        valid = runtime_manager.validate_steamrt4_integrity()
+    except Exception as exc:
+        logging.warning("Could not verify Steam Runtime 4 for the installer: %s", exc)
+        raise RuntimeError(tr("install.umu_verification_failed")) from exc
+    if not valid:
+        if had_runtime and not steamrt4_dir.exists() and not steamrt4_dir.is_symlink():
+            raise RuntimeError(tr("install.steamrt4_removed"))
+        raise RuntimeError(tr("install.umu_verification_failed"))
+
+    env = runtime_manager.build_umu_env(tmp_pfx, resolved_proton)
+    if on_log:
+        on_log(tr("install.starting_umu", name=installer_exe.name))
+    return [str(umu_run), *run_target, *args], env, tmp_pfx
 
 
 DRIVE_C_GAME_PARENTS = ("Games", "GOG Games", "Program Files", "Program Files (x86)")

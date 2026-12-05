@@ -41,6 +41,7 @@ from .fsutil import (
     file_sha256,
     open_regular_fd,
 )
+from .i18n import tr
 from .steam_paths import dir_size_bytes as _dir_size_bytes
 
 if TYPE_CHECKING:
@@ -802,8 +803,8 @@ def umu_proton_release_name(name: str) -> str:
     return re.sub(r"-(?:x86_64|aarch64)$", "", name)
 
 
-def list_umu_proton_dirs() -> list[Path]:
-    """Installed UMU-Proton directories (DeckInstall's or umu-run's), newest first."""
+def list_umu_proton_dirs(*, require_binary: bool = True) -> list[Path]:
+    """List UMU-Proton directories newest first, optionally including incomplete installations."""
     seen: set[Path] = set()
     found: list[tuple[tuple[int, int, int, str], Path]] = []
     for compat_dir in _all_compat_tool_dirs():
@@ -816,7 +817,7 @@ def list_umu_proton_dirs() -> list[Path]:
             if version is None:
                 continue
             try:
-                if not entry.is_dir() or not (entry / "proton").is_file():
+                if not entry.is_dir() or (require_binary and not (entry / "proton").is_file()):
                     continue
                 resolved = entry.resolve()
             except OSError:
@@ -1011,9 +1012,26 @@ def _write_github_cache(url: str, etag: str, body: Any) -> None:
     try:
         target = _github_cache_file(url)
         target.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(target, json.dumps({"url": url, "etag": etag, "body": body}))
-    except (OSError, TypeError, ValueError) as exc:
-        logging.debug("GitHub cache not written for %s: %s", url, exc)
+        with file_lock(target.parent / ".lock"):
+            atomic_write_text(target, json.dumps({"url": url, "etag": etag, "body": body}))
+            cutoff = time.time() - 30 * 24 * 60 * 60
+            recent: list[tuple[float, Path]] = []
+            for entry in target.parent.glob("*.json"):
+                if entry == target:
+                    continue
+                try:
+                    info = entry.lstat()
+                    if stat.S_ISREG(info.st_mode):
+                        if info.st_mtime < cutoff:
+                            entry.unlink(missing_ok=True)
+                        else:
+                            recent.append((info.st_mtime, entry))
+                except OSError as exc:
+                    logging.debug("Could not prune GitHub cache entry %s: %s", entry, exc)
+            for _, entry in sorted(recent, reverse=True)[199:]:
+                entry.unlink(missing_ok=True)
+    except (OSError, RuntimeError, TypeError, ValueError) as exc:
+        logging.debug("Could not update GitHub cache for %s: %s", url, exc)
 
 
 def _fetch_json(url: str, timeout: int = 20) -> Any:
@@ -1038,6 +1056,10 @@ def _fetch_json(url: str, timeout: int = 20) -> Any:
             with _request_github_with_validated_redirects(url, headers=headers, timeout=timeout) as resp:
                 status = resp.status_code if isinstance(resp.status_code, int) else 200
                 if status == 304 and cached is not None:
+                    try:
+                        os.utime(_github_cache_file(url), None, follow_symlinks=False)
+                    except OSError as exc:
+                        logging.debug("Could not refresh GitHub cache timestamp for %s: %s", url, exc)
                     return cached.get("body")
                 if status >= 500:
                     last_exc = requests.HTTPError(f"GitHub answered {status} for {url}")
@@ -2165,16 +2187,31 @@ def drain_stream_lines(
     cancel_flag: Callable[[], bool] | None,
     on_line: Callable[[str], None],
     cancel_msg: str,
+    *,
+    idle_timeout: float | None = None,
+    on_chunk: Callable[[bytes], None] | None = None,
 ) -> int:
     """Read subprocess stdout non-blockingly so cancel_flag is checked every <=0.2s."""
     assert proc.stdout is not None
     fd = proc.stdout.fileno()
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     buf = ""
+    last_output = time.monotonic()
+
+    def read_chunk() -> bytes:
+        nonlocal last_output
+        chunk = os.read(fd, 4096)
+        if chunk:
+            last_output = time.monotonic()
+            if on_chunk is not None:
+                on_chunk(chunk)
+        return chunk
 
     def check_cancelled() -> None:
         if cancel_flag and cancel_flag():
             raise RuntimeError(cancel_msg)
+        if idle_timeout is not None and time.monotonic() - last_output >= idle_timeout:
+            raise RuntimeError(tr("run_exe.idle_timeout"))
 
     use_poll = select.select is _STDLIB_SELECT and hasattr(select, "poll")
     poller = select.poll() if use_poll else None
@@ -2192,7 +2229,7 @@ def drain_stream_lines(
                 ready = bool(rlist)
             if ready:
                 try:
-                    chunk = os.read(fd, 4096)
+                    chunk = read_chunk()
                 except BlockingIOError:
                     chunk = None
                 if chunk is not None:
@@ -2206,7 +2243,8 @@ def drain_stream_lines(
             elif proc.poll() is not None:
                 while True:
                     try:
-                        chunk = os.read(fd, 4096)
+                        check_cancelled()
+                        chunk = read_chunk()
                     except BlockingIOError:
                         break
                     if not chunk:
@@ -2225,16 +2263,17 @@ def drain_stream_lines(
             except subprocess.TimeoutExpired:
                 continue
     except BaseException:
-        if proc.poll() is None:
+        try:
+            kill_proc_group(proc, signal.SIGTERM)
             try:
-                kill_proc_group(proc, signal.SIGTERM)
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    kill_proc_group(proc, signal.SIGKILL)
-                    proc.wait(timeout=2)
-            except (OSError, subprocess.TimeoutExpired):
-                logging.warning("Could not stop process group for PID %s", proc.pid, exc_info=True)
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            # Children can remain in the group after its leader exits.
+            kill_proc_group(proc, signal.SIGKILL)
+            proc.wait(timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
+            logging.warning("Could not stop process group for PID %s", proc.pid, exc_info=True)
         raise
     finally:
         try:
@@ -2434,8 +2473,17 @@ def run_exe_in_prefix(
     game_id: str = "umu-default",
     wait: bool = True,
     allow_download: bool = True,
+    *,
+    cancel_flag: Callable[[], bool] | None = None,
+    idle_timeout: float | None = None,
 ) -> int:
-    """Run an arbitrary Windows executable inside an existing Wine prefix via umu-run."""
+    """Run a Windows executable via umu-run.
+
+    For non-interactive calls with wait=True, idle_timeout is the maximum time in seconds
+    without output. Leave it unset for graphical installers waiting for user input.
+    """
+    if cancel_flag and cancel_flag():
+        raise RuntimeError(tr("run_exe.cancelled"))
     resolved_proton = proton_path
     if resolved_proton is None:
         candidates = list_default_proton_dirs()
@@ -2466,9 +2514,16 @@ def run_exe_in_prefix(
     # A Wine tool runs from the prefix, so a same-named file in the app's folder is never picked.
     cwd = str(prefix_dir) if builtin else (str(exe_path.parent) if exe_path.parent.is_dir() else None)
 
+    if cancel_flag and cancel_flag():
+        raise RuntimeError(tr("run_exe.cancelled"))
     if wait:
-        proc = subprocess.run(cmd, cwd=cwd, env=env, check=False)
-        return proc.returncode
+        proc = subprocess.Popen(
+            cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, start_new_session=True,
+        )
+        return drain_stream_lines(
+            proc, cancel_flag, logging.debug, tr("run_exe.cancelled"), idle_timeout=idle_timeout,
+        )
 
     subprocess.Popen(
         cmd,

@@ -748,10 +748,10 @@ def test_refresh_launcher_ignores_valid_subfolder_exe_and_rewrites_stale(tmp_pat
     # Valid launcher for subfolder exe must NOT be treated as stale
     script.write_text(
         f"#!/usr/bin/env bash\n{standalone.LAUNCHER_MARKER}\n{standalone._LAUNCHER_FORMAT_LINE}\n"
-        f"cd {sub}\nexport WINEPREFIX={pdir}\n",
+        f"{standalone._LOG_DIR_CHMOD_LINE}\ncd {sub}\nexport WINEPREFIX={pdir}\n",
         encoding="utf-8",
     )
-    os.chmod(script, 0o755)
+    os.chmod(script, 0o700)
     game = standalone.StandaloneGame(
         name="G",
         game_dir=gdir,
@@ -770,6 +770,7 @@ def test_refresh_launcher_ignores_valid_subfolder_exe_and_rewrites_stale(tmp_pat
     # Stale mountpoint path MUST trigger rewrite
     script.write_text(
         f"#!/usr/bin/env bash\n{standalone.LAUNCHER_MARKER}\n{standalone._LAUNCHER_FORMAT_LINE}\n"
+        f"{standalone._LOG_DIR_CHMOD_LINE}\n"
         "cd /run/media/deck/OLD/Games/G/Binaries/Win64\nexport WINEPREFIX=/run/media/deck/OLD/Prefixes/G\n",
         encoding="utf-8",
     )

@@ -63,7 +63,7 @@ def _run(game: standalone.StandaloneGame, tmp_path: Path, case: str, **env: str)
     tools = tmp_path / "tools"
     if not tools.exists():
         tools.mkdir()
-        for name in ("bash", "sh", "mktemp", "rm", "tr", "date", "mkdir", "touch", "find", "cat", "mv",
+        for name in ("bash", "sh", "mktemp", "rm", "tr", "date", "mkdir", "chmod", "touch", "find", "cat", "mv",
                      "ls", "printf", "kill", "dirname", "basename", "env", "tee", "head", "sed", "stat", "sleep", "tail"):
             for base in ("/usr/bin", "/bin"):
                 if (Path(base) / name).exists():

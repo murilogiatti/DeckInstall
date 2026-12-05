@@ -33,9 +33,9 @@ def test_wine_tool_runs_from_the_prefix(tmp_path: Path) -> None:
     umu.write_text("")
     with (
         mock.patch.object(rm, "find_system_umu_run", return_value=umu),
-        mock.patch.object(rm.subprocess, "run") as run,
+        mock.patch.object(rm.subprocess, "Popen") as run,
+        mock.patch.object(rm, "drain_stream_lines", return_value=0),
     ):
-        run.return_value = mock.Mock(returncode=0)
         assert rm.run_exe_in_prefix(Path("winecfg"), prefix, proton_path=tmp_path, allow_download=False) == 0
     assert run.call_args.args[0] == [str(umu), "winecfg"]
     assert run.call_args.kwargs["cwd"] == str(prefix)
