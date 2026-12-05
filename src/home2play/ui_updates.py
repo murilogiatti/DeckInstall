@@ -1,4 +1,4 @@
-"""Updates card (Runtimes tab): DeckInstall and its runtimes checked and updated together.
+"""Updates card (Runtimes tab): home2play and its runtimes checked and updated together.
 
 Order when applying: runtimes first (with their follow-up offers for the games), the AppImage
 last, then one summary; only the AppImage needs a restart. A daily background check only tells

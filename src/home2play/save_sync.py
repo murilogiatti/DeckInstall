@@ -42,6 +42,7 @@ DEFAULT_SYNC_DIR = DEFAULT_SAVES_DIR / "sync"
 # SNAPSHOT_KEEP_DEFAULT (steam_prefixes): snapshots kept per game unless the Backup/Sync screen changes it.
 # Per-game sidecar in snapshots/<slug>/: {"digest": last content hash, "zip": its file, "played": run.log mtime}.
 _SNAPSHOT_INDEX = ".index.json"
+# Run-log line format shared with earlier versions and read back here; game_runner writes it.
 _RUN_EXIT_MARKER = b"== DeckInstall: exit code"
 
 _META_MAX_BYTES = 1024 * 1024

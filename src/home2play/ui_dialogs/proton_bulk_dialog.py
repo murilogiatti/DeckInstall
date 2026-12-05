@@ -1,4 +1,4 @@
-"""Proton in batch: DeckInstall games (standalone and Steam shortcuts) with target Proton selector.
+"""Proton in batch: home2play games (standalone and Steam shortcuts) with target Proton selector.
 
 Never downloads UMU-Proton implicitly: Steam users default to Steam's official Proton (or pick an
 already-installed Proton / explicit GitHub download with confirmation). Only checked rows are modified.
@@ -68,7 +68,7 @@ class ProtonRow:
     source: str  # "deckinstall" | "shortcut"
     current: str  # Proton in use now ("" = Steam's default tool)
     newest: bool  # already on the newest local UMU-Proton
-    game_dir: Path | None = None  # DeckInstall game (set even on Steam shortcuts owned by a game)
+    game_dir: Path | None = None  # home2play game (set even on Steam shortcuts owned by a game)
     steam_tools: tuple[tuple[int, str], ...] = ()
     has_previous: bool = False
 

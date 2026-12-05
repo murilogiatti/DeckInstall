@@ -287,7 +287,7 @@ class LibraryFlow:
                 f"external:{ext.source}:{ext.name}:{ext.exe_path}",
             )
             for ext in external_games
-            if not _inside_any(ext.exe_path, standalone_dirs)  # adopted: the DeckInstall row is the game
+            if not _inside_any(ext.exe_path, standalone_dirs)  # adopted: the home2play row is the game
         )
         favs = library_extras.favorites(self.settings)
         loading_txt = tr("library.size_loading")
@@ -1141,7 +1141,7 @@ class LibraryFlow:
                 fb_msg = tr("play.proton_fallback", name=obj.name, proton=msg_or_fallback)
                 self.status_label.setText(fb_msg)
                 self.notify(fb_msg, "warning")
-            # DeckInstall games log every run from their own launch.sh (any launcher).
+            # home2play games log every run from their own launch.sh (any launcher).
             standalone = isinstance(obj, StandaloneGame)
             log_file = None if standalone else get_game_log_path(title_name)
             log_path = game_log_dir(obj) / "run.log" if isinstance(obj, StandaloneGame) else log_file

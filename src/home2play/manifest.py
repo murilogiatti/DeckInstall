@@ -346,7 +346,7 @@ def write_manifest_v2(fields: dict[str, Any], library_root: Path | None) -> tupl
     """Write <game_dir>/.deckinstall.json atomically and return (path, payload).
 
     Refuses to overwrite a manifest written by a newer schema (> SCHEMA_VERSION) so an older
-    DeckInstall never silently downgrades a shared microSD game.
+    home2play never silently downgrades a shared microSD game.
     """
     path = Path(fields["game_dir"]) / MANIFEST_V2
     if path.is_file() and not path.is_symlink():
@@ -359,7 +359,7 @@ def write_manifest_v2(fields: dict[str, Any], library_root: Path | None) -> tupl
         ):
             raise ValueError(
                 f"Manifest {path} uses newer schema {existing_schema} (> {SCHEMA_VERSION}); "
-                "update DeckInstall before modifying this game"
+                "update home2play before modifying this game"
             )
     payload = build_manifest_v2(fields, library_root)
     atomic_write_text(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")

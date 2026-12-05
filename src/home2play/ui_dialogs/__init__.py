@@ -1,4 +1,4 @@
-"""Extracted dialog modules for DeckInstall's MainWindow."""
+"""Extracted dialog modules for home2play's MainWindow."""
 
 from __future__ import annotations
 

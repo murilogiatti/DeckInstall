@@ -281,7 +281,7 @@ def detect_exe_kind(exe_path: Path) -> str:
 def is_native_linux_exe(path: Path) -> bool:
     """True for Linux ELF binaries and shebang scripts (e.g. GOG's start.sh).
 
-    DeckInstall supports Windows games only: this only recognizes native games so they can be
+    home2play supports Windows games only: this only recognizes native games so they can be
     refused at install time and shown as not supported when an older version added them.
     """
     if detect_exe_kind(path) == "linux_elf":

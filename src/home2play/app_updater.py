@@ -1,4 +1,4 @@
-"""Safe in-place AppImage self-updating for DeckInstall."""
+"""Safe in-place AppImage self-updating for home2play."""
 
 from __future__ import annotations
 
@@ -425,7 +425,7 @@ def _verify_release_manifest(info: AppUpdateInfo, payload: bytes, signature: byt
 def check_app_update(
     timeout: float = 10.0, fetch_json: Callable[[str], Any] | None = None,
 ) -> AppUpdateInfo:
-    """Query GitHub Releases for a newer DeckInstall AppImage release.
+    """Query GitHub Releases for a newer home2play AppImage release.
 
     fetch_json(url): optional fetcher for the release JSON (the Updates card passes the runtime
     one, which sends the cached ETag and falls back to the cached answer when offline/limited).
@@ -433,13 +433,13 @@ def check_app_update(
     current_version = __version__
     headers = {
         "Accept": "application/vnd.github+json",
-        "User-Agent": f"DeckInstall/{current_version}",
+        "User-Agent": f"home2play/{current_version}",
     }
     api_url = _validate_github_url(GITHUB_RELEASES_API)
     if fetch_json is not None:
         data = fetch_json(api_url)
         if not isinstance(data, dict):
-            raise RuntimeError("Unexpected GitHub release response for DeckInstall.")
+            raise RuntimeError("Unexpected GitHub release response for home2play.")
     else:
         response = _request_github_with_validated_redirects(api_url, headers=headers, timeout=timeout)
         try:
@@ -535,7 +535,7 @@ def download_and_replace_appimage(
 
     target_path = info.appimage_path
     if target_path != get_running_appimage():
-        raise RuntimeError("The update target is not the running DeckInstall AppImage")
+        raise RuntimeError("The update target is not the running home2play AppImage")
     with file_lock(target_path.with_name(f".{target_path.name}.update.lock")):
         return _replace_appimage(info, target_path, download_url, release_manifest, progress_cb, cancel_cb)
 
@@ -554,7 +554,7 @@ def _replace_appimage(
     try:
         if cancel_cb is not None and cancel_cb():
             raise AppUpdateCancelledError("Download cancelled")
-        headers = {"User-Agent": f"DeckInstall/{info.current_version}"}
+        headers = {"User-Agent": f"home2play/{info.current_version}"}
         with _request_github_with_validated_redirects(
             download_url, headers=headers, stream=True, timeout=60.0
         ) as resp:

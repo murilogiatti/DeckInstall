@@ -1,4 +1,4 @@
-"""Background QThread worker classes for DeckInstall."""
+"""Background QThread worker classes for home2play."""
 
 from __future__ import annotations
 
@@ -460,7 +460,7 @@ class RuntimeUpdateWorker(QThread):
 
 
 class UpdatesCheckWorker(QThread):
-    """Check DeckInstall and the given runtimes for updates (updates.check_all, never raises)."""
+    """Check home2play and the given runtimes for updates (updates.check_all, never raises)."""
 
     read_only = True  # only reads: closing the window never waits for it on screen
 

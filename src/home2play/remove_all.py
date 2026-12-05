@@ -1,7 +1,7 @@
-""""Remove everything DeckInstall added" (before deleting the AppImage).
+""""Remove everything home2play added" (before deleting the AppImage).
 
 Games, prefixes and saves are never touched here: each game has its own guided uninstall.
-What goes: the runtimes DeckInstall downloaded, its settings, caches and logs, and the changes
+What goes: the runtimes home2play downloaded, its settings, caches and logs, and the changes
 it recorded in system-changes.json that can be undone without root (Flatpak Steam access).
 Changes that need root are listed with the command that undoes them.
 """
@@ -61,7 +61,7 @@ def _legacy_alias(legacy: Path, current: Path) -> bool:
         return False
 
 
-# What DeckInstall itself writes in its data folder. Anything else there (a backup someone put
+# What home2play itself writes in its data folder. Anything else there (a backup someone put
 # there by hand, files of a newer version) is left alone and listed by unknown_data_entries().
 _OWN_DATA_ENTRIES = (
     "logs",
@@ -86,7 +86,7 @@ _LEDGER_ENTRIES = ("system-changes.json", "system-changes.json.lock")
 
 
 def unknown_data_entries() -> list[Path]:
-    """Files in DeckInstall's data folder that "Remove everything" does not manage."""
+    """Files in home2play's data folder that "Remove everything" does not manage."""
     known = {*_OWN_DATA_ENTRIES, *_LEDGER_ENTRIES}
     out: list[Path] = []
     for data in data_dirs():

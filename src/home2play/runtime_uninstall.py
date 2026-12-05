@@ -1,4 +1,4 @@
-"""Uninstall the runtimes DeckInstall downloaded: umu-run, Steam Runtime 4, Proton, MangoHud, OptiScaler.
+"""Uninstall the runtimes home2play downloaded: umu-run, Steam Runtime 4, Proton, MangoHud, OptiScaler.
 
 Each item can be removed on its own or all together. Nothing here is needed to keep games and
 saves: "Update runtimes" (or the next launch) downloads what is missing again. Removing the
@@ -34,7 +34,7 @@ class RuntimeItem:
 
 
 def _managed_mangohud_layers() -> list[tuple[Path, int]]:
-    """List the user Vulkan manifests pointing into DeckInstall's MangoHud dir."""
+    """List the user Vulkan manifests pointing into home2play's MangoHud dir."""
     mh_resolved = rm.get_mangohud_dir().resolve()
     layer_dir = rm.get_user_vulkan_layer_dir()
     layers = []
@@ -52,7 +52,7 @@ def _managed_mangohud_layers() -> list[tuple[Path, int]]:
 
 
 def _proton_users(paths: SteamPaths | None, games: list[StandaloneGame]) -> dict[str, list[str]]:
-    """{Proton folder/tool name: games using it} for DeckInstall games and Steam shortcuts."""
+    """{Proton folder/tool name: games using it} for home2play games and Steam shortcuts."""
     from .proton_policy import effective_proton_name
 
     users: dict[str, list[str]] = {}
@@ -111,7 +111,7 @@ def list_runtimes(paths: SteamPaths | None = None) -> list[RuntimeItem]:
 
     users = _proton_users(paths, games)
     compat_dir = rm.get_compat_tools_dir()
-    # Every Proton in the user's compatibilitytools.d, whoever installed it (DeckInstall, umu-run,
+    # Every Proton in the user's compatibilitytools.d, whoever installed it (home2play, umu-run,
     # ProtonUp...); the system's (/usr/share) are never listed.
     managed_tools: list[Path] = []
     if compat_dir.is_dir():
@@ -177,7 +177,7 @@ def uninstall(items: list[RuntimeItem]) -> tuple[list[str], list[str]]:
                 rm.remove_compat_tool(item.path)
                 changed = True
             else:
-                raise ValueError(f"Runtime is not in DeckInstall's reach: {item.path}")
+                raise ValueError(f"Runtime is not in home2play's reach: {item.path}")
             if changed:
                 removed.append(item.name)
         except (OSError, ValueError) as exc:

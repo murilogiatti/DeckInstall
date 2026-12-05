@@ -1,4 +1,4 @@
-"""Saves of games DeckInstall does not manage: Steam store games and the Xodus Nexus launcher.
+"""Saves of games home2play does not manage: Steam store games and the Xodus Nexus launcher.
 
 Read only: this module finds where the saves are, the snapshot/restore code in save_sync does the rest.
 """
@@ -36,7 +36,7 @@ def default_home() -> Path:
 
 
 class ExternalSaves(NamedTuple):
-    """Where one game outside the DeckInstall library keeps its saves."""
+    """Where one game outside the home2play library keeps its saves."""
 
     name: str
     source: str  # "steam" | "nexus"

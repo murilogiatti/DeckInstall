@@ -202,7 +202,7 @@ def _running_steam_root(roots: list[Path], proc_root: Path | None = None) -> Pat
 
 
 def unsupported_snap_steam(home: Path | None = None) -> Path | None:
-    """The Snap Steam data folder when one exists: DeckInstall does not support it."""
+    """The Snap Steam data folder when one exists: home2play does not support it."""
     base = home if home is not None else Path.home()
     for rel in SNAP_STEAM_ROOTS:
         if (base / rel / "userdata").is_dir():

@@ -1,4 +1,4 @@
-"""Adopt games from other launchers into a DeckInstall library (one game = one prefix).
+"""Adopt games from other launchers into a home2play library (one game = one prefix).
 
 Three steps, each safe to call from a worker thread:
 
@@ -94,7 +94,7 @@ W_NO_PREFIX = "no_prefix"  # a new prefix is created
 W_GAME_IN_DRIVE_C = "game_in_drive_c"  # the game folder is moved out of the prefix
 W_NEEDS_GAME_FOLDER = "needs_game_folder"  # umu prefix without a recognizable game: ask for it
 W_GAME_ROOT_GUESSED = "game_root_guessed"  # game folder inferred from the exe; check it
-W_PREFIX_INTERNAL = "prefix_on_internal_disk"  # library on exFAT/NTFS: prefix goes to ~/DeckInstall
+W_PREFIX_INTERNAL = "prefix_on_internal_disk"  # library on exFAT/NTFS: prefix goes to ~/home2play
 W_PREFIX_IN_GAME_DIR = "prefix_inside_game_dir"  # prefix stays with the game; saves copied
 W_LAUNCHER_ENTRY_BREAKS = "launcher_entry_breaks"  # the source launcher's entry will stop working
 W_STEAM_SHORTCUT_BREAKS = "steam_shortcut_breaks"  # moved game, shortcut kept
@@ -581,7 +581,7 @@ def _scan_steam(paths: SteamPaths) -> list[AdoptionCandidate]:
         prefix: Path | None = None
         if compat.is_symlink():
             if any(is_within(compat, r) for r in _managed_roots(_lib.PREFIXES)):
-                continue  # already a DeckInstall game linked into Steam
+                continue  # already a home2play game linked into Steam
             prefix = compat
         elif compat.is_dir():
             prefix = compat
@@ -614,7 +614,7 @@ def _scan_steam(paths: SteamPaths) -> list[AdoptionCandidate]:
 
 
 def _is_managed(c: AdoptionCandidate) -> bool:
-    """True when DeckInstall already manages this game (manifest, library folder or prefix)."""
+    """True when home2play already manages this game (manifest, library folder or prefix)."""
     if c.game_dir is not None:
         if find_manifest(c.game_dir) is not None or _lib.find_library_root(c.game_dir) is not None:
             return True
@@ -765,7 +765,7 @@ def find_adoption_candidates(
 ) -> list[AdoptionCandidate]:
     """Read-only scan of every supported source. Steam shortcuts need paths (current user).
 
-    Games DeckInstall already manages are left out; the same exe/folder found by another
+    Games home2play already manages are left out; the same exe/folder found by another
     source and Steam merges the Steam shortcut into the primary candidate without duplicating it.
     """
     home_dir = home or Path.home()

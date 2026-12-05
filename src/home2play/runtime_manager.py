@@ -69,7 +69,7 @@ MANGOHUD_RELEASES_API = (
 )
 
 UPDATE_CACHE_TTL_SECONDS = 24 * 60 * 60
-USER_AGENT = f"DeckInstall/{__version__}"
+USER_AGENT = f"home2play/{__version__}"
 # Release tags ("UMU-Proton-11.0-2e") and folders (umu-run adds the arch: "UMU-Proton-11.0-2e-x86_64").
 _UMU_PROTON_TAG_RE = re.compile(r"^UMU-Proton-(\d+)\.(\d+)-(\d+)([A-Za-z]*)(?:-(?:x86_64|aarch64))?$")
 _WINETRICKS_VERB_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -248,7 +248,7 @@ def detect_gpu_profile() -> GpuProfile:
 
 
 def get_runtime_dir() -> Path:
-    """Return the portable DeckInstall runtime root directory."""
+    """Return the portable home2play runtime root directory."""
     return formerly_fixed_path(data_dir() / "runtime", data_dir(home=Path.home()) / "runtime")
 
 
@@ -273,7 +273,7 @@ def get_optiscaler_dir() -> Path:
 
 
 def get_mangohud_dir() -> Path:
-    """Official MangoHud build kept by DeckInstall (lib32/, lib64/ and the layer manifests)."""
+    """Official MangoHud build kept by home2play (lib32/, lib64/ and the layer manifests)."""
     return get_runtime_dir() / "mangohud"
 
 
@@ -289,7 +289,7 @@ _MANAGED_MARKER = ".deckinstall-managed"
 
 
 def official_mangohud_installed() -> bool:
-    """True when the user layers point at DeckInstall's official MangoHud and its libraries exist."""
+    """True when the user layers point at home2play's official MangoHud and its libraries exist."""
     for json_name, lib in _MANGOHUD_LAYERS:
         expected = get_mangohud_dir() / lib / "libMangoHud.so"
         try:
@@ -401,7 +401,7 @@ def ensure_mangohud(force_update: bool = False, progress_cb: ProgressCb | None =
     """Install (or update) the official MangoHud from GitHub for this user, on any distro, without root.
 
     Distro packages can be built without NVIDIA support (Debian/Ubuntu "DFSG": NVML removed), so
-    DeckInstall always uses the upstream build: libraries under runtime/mangohud and the Vulkan
+    home2play always uses the upstream build: libraries under runtime/mangohud and the Vulkan
     layer manifests in ~/.local/share/vulkan/implicit_layer.d, which win over a system MangoHud.
     """
     mh_dir = get_mangohud_dir()
@@ -496,7 +496,7 @@ def optiscaler_versions(*, force: bool = False) -> tuple[str, str]:
 
 @_serialize_runtime("mangohud")
 def uninstall_mangohud() -> bool:
-    """Remove DeckInstall's official MangoHud and its user layers (a layer pointing elsewhere is kept)."""
+    """Remove home2play's official MangoHud and its user layers (a layer pointing elsewhere is kept)."""
     mh_dir = get_mangohud_dir()
     mh_resolved = mh_dir.resolve()
     removed = False
@@ -526,7 +526,7 @@ def uninstall_mangohud() -> bool:
 
 
 def _remove_runtime_dir(path: Path, version_keys: tuple[str, ...] = ()) -> bool:
-    """Remove a runtime folder that DeckInstall downloaded (never a symlink)."""
+    """Remove a runtime folder that home2play downloaded (never a symlink)."""
     if not path.is_dir() or path.is_symlink():
         return False
     shutil.rmtree(path)
@@ -586,7 +586,7 @@ def _is_writable_dir_candidate(path: Path) -> bool:
 
 
 def get_compat_tools_dir() -> Path:
-    """Return the Steam compatibilitytools.d directory DeckInstall installs Proton into."""
+    """Return the Steam compatibilitytools.d directory home2play installs Proton into."""
     for extra_dir in _iter_extra_compat_tool_dirs():
         if _is_writable_dir_candidate(extra_dir):
             return extra_dir
@@ -1437,7 +1437,7 @@ def _verify_release_asset_integrity(
 
 
 def find_system_umu_run() -> Path | None:
-    """Return a system-installed umu-run binary outside DeckInstall's managed runtime dir, or None."""
+    """Return a system-installed umu-run binary outside home2play's managed runtime dir, or None."""
     found = shutil.which("umu-run")
     if not found:
         return None
@@ -1533,7 +1533,7 @@ def ensure_umu_run(
 
 
 def optiscaler_downloaded() -> bool:
-    """True when DeckInstall's OptiScaler package is on disk (games use copies of it)."""
+    """True when home2play's OptiScaler package is on disk (games use copies of it)."""
     return _has_optiscaler_dll(get_optiscaler_dir())
 
 
@@ -1785,9 +1785,9 @@ def repair_managed_proton(
     proton_dir: Path,
     progress_cb: ProgressCallback | None = None,
 ) -> Path:
-    """Replace a broken Proton DeckInstall installed, after the new copy is downloaded and checked."""
+    """Replace a broken Proton home2play installed, after the new copy is downloaded and checked."""
     if not is_managed_compat_tool(proton_dir):
-        raise ValueError(f"Refusing to repair a compatibility tool installed outside DeckInstall: {proton_dir}")
+        raise ValueError(f"Refusing to repair a compatibility tool installed outside home2play: {proton_dir}")
     _emit_progress(progress_cb, f"Replacing broken Proton directory {proton_dir.name}...", 0)
     return ensure_umu_proton(force_update=True, progress_cb=progress_cb)
 
@@ -1812,7 +1812,7 @@ def ensure_umu_proton(
                 return candidate
         managed = next((candidate for candidate in existing if is_managed_compat_tool(candidate)), None)
         if managed is not None:
-            logging.warning("Repairing broken DeckInstall UMU-Proton: %s (%s)", managed, first_report)
+            logging.warning("Repairing broken home2play UMU-Proton: %s (%s)", managed, first_report)
             return repair_managed_proton(managed, progress_cb=progress_cb)
         logging.warning("UMU-Proton integrity check failed; preserving manually installed copies.")
 
@@ -1876,7 +1876,7 @@ def ensure_umu_proton(
             raise RuntimeError(f"Invalid UMU-Proton package {tag}: {report.error}")
         atomic_write_text(extracted_root / _MANAGED_MARKER, f"{tag}\n")
         if (target_dir.exists() or target_dir.is_symlink()) and not is_managed_compat_tool(target_dir):
-            raise ValueError(f"Refusing to overwrite a compatibility tool installed outside DeckInstall: {target_dir}")
+            raise ValueError(f"Refusing to overwrite a compatibility tool installed outside home2play: {target_dir}")
         with _publish_runtime_directory(extracted_root, target_dir):
             pass
 
@@ -1983,7 +1983,7 @@ def remove_compat_tool(
             f"Refusing to remove non-direct child of compatibilitytools.d: {tool_path}"
         )
     if managed_only and not is_managed_compat_tool(tool_path):
-        raise ValueError(f"Runtime is not managed by DeckInstall: {tool_path}")
+        raise ValueError(f"Runtime is not managed by home2play: {tool_path}")
     if discard is None:
         shutil.rmtree(tool_path)
     else:
@@ -2091,6 +2091,7 @@ _KERNEL_MODULES = Path("/lib/modules")
 # On-disk name shared with earlier releases.
 _NTSYNC_MODULE_CONF = "/etc/modules-load.d/deckinstall-ntsync.conf"
 _NTSYNC_UDEV_RULE = "/etc/udev/rules.d/60-deckinstall-ntsync.rules"
+# On-disk format shared with earlier versions (files they wrote under /etc must stay recognised).
 _NTSYNC_MARKER = "# Written by DeckInstall to enable NTSync"
 
 
@@ -2132,7 +2133,7 @@ def enable_ntsync(confirmed: bool = False) -> tuple[bool, str]:
         f"for file in {module_conf} {udev_rule}; do\n"
         '  if [ -L "$file" ] || { [ -e "$file" ] && '
         f'{{ [ ! -f "$file" ] || ! grep -Fxq {shlex.quote(_NTSYNC_MARKER)} "$file"; }}; }}; then\n'
-        '    printf "%s\\n" "$file: refusing to replace a file not written by DeckInstall" >&2\n'
+        '    printf "%s\\n" "$file: refusing to replace a file not written by home2play" >&2\n'
         "    exit 3\n"
         "  fi\n"
         "done\n"
@@ -2237,7 +2238,7 @@ def fix_bwrap_userns(confirmed: bool = False) -> tuple[bool, str]:
         # Never replace a profile someone else wrote (ours carries the marker or the old exact line).
         f"if [ -e {BWRAP_PROFILE} ] && ! grep -q -e '{_BWRAP_MARKER}' "
         f"-e 'profile bwrap /usr/bin/bwrap flags=(unconfined)' {BWRAP_PROFILE}; then "
-        f"echo '{BWRAP_PROFILE} exists and was not written by DeckInstall.' >&2; exit 3; fi; "
+        f"echo '{BWRAP_PROFILE} exists and was not written by home2play.' >&2; exit 3; fi; "
         f"cat <<'EOF' >{BWRAP_PROFILE}\n"
         f"{_BWRAP_MARKER}\n"
         "abi <abi/4.0>,\n"
@@ -2281,6 +2282,7 @@ def fix_bwrap_userns(confirmed: bool = False) -> tuple[bool, str]:
 
 
 BWRAP_PROFILE = "/etc/apparmor.d/bwrap"
+# On-disk format shared with earlier versions (profiles they wrote must stay recognised).
 _BWRAP_MARKER = "# Written by DeckInstall"
 
 

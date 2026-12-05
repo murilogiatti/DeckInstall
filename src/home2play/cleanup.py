@@ -1,7 +1,7 @@
 """Maintenance cleanup: declarative rules that find leftovers safe to review for removal.
 
 Each rule belongs to one group shown in the Maintenance page:
-games (leftovers of DeckInstall/Steam games), runtimes (old Proton/runtimes),
+games (leftovers of home2play/Steam games), runtimes (old Proton/runtimes),
 launchers (prefixes left by other game launchers) and game caches/logs.
 """
 
@@ -764,7 +764,7 @@ def _find_orphan_shadercache(ctx: _ScanContext) -> Iterator[_Found]:
 
 
 def _find_orphan_game_caches(ctx: _ScanContext) -> Iterator[_Found]:
-    """DeckInstall shader caches (<library>/Caches/<id>) whose game is gone; absent disks keep theirs."""
+    """home2play shader caches (<library>/Caches/<id>) whose game is gone; absent disks keep theirs."""
     from .standalone import find_orphan_shader_caches
 
     if ctx._custom_home:

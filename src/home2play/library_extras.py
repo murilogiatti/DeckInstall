@@ -1,7 +1,7 @@
-"""Library comforts kept in the app settings: favorite games and DeckInstall's own play time.
+"""Library comforts kept in the app settings: favorite games and home2play's own play time.
 
 Keys are the Library row keys ("standalone:<dir>", "steam:<appid>", "external:..."). Steam keeps
-its own play time for Steam shortcuts, so only games DeckInstall starts itself are counted here.
+its own play time for Steam shortcuts, so only games home2play starts itself are counted here.
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ def add_session(settings: _Settings, key: str, seconds: float, ended_at: float |
 
 
 def playtime(settings: _Settings, key: str) -> tuple[float, float]:
-    """(total seconds, last played as a Unix time); (0, 0) when never played from DeckInstall."""
+    """(total seconds, last played as a Unix time); (0, 0) when never played from home2play."""
     total, last = _playtime_table(settings).get(key, [0.0, 0.0])
     return total, last
 

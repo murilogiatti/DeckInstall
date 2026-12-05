@@ -59,7 +59,7 @@ def _load(game_dir: Path) -> StandaloneGame:
         raise FileNotFoundError(f"Standalone manifest not found in {game_dir}")
     if game.meta.get("read_only_future"):
         raise ValueError(
-            f"Game {game.name} uses a newer manifest schema; update DeckInstall before modifying it"
+            f"Game {game.name} uses a newer manifest schema; update home2play before modifying it"
         )
     return game
 

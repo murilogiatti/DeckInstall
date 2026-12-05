@@ -75,7 +75,7 @@ def test_bwrap_profile_never_overwrites_a_foreign_one(monkeypatch: pytest.Monkey
         run.return_value = mock.Mock(returncode=0, stdout="", stderr="")
         assert runtime_manager.fix_bwrap_userns(confirmed=True)[0]
     script = run.call_args.args[0][-1]
-    assert "was not written by DeckInstall" in script and "# Written by DeckInstall" in script
+    assert "was not written by home2play" in script and "# Written by DeckInstall" in script
     (change,) = system_changes.list_changes()
     assert change["kind"] == system_changes.KIND_APPARMOR and "apparmor_parser -R" in change["undo"]
 

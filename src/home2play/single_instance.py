@@ -1,4 +1,4 @@
-"""Single-instance guard for DeckInstall (QLockFile + QLocalServer in XDG_RUNTIME_DIR).
+"""Single-instance guard for home2play (QLockFile + QLocalServer in XDG_RUNTIME_DIR).
 
 Acquiring ownership before creating MainWindow ensures a second launch activates and raises
 the existing window (receiving an ACK over the private socket) and exits cleanly.

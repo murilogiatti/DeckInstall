@@ -15,7 +15,7 @@ from . import __version__
 
 STEAM_SEARCH_URL = "https://store.steampowered.com/api/storesearch/"
 STEAM_CDN_BASE = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps"
-USER_AGENT = f"DeckInstall/{__version__}"
+USER_AGENT = f"home2play/{__version__}"
 _MAX_IMAGE_BYTES = 16 * 1024 * 1024
 
 

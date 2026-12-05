@@ -1,4 +1,4 @@
-"""Ledger of what DeckInstall changed outside its own folders (system-changes.json).
+"""Ledger of what home2play changed outside its own folders (system-changes.json).
 
 Every change to the system or to another app's settings is recorded here with how to undo it:
 packages installed with pkexec, the AppArmor profile for bwrap, Flatpak Steam folder access.

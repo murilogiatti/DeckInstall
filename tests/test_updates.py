@@ -208,7 +208,7 @@ def test_card_rows_badge_and_banner_follow_the_check(monkeypatch: pytest.MonkeyP
             assert win.btn_update_runtimes.isEnabled() and win.btn_update_runtimes.text().endswith("(2)")
             boxes = {c: w for c, w in win._update_checks.items() if isinstance(w, QCheckBox)}
             assert boxes["app"].isChecked() and not boxes["umu_proton"].isEnabled()
-            assert not win.message_bar.isHidden() and "DeckInstall" in win.message_bar.text()
+            assert not win.message_bar.isHidden() and "home2play" in win.message_bar.text()
             assert not win.btn_updates_check.isEnabled()  # a minute before asking GitHub again
             boxes["app"].setChecked(False)
             boxes["umu"].setChecked(False)

@@ -120,7 +120,7 @@ def _legacy_layout() -> bool:
 
 
 def uses_library_layout() -> bool:
-    """True when new installs go to a DeckInstall library (not to an overridden games folder)."""
+    """True when new installs go to a home2play library (not to an overridden games folder)."""
     return not _legacy_layout()
 
 
@@ -213,7 +213,7 @@ def _find_library_root_cached(game_dir: Path) -> Path | None:
 
 
 def _games_roots_for(game_dir: Path) -> list[Path]:
-    """Games folders DeckInstall manages: empty wrappers are pruned up to (not including) them."""
+    """Games folders home2play manages: empty wrappers are pruned up to (not including) them."""
     roots = [get_games_dir(), get_legacy_games_dir()]
     lib_root = _find_library_root_cached(game_dir)
     if lib_root is not None:
@@ -222,7 +222,7 @@ def _games_roots_for(game_dir: Path) -> list[Path]:
 
 
 def _managed_roots(sub: str, game_dir: Path | None = None) -> list[Path]:
-    """Folders where DeckInstall may keep prefixes (sub=Prefixes) or caches (sub=Caches)."""
+    """Folders where home2play may keep prefixes (sub=Prefixes) or caches (sub=Caches)."""
     if sub == _lib.PREFIXES:
         roots = [get_prefixes_dir(), get_legacy_prefixes_dir()]
     else:
@@ -518,7 +518,7 @@ _LAUNCH_BACKUP_SUFFIX = ".orig"
 
 
 def _is_deckinstall_launcher(script: Path) -> bool:
-    """True when script was written by DeckInstall (marker, run-log lines or the old fixed header)."""
+    """True when script was written by home2play (marker, run-log lines or the old fixed header)."""
     try:
         head = script.read_bytes()[:4096].decode("utf-8", errors="replace")
     except OSError:
@@ -1320,7 +1320,7 @@ def change_standalone_exe(game_dir: Path, new_exe: Path) -> StandaloneGame:
         raise FileNotFoundError(f"Standalone manifest not found in {game_dir}")
     if game.meta.get("read_only_future"):
         raise ValueError(
-            f"Game {game.name} uses a newer manifest schema; update DeckInstall before modifying it"
+            f"Game {game.name} uses a newer manifest schema; update home2play before modifying it"
         )
     if not new_exe.is_file() or not is_within(new_exe, game.game_dir, strict=True):
         raise ValueError(f"The executable must be a file inside the game folder: {new_exe}")
@@ -1885,7 +1885,7 @@ def _load_manifest(manifest_path: Path) -> StandaloneGame | None:
 
 
 def owned_shortcut_appids(game: StandaloneGame) -> set[int]:
-    """Steam shortcut AppIDs that belong to this game: added to Steam by DeckInstall, or the
+    """Steam shortcut AppIDs that belong to this game: added to Steam by home2play, or the
     shortcut it was adopted from (kept in Steam, now running the same prefix)."""
     out: set[int] = set()
     source = game.meta.get("source") or {}
@@ -2165,7 +2165,7 @@ def _launcher_paths_stale(text: str, game: StandaloneGame) -> bool:
 
 
 def refresh_launcher_if_outdated(game: StandaloneGame) -> bool:
-    """Rewrite a launch.sh that DeckInstall wrote in an older format or for an old mountpoint.
+    """Rewrite a launch.sh that home2play wrote in an older format or for an old mountpoint.
 
     A launch.sh the user replaced with their own (or belonging to a newer manifest schema) is never touched.
     """
@@ -2221,7 +2221,7 @@ def update_standalone_launch_options(
         raise FileNotFoundError(f"Standalone manifest not found in {game_dir}")
     if game.meta.get("read_only_future"):
         raise ValueError(
-            f"Game {game.name} uses a newer manifest schema; update DeckInstall before modifying it"
+            f"Game {game.name} uses a newer manifest schema; update home2play before modifying it"
         )
 
     game.winedlloverrides = winedlloverrides.strip()
@@ -2272,7 +2272,7 @@ def find_orphan_shader_caches(games_dir: Path | None = None) -> list[OrphanCache
     if not caches_dirs:
         return []
 
-    # Only DeckInstall's own libraries and the legacy ~/Games decide which games exist, never the
+    # Only home2play's own libraries and the legacy ~/Games decide which games exist, never the
     # user's scan folders (a disk that is not a scan folder must not make its caches look orphaned).
     active_games = list_standalone_games(games_dir=games_dir)
     active_caches: set[Path] = set()

@@ -145,7 +145,7 @@ def compute_library_runner_labels(
     from .proton_policy import newest_default_proton
 
     newest = newest_default_proton()
-    # "Default" means two things: Steam's own default tool, or DeckInstall's newest UMU-Proton.
+    # "Default" means two things: Steam's own default tool, or home2play's newest UMU-Proton.
     steam_default_lbl = tr("proton.steam_default_label")
     default_lbl = tr("proton.default_is", name=newest.name) if newest is not None else tr("proton.default_label")
     native_lbl = tr("library.tag_native_linux")

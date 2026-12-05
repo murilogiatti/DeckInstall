@@ -176,6 +176,7 @@ def build_run_plan(
         f"{part.partition('=')[0]}={marker}" if _is_env_assignment(part) else shlex.quote(part) for part in cmd
     ]
     shown = " ".join([*masked_env, *shown_cmd])
+    # "== DeckInstall:" is the run-log line format earlier versions wrote and save_sync reads back.
     header_lines = [f"== DeckInstall: command: {shown}"]
 
     header_keys = seen_keys | {
@@ -437,7 +438,7 @@ def _run_with_inhibit(
             inhibit_bin,
             "--what=idle",
             "--mode=block",
-            "--who=DeckInstall",
+            "--who=home2play",
             f"--why={why}",
             "bash",
             "-c",
@@ -468,7 +469,7 @@ def run_game(uid: str, extra_args: Sequence[str] = ()) -> int:
     """Locate a standalone game by uid, run it via umu-run with logging, and return its exit code."""
     game = find_game_by_uid(uid)
     if game is None:
-        print(f"DeckInstall: game not found for uid {uid!r}", file=sys.stderr)
+        print(f"home2play: game not found for uid {uid!r}", file=sys.stderr)
         return 2
 
     log_dir = _sa.game_log_dir(game)
@@ -503,7 +504,7 @@ def run_game(uid: str, extra_args: Sequence[str] = ()) -> int:
         logging.exception("Unexpected error running game %s", uid)
         sink.write_line(f"== DeckInstall: error: {exc}", force=True)
         sink.write_line(f"== DeckInstall: exit code 1 at {_now_iso()}", force=True)
-        print(f"DeckInstall: failed to run {uid}: {exc}", file=sys.stderr)
+        print(f"home2play: failed to run {uid}: {exc}", file=sys.stderr)
         return 1
     finally:
         sink.close()

@@ -1,4 +1,4 @@
-"""`deckinstall --doctor`: what this machine offers DeckInstall, as text or JSON.
+"""`deckinstall --doctor`: what this machine offers home2play, as text or JSON.
 
 Read-only. Every check runs with a short timeout and never needs a display, Steam or the network,
 so the report also works over ssh and in a bug report ("Copy diagnostics" in Maintenance).
@@ -23,7 +23,7 @@ WARN = "warn"
 FAIL = "fail"
 INFO = "info"
 
-# Tools DeckInstall can use, and what each is for (shown next to "missing").
+# Tools home2play can use, and what each is for (shown next to "missing").
 _TOOLS: dict[str, str] = {
     "7z": "unpack the OptiScaler download (.7z)",
     "7zz": "unpack the OptiScaler download (.7z)",
@@ -80,7 +80,7 @@ def _system() -> list[dict[str, str]]:
         _check(
             "immutable",
             INFO,
-            "yes: DeckInstall never installs system packages here" if is_immutable_os() else "no",
+            "yes: home2play never installs system packages here" if is_immutable_os() else "no",
         ),
         _check("session", INFO, f"{session or 'unknown'} desktop={os.environ.get('XDG_CURRENT_DESKTOP', '')}"),
     ]
@@ -147,7 +147,7 @@ def _userns() -> list[dict[str, str]]:
             _check(
                 "userns",
                 FAIL,
-                f"bwrap --unshare-user failed: {text or code}. On Ubuntu, DeckInstall offers the "
+                f"bwrap --unshare-user failed: {text or code}. On Ubuntu, home2play offers the "
                 "AppArmor fix when it sets up umu-run",
             )
         ]

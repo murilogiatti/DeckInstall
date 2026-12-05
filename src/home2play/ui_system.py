@@ -1,4 +1,4 @@
-"""Main-window actions about the system itself: diagnostics, sandboxed Steam access, removing DeckInstall."""
+"""Main-window actions about the system itself: diagnostics, sandboxed Steam access, removing home2play."""
 
 from __future__ import annotations
 

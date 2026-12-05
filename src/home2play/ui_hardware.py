@@ -1,4 +1,4 @@
-"""Settings > General > System: what DeckInstall detected on this computer and what it means for games."""
+"""Settings > General > System: what home2play detected on this computer and what it means for games."""
 
 from __future__ import annotations
 

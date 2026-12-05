@@ -1,4 +1,4 @@
-"""Bulk OptiScaler install/remove for DeckInstall games, Steam shortcuts and Steam store games."""
+"""Bulk OptiScaler install/remove for home2play games, Steam shortcuts and Steam store games."""
 
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ def _collect_targets(paths: SteamPaths | None) -> list[BulkTarget]:
         if sc.appid_u32 in owned:
             continue
         raw = _strip_vdf_quotes(sc.exe)
-        # Only shortcuts that point straight at a Windows .exe (DeckInstall's launch.sh games are listed above).
+        # Only shortcuts that point straight at a Windows .exe (home2play's launch.sh games are listed above).
         if not raw.lower().endswith(".exe"):
             continue
         exe = Path(raw)
@@ -135,7 +135,7 @@ def _source_text(t: BulkTarget) -> str:
 def _install_files(
     targets: list[BulkTarget], remove: bool, backend: str, *, auto_snapshot: bool = True,
 ) -> tuple[list[BulkOutcome], list[VdfWrite]]:
-    """Copy/remove OptiScaler files (Steam may stay open); save DeckInstall games; return the Steam writes."""
+    """Copy/remove OptiScaler files (Steam may stay open); save home2play games; return the Steam writes."""
     outcomes: list[BulkOutcome] = []
     writes: list[VdfWrite] = []
     prior = {t.exe_path: inspect_optiscaler_state(t.exe_path) for t in targets if t.steam_shortcut is not None}
@@ -261,7 +261,7 @@ def bulk_optiscaler_dialog(
     win: MainWindow, *, target_version: str = "", cleanup_only: bool = False,
     on_close: Callable[[], None] | None = None, quiet_if_current: bool = False,
 ) -> None:
-    """Scan DeckInstall games in the background, then open the bulk OptiScaler dialog.
+    """Scan home2play games in the background, then open the bulk OptiScaler dialog.
 
     quiet_if_current (after an OptiScaler update): open only when a game holds a copy other than
     target_version, and say nothing otherwise.

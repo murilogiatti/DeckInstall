@@ -812,7 +812,7 @@ def test_manually_installed_umu_proton_is_preserved(tmp_path: Path, monkeypatch:
     })
     download = Mock()
     monkeypatch.setattr(runtime_manager, "_download_file", download)
-    with pytest.raises(ValueError, match="outside DeckInstall"):
+    with pytest.raises(ValueError, match="outside home2play"):
         runtime_manager.repair_managed_proton(tool)
     with pytest.raises(ValueError, match="was preserved"):
         runtime_manager.ensure_umu_proton()  # a broken copy someone else put there is never replaced

@@ -922,7 +922,7 @@ def install_optiscaler_for_game(
         _backup_if_needed(target_proxy_path, managed_paths, backed_up_files, track)
         _journal()
 
-        # Remove stale files from a previous DeckInstall OptiScaler install (e.g. proxy DLL change)
+        # Remove stale files from a previous home2play OptiScaler install (e.g. proxy DLL change)
         if existing_state is not None:
             for old_file in existing_state.installed_files:
                 if old_file.is_file() or old_file.is_symlink():
@@ -1139,7 +1139,7 @@ def _restore_untracked_backups(exe_dir: Path, max_depth: int = 4) -> int:
 
 
 def _record_in_game_manifest(exe_dir: Path, state: OptiScalerState | None) -> None:
-    """Mirror the OptiScaler install (or its removal) into the DeckInstall game manifest, if any."""
+    """Mirror the OptiScaler install (or its removal) into the home2play game manifest, if any."""
     try:
         from .manifest import find_manifest
         from .standalone import _load_manifest, _write_manifest
@@ -1281,7 +1281,7 @@ def bulk_optiscaler_targets(
 
 
 def standalone_bulk_target(game: Any) -> BulkTarget:
-    """Wrap a DeckInstall StandaloneGame as a BulkTarget."""
+    """Wrap a home2play StandaloneGame as a BulkTarget."""
     return BulkTarget(
         name=game.name,
         exe_path=game.exe_path,

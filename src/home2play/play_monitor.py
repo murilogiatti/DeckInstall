@@ -1,6 +1,6 @@
 """Play button state per game: Loading -> Running -> back to Play, or Error with the log tail.
 
-Each launch is a QProcess in its own session (closing DeckInstall never kills the game; the app
+Each launch is a QProcess in its own session (closing home2play never kills the game; the app
 exits with os._exit, so no QProcess destructor runs). A launcher that exits 0 right away (umu,
 Heroic, a launch.sh that forks) is followed through /proc: any process whose command line, cwd
 or WINEPREFIX points at the game's folders counts as the game. Steam shortcuts (steam://) have
@@ -99,15 +99,15 @@ def _scope_works(systemd_run: str) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     if done.returncode != 0:
-        logging.warning("systemd-run --scope does not work here: games share DeckInstall's scope")
+        logging.warning("systemd-run --scope does not work here: games share home2play's scope")
     return done.returncode == 0
 
 
 def _in_own_scope(cmd: list[str], env: dict[str, str] | None) -> list[str]:
     """cmd in a systemd scope of its own, when the user's systemd answers.
 
-    Otherwise the game shares DeckInstall's scope: when the kernel kills the game for lack of
-    memory, systemd stops the whole scope (OOMPolicy=stop) and DeckInstall closes with it.
+    Otherwise the game shares home2play's scope: when the kernel kills the game for lack of
+    memory, systemd stops the whole scope (OOMPolicy=stop) and home2play closes with it.
     systemd-run --scope execs the command in place: same PID, session and exit code.
     A command that cannot start is left alone, so it still fails as FailedToStart.
     """
@@ -507,7 +507,7 @@ class PlayMonitor(QObject):
     changed = Signal(str)  # key: state (or the Loading animation frame) changed
     failed = Signal(str, str, str)  # key, game name, diagnosis (message + log tail)
     timed_out = Signal(str, str, bool)  # key, game name, steam shortcut
-    session_ended = Signal(str, float)  # key, seconds since launch (games DeckInstall started itself)
+    session_ended = Signal(str, float)  # key, seconds since launch (games home2play started itself)
 
     FAST_FAIL_S = 20.0  # exiting with an error before this is a failed launch
     LOADING_TIMEOUT_S = 60.0  # Loading without any sign of life

@@ -169,7 +169,7 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
     clean_layout.addLayout(footer)
     layout.addWidget(clean_card, 1)
 
-    # Last and apart: undo everything DeckInstall changed on this PC.
+    # Last and apart: undo everything home2play changed on this PC.
     remove_card, remove_layout, _top = section_card(tr("remove_all.card_title"), tr("remove_all.open_tip"))
     btn_remove_all = QPushButton(tr("remove_all.open_btn"))
     btn_remove_all.setObjectName("dangerBtn")

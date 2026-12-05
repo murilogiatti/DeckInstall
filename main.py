@@ -1,4 +1,4 @@
-"""Entry point for DeckInstall."""
+"""Entry point for home2play."""
 
 from __future__ import annotations
 

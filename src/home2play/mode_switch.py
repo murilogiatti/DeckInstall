@@ -106,7 +106,7 @@ def _restore_compatdata_backup(game: StandaloneGame) -> None:
 def switch_to_standalone(
     paths: SteamPaths | None, game: StandaloneGame, *, menu: bool = True, desktop: bool | None = None,
 ) -> StandaloneGame:
-    """DeckInstall runs the game from now on: remove its Steam shortcuts and compatdata link,
+    """home2play runs the game from now on: remove its Steam shortcuts and compatdata link,
     then create the chosen launchers. ``paths`` may be None when Steam is gone.
 
     desktop=None: recreate the Desktop launcher only if the game had one before it went to Steam.

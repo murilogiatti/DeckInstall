@@ -1,4 +1,4 @@
-""""Remove everything DeckInstall added": one checkbox per part, games and saves never included."""
+""""Remove everything home2play added": one checkbox per part, games and saves never included."""
 
 from __future__ import annotations
 

@@ -1,5 +1,5 @@
 """Adoption wizard: one place to bring games from Hydra, Heroic, Lutris, Bottles, umu, old Steam
-shortcuts and loose folders into a DeckInstall library (adopt.py does the work).
+shortcuts and loose folders into a home2play library (adopt.py does the work).
 
 Page 1 lists what was found (scan in a worker), page 2 shows each selected game's options and plan
 (planned in a worker: sizes, same/other disk, free space, warnings, blockers), page 3 adopts the

@@ -795,7 +795,7 @@ def copy_or_move_dir_contents(src_dir: Path, dst_dir: Path, move: bool) -> None:
 
 _APPIMAGE_ENV_KEYS = ("APPIMAGE", "APPDIR", "ARGV0", "OWD")
 _PATH_ENV_KEYS = ("PATH", "LD_LIBRARY_PATH", "QT_PLUGIN_PATH")
-# Set for DeckInstall's own interpreter/Qt or API tokens; a game, installer or Steam must never inherit them.
+# Set for home2play's own interpreter/Qt or API tokens; a game, installer or Steam must never inherit them.
 _APP_ONLY_ENV_KEYS = (
     "PYTHONHOME",
     "PYTHONPATH",
@@ -840,7 +840,7 @@ def sleep_inhibit_problem(timeout: float = 5.0) -> str:
         return "systemd-inhibit is not installed"
     try:
         proc = subprocess.run(
-            [exe, "--what=idle", "--mode=block", "--who=DeckInstall", "--why=check", "true"],
+            [exe, "--what=idle", "--mode=block", "--who=home2play", "--why=check", "true"],
             capture_output=True, text=True, timeout=timeout, check=False, env=clean_child_env(),
         )
     except subprocess.TimeoutExpired:
@@ -854,9 +854,9 @@ def sleep_inhibit_problem(timeout: float = 5.0) -> str:
 
 
 def clean_child_env(base: dict[str, str] | None = None) -> dict[str, str]:
-    """Environment for programs DeckInstall starts (games, installers, Steam, the new AppImage).
+    """Environment for programs home2play starts (games, installers, Steam, the new AppImage).
 
-    Drops the AppImage variables and DeckInstall's own interpreter settings, and removes the
+    Drops the AppImage variables and home2play's own interpreter settings, and removes the
     AppImage mount from PATH/LD_LIBRARY_PATH/QT_PLUGIN_PATH, so children use the system's libraries.
     """
     env = dict(os.environ if base is None else base)

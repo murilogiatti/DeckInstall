@@ -1,8 +1,8 @@
 """Steam mode vs Standalone mode: which one a system offers and what each mode uses.
 
 Steam mode: Steam runs the game (its own Proton, Steam Linux Runtime and performance overlay).
-DeckInstall installs/configures the game and adds the shortcut; it downloads no runtime for it.
-Standalone mode: DeckInstall runs the game itself with umu-run + UMU-Proton (+ MangoHud), from its
+home2play installs/configures the game and adds the shortcut; it downloads no runtime for it.
+Standalone mode: home2play runs the game itself with umu-run + UMU-Proton (+ MangoHud), from its
 Library, the app menu or a desktop shortcut. Steam is not needed.
 
 SteamOS always runs games through Steam, so it only offers Steam mode. Without Steam only
@@ -105,6 +105,6 @@ def feature_note(feature: str, mode: str) -> str:
 
 
 def mode_of_kind(kind: str) -> str:
-    """Mode of a Library row: Steam shortcuts run through Steam; DeckInstall games outside
+    """Mode of a Library row: Steam shortcuts run through Steam; home2play games outside
     Steam run standalone. Games of other launchers (Heroic, Lutris...) keep their launcher."""
     return STEAM if kind == STEAM else STANDALONE

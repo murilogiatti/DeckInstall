@@ -1,4 +1,4 @@
-"""One update check for DeckInstall itself and the runtimes it manages.
+"""One update check for home2play itself and the runtimes it manages.
 
 Every component is checked in parallel and on its own: a failure (offline, rate limit) marks that
 component and never hides the others. Nothing here downloads; the UI decides what to apply.
@@ -21,7 +21,7 @@ APP = "app"
 # Display order; "app" is always checked, the runtimes only when in use (the caller says which).
 ORDER = (APP, "umu_proton", "umu", "optiscaler", "mangohud")
 LABELS = {
-    APP: "DeckInstall",
+    APP: "home2play",
     "umu_proton": "UMU-Proton",
     "umu": "umu-run",
     "optiscaler": "OptiScaler",
@@ -72,7 +72,7 @@ def _check_pair(comp: str, fn: Callable[..., tuple[str, str]]) -> dict[str, dict
 
 
 def check_all(runtimes: Iterable[str]) -> dict[str, dict[str, Any]]:
-    """Check DeckInstall plus the given runtime components ("umu", "umu_proton", "mangohud",
+    """Check home2play plus the given runtime components ("umu", "umu_proton", "mangohud",
     "optiscaler"); returns {component: entry} in ORDER."""
     wanted = set(runtimes)
     jobs: list[tuple[tuple[str, ...], Callable[[], dict[str, dict[str, Any]]]]] = [((APP,), _check_app)]

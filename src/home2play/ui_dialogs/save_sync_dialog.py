@@ -128,7 +128,7 @@ def describe_shared_versions(heads: tuple[Any, ...]) -> str:
 def source_label(source: str) -> str:
     """Name shown in the "Origin" column."""
     labels = {
-        "deckinstall": "DeckInstall",
+        "deckinstall": "home2play",
         "shortcut": tr("saves.source_shortcut"),
         "steam": "Steam",
         "heroic": "Heroic",
@@ -1055,7 +1055,7 @@ def snapshot_origin_label(file_name: str) -> str:
 
 
 def offer_existing_saves(win: MainWindow, game: StandaloneGame) -> None:
-    """Right after an install: offer the saves DeckInstall already has (snapshot or Ludusavi backup)."""
+    """Right after an install: offer the saves home2play already has (snapshot or Ludusavi backup)."""
     if win._steam_busy or win._closing_pending:
         return
     parent = _dialog_parent(win)

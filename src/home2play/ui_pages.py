@@ -303,7 +303,7 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.chk_keep_in_place.setAccessibleDescription(tr("add.keep_in_place_desc"))
     run_form.addRow("", win.chk_keep_in_place)
 
-    # Who runs the game: Steam (Steam mode) or DeckInstall itself (Standalone mode).
+    # Who runs the game: Steam (Steam mode) or home2play itself (Standalone mode).
     mode_row = QHBoxLayout()
     mode_row.setSpacing(8)
     win.btn_mode_steam = shortcut_target_button(tr("mode.steam"))

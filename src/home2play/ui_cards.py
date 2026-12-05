@@ -1,4 +1,4 @@
-"""Reusable UI card widgets, layouts, and formatting/parsing helpers for DeckInstall."""
+"""Reusable UI card widgets, layouts, and formatting/parsing helpers for home2play."""
 
 from __future__ import annotations
 
@@ -701,7 +701,7 @@ def _resolve_game_exe_path(kind: str, obj: object) -> Path | None:
 
 def _is_native_linux_game(kind: str, obj: object) -> bool:
     """True for a native Linux game (an external Linux runner, or a Steam shortcut to an ELF or
-    script). DeckInstall does not run or configure those: no Proton, prefix or OptiScaler."""
+    script). home2play does not run or configure those: no Proton, prefix or OptiScaler."""
     if kind == "external" and str(getattr(obj, "runner", "")) == "linux":
         return True
     from .scanner import is_native_linux_exe

@@ -240,7 +240,7 @@ def open_sync_root(sync_root: Path, *, initialize: bool = True) -> Path:
             raise SyncFolderUnavailable(f"Unknown sync folder marker: {marker}")
         if fmt > FORMAT:
             raise SyncFolderUnavailable(
-                f"This sync folder was set up by a newer DeckInstall (format {fmt}); update DeckInstall"
+                f"This sync folder was set up by a newer home2play (format {fmt}); update home2play"
             )
         if str(key) not in _known_roots():
             _remember_root(key)

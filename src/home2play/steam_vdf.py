@@ -385,7 +385,7 @@ def _start_steam(steam_root: Path | None, wait_seconds: float) -> bool:
     if is_gamescope_session():
         return False
     cmd = [*steam_command(steam_root or find_steam_root()), "-silent"]
-    # Own systemd scope: Steam must not share DeckInstall's cgroup, or it dies when that is cleaned up
+    # Own systemd scope: Steam must not share home2play's cgroup, or it dies when that is cleaned up
     # (app closed, ssh/tailscale session ended).
     systemd_run = shutil.which("systemd-run")
     if systemd_run:

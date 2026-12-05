@@ -1,7 +1,7 @@
 """Can Flatpak Steam see the game folders its shortcuts point at?
 
 Flatpak Steam only sees its own data folder unless the user grants more with
-`flatpak override --user --filesystem=<dir> com.valvesoftware.Steam` (no root needed; DeckInstall
+`flatpak override --user --filesystem=<dir> com.valvesoftware.Steam` (no root needed; home2play
 asks first and records it).
 """
 
@@ -103,7 +103,7 @@ def folders_steam_cannot_see(steam_root: Path, folders: Iterable[Path]) -> list[
 
 
 def shortcut_folders(exe_values: Iterable[str]) -> list[Path]:
-    """Folder to grant for each shortcut target: its DeckInstall library, else the game folder."""
+    """Folder to grant for each shortcut target: its home2play library, else the game folder."""
     from .library import find_library_root
 
     out: list[Path] = []

@@ -152,7 +152,7 @@ class VdfEditQueue:
             raise VdfQueueSaveError(exc.errno or 0, f"Could not save the Steam edit queue: {exc}") from exc
 
     def reload(self) -> None:
-        """Re-read the queue file (another DeckInstall instance may have changed it)."""
+        """Re-read the queue file (another home2play instance may have changed it)."""
         if self._store_path is not None:
             with self._lock, self._store_lock():
                 self._queue = self._load()
@@ -540,7 +540,7 @@ def load_queue_file(path: Path) -> tuple[list[QueuedVdfEdit], QueueLoadProblem |
     """Read a saved queue. Never raises for bad content.
 
     An empty or missing file is an empty queue. An unreadable file, one written by a newer
-    DeckInstall, or one with invalid entries is moved aside unchanged (``.invalid-*`` or
+    home2play, or one with invalid entries is moved aside unchanged (``.invalid-*`` or
     ``.v<N>-*``) and reported; the valid entries of a partly invalid file are kept.
     """
     try:
@@ -560,7 +560,7 @@ def load_queue_file(path: Path) -> tuple[list[QueuedVdfEdit], QueueLoadProblem |
     version = raw.get("version") if isinstance(raw, dict) else None
     if isinstance(version, int) and not isinstance(version, bool) and version > QUEUE_FILE_VERSION:
         kept = _preserve_bad_queue(path, f"v{version}")
-        logging.warning("Steam edit queue %s from a newer DeckInstall (v%s) set aside as %s", path, version, kept)
+        logging.warning("Steam edit queue %s from a newer home2play (v%s) set aside as %s", path, version, kept)
         return [], QueueLoadProblem("future_version", kept, 0, 0, f"version {version}")
     raw_edits = raw.get("edits") if isinstance(raw, dict) else None
     if version != QUEUE_FILE_VERSION or not isinstance(raw_edits, list):

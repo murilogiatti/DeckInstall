@@ -1,7 +1,7 @@
 """Interface size: Auto (125% in Gaming Mode), 100% or 125%.
 
 Applied through QT_SCALE_FACTOR, which Qt reads once when the QApplication is created: set just
-before it and removed right after, so games and tools started by DeckInstall never inherit it.
+before it and removed right after, so games and tools started by home2play never inherit it.
 A QT_SCALE_FACTOR the user exported is left alone. 150% is not offered: on the Deck's 1280x800
 screen it leaves 853x533 logical pixels, less than the window's 840x560 minimum.
 """

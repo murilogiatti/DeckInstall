@@ -1,4 +1,4 @@
-"""Modern KDE-style PySide6 interface for DeckInstall."""
+"""Modern KDE-style PySide6 interface for home2play."""
 
 from __future__ import annotations
 
@@ -140,7 +140,7 @@ def nav_tab_of(page: int) -> int:
 
 
 class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow):
-    """Main DeckInstall application window."""
+    """Main home2play application window."""
 
     # Built by ui_pages / ui_system (bound onto the window there).
     act_favorite: QAction

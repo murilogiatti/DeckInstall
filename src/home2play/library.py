@@ -38,7 +38,7 @@ INTERNAL_ROOT: Path | None = None  # tests may override
 
 @dataclass(frozen=True)
 class Library:
-    """A DeckInstall library root (the DeckInstall folder itself)."""
+    """A home2play library root (the home2play folder itself)."""
 
     id: str
     root: Path
@@ -367,7 +367,7 @@ def discover_libraries(
 
 
 def disks_without_library(search_roots: list[Path] | None = None) -> list[Path]:
-    """Return mounted disks that do not hold a DeckInstall library yet."""
+    """Return mounted disks that do not hold a home2play library yet."""
     return [m for m in list_mount_points(search_roots) if not disk_libraries(m)]
 
 

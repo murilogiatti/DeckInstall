@@ -142,7 +142,7 @@ def infer_game_root_from_exe(exe_path: Path) -> Path:
         )
     tmp_containers = {Path("/tmp").resolve(), Path("/var/tmp").resolve()}
 
-    # Detect real mount roots or DeckInstall library roots anywhere above the executable.
+    # Detect real mount roots or home2play library roots anywhere above the executable.
     real_mount: Path | None = None
     media_prefixes = (
         ("/", "run", "media"),

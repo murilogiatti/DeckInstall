@@ -315,7 +315,7 @@ def _resolve_prefix_drive_c_layout(
     pfx = target_prefix / "pfx"
     if pfx.is_symlink():
         try:
-            # DeckInstall links pfx -> . so Steam Proton sees drive_c directly inside Prefixes/<uid>.
+            # home2play links pfx -> . so Steam Proton sees drive_c directly inside Prefixes/<uid>.
             if pfx.resolve() == root_resolved:
                 return target_prefix, root_resolved, ("drive_c",)
         except OSError as exc:

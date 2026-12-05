@@ -2,7 +2,7 @@
 
 Steam shortcuts get every missing grid image (capsule, header, hero, logo) in Steam's grid
 folder, the same files Steam shows. Games without a shortcut (Autonomous mode, other launchers)
-get a capsule in DeckInstall's own covers folder, shown by the Library cover grid.
+get a capsule in home2play's own covers folder, shown by the Library cover grid.
 Without a SteamGridDB key nothing here touches the network.
 """
 
@@ -24,7 +24,7 @@ CAPSULE_ONLY = ("capsule",)
 
 
 def covers_dir() -> Path:
-    """Covers of games without a Steam shortcut (removed with DeckInstall's data)."""
+    """Covers of games without a Steam shortcut (removed with home2play's data)."""
     return data_dir() / "covers"
 
 
@@ -45,7 +45,7 @@ class ArtJob:
 def job_for_row(
     kind: str, obj: object, key: str, name: str, grid_dir: Path | None, managed: object | None = None
 ) -> ArtJob | None:
-    """The artwork job for one Library row; managed: the DeckInstall game behind a shortcut."""
+    """The artwork job for one Library row; managed: the home2play game behind a shortcut."""
     steam_appid = getattr(managed, "steam_appid", None) or getattr(obj, "steam_appid", None)
     steam_appid = steam_appid if isinstance(steam_appid, int) and steam_appid > 0 else None
     if kind == "steam":
@@ -59,7 +59,7 @@ def job_for_row(
 
 
 def _remove_existing(job: ArtJob) -> None:
-    """Make room for new art: back up Steam's files first, drop DeckInstall's own covers."""
+    """Make room for new art: back up Steam's files first, drop home2play's own covers."""
     from .artwork import _grid_files_for_appid, backup_steam_artwork
 
     if job.kinds is None:
