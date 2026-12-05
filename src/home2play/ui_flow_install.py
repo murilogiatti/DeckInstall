@@ -39,6 +39,7 @@ from .library import (
     disks_without_library,
     ensure_library,
     internal_library_root,
+    library_root_on_disk,
     list_unavailable_games,
 )
 from .modes import STANDALONE, STEAM, ModeEnv, feature_note
@@ -317,7 +318,7 @@ class InstallFlow:
         kind, _, raw = data.partition(":")
         try:
             if kind == "disk" and raw:
-                lib = ensure_library(Path(raw) / "DeckInstall", label=Path(raw).name)
+                lib = ensure_library(library_root_on_disk(Path(raw)), label=Path(raw).name)
             elif kind == "lib" and raw:
                 root = Path(raw)
                 lib = ensure_library(root, internal=root == internal_library_root())
@@ -1305,7 +1306,7 @@ class InstallFlow:
             if kind == "lib" and raw:
                 choices.append((combo.itemText(i), Path(raw)))
             elif kind == "disk" and raw:
-                choices.append((combo.itemText(i), Path(raw) / "DeckInstall"))
+                choices.append((combo.itemText(i), library_root_on_disk(Path(raw))))
         if not choices:
             root = internal_library_root()
             choices.append((tr("add.library_internal", path=str(root)), root))

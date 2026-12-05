@@ -1,4 +1,6 @@
 {
+  "launcher.appimage_missing": "home2play was not found at {path}, ~/.local/bin/home2play or ~/.local/bin/deckinstall.",
+  "launcher.python_missing": "The Python interpreter for home2play was not found at {path}.",
   "launcher.env_defined": "<set>",
   "archive.unsafe_symlink_attribute": "Unsafe symlink attribute in archive {name}.",
   "archive.unsafe_symlink": "Unsafe symlink in archive {name}.",
@@ -918,6 +920,7 @@
   "remove_all.nothing": "home2play has nothing left to remove on this PC.",
   "remove_all.done": "Removed {count} item(s).",
   "remove_all.errors": "Some items could not be removed:\n{errors}",
+  "remove_all.error_symlink_parent": "The item is inside a directory reached through a symbolic link.",
   "remove_all.root_commands": "These changes need administrator rights. Undo them in a terminal:\n{cmds}",
   "remove_all.delete_appimage": "You can now delete the AppImage:\n{path}",
   "winetricks.tools_label": "Wine tools",

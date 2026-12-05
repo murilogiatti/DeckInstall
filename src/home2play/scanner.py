@@ -17,7 +17,7 @@ from pathlib import Path
 from .fsutil import read_mountinfo as _read_mountinfo
 from .fsutil import unescape_mount
 from .gameinfo import detect_game_tech, is_unreal_binary_name
-from .library import LIBRARY_DIRNAME
+from .library import LIBRARY_DIRNAMES_LOWER
 
 IGNORED_EXE_PATTERNS = (
     "unins",
@@ -556,7 +556,7 @@ HOME_SCAN_MAX_DIRS = 20000
 HOME_SCAN_SKIP = frozenset(
     {
         "compatdata", "prefixes", "pfx", "drive_c", "node_modules", "steamapps", "shadercache",
-        "deckinstall", "lost+found", "system volume information", "__pycache__", "snap",
+        *LIBRARY_DIRNAMES_LOWER, "lost+found", "system volume information", "__pycache__", "snap",
         ".git", ".hg", ".svn", "site-packages", "dist-packages", "venv", ".venv", "virtualenv",
         "bower_components", ".cache", ".npm", ".yarn", ".pnpm-store", ".tox", ".mypy_cache",
         ".pytest_cache", ".ruff_cache",
@@ -911,7 +911,7 @@ def scan_all_games(
                         if (
                             low in _SKIP_DISK_CHILDREN
                             or low in HOME_SCAN_SKIP
-                            or low == LIBRARY_DIRNAME.lower()
+                            or low in LIBRARY_DIRNAMES_LOWER
                         ):
                             continue
                         try:

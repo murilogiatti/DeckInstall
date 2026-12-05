@@ -34,7 +34,7 @@ You can also run the AppImage without FUSE.
 
 ## Flatpak Steam cannot see your games
 
-Flatpak Steam runs in a sandbox, so it may not be allowed to read `~/DeckInstall` or an external disk.
+Flatpak Steam runs in a sandbox, so it may not be allowed to read `~/home2play` or an external disk.
 
 DeckInstall notices this and offers to give Steam access with `flatpak override --user`. Each override is saved in `system-changes.json` and undone if you remove DeckInstall.
 
@@ -45,7 +45,7 @@ Snap Steam is not supported. `--doctor` flags it.
 If you have both native and Flatpak Steam, DeckInstall uses the one that's running. If neither is running, it uses the first one with a logged-in user. To select the Flatpak installation explicitly, launch DeckInstall with its Steam root.
 
 ```bash
-DECKINSTALL_STEAM_ROOT=~/.var/app/com.valvesoftware.Steam/.local/share/Steam ./DeckInstall-*-x86_64.AppImage
+HOME2PLAY_STEAM_ROOT=~/.var/app/com.valvesoftware.Steam/.local/share/Steam ./DeckInstall-*-x86_64.AppImage
 ```
 
 ## `umu-run` fails with a user namespace or `bwrap` error
@@ -56,7 +56,7 @@ Run `--doctor` and look at the `sandbox / userns` check. If DeckInstall detects 
 
 ## A game fails to start or closes right away
 
-1. Select the game in **Library**, click **Configure**, then click **View Last Execution Log...**. Managed games keep up to five runs under `~/.local/share/DeckInstall/logs/<game id>/`. `run.log` is the most recent and includes the start time and exit code. A Steam shortcut can also show the older `<game name>.log` file when available.
+1. Select the game in **Library**, click **Configure**, then click **View Last Execution Log...**. Managed games keep up to five runs under `~/.local/share/home2play/logs/<game id>/`. `run.log` is the most recent and includes the start time and exit code. A Steam shortcut can also show the older `<game name>.log` file when available.
 2. If the problem started after a Proton update, try **Use previous version** in **Configure Game**.
 3. On a laptop with two GPUs, open MangoHud (in **Configure Game**) to see which GPU the game runs on. DirectX games use the dedicated GPU on their own.
 
@@ -77,13 +77,13 @@ If you connect successfully but see no saves, check that the device with the sav
 
 ## A move or adoption was interrupted
 
-After an interrupted move or adoption, a warning bar shows the destination folder, the source folder for a move, and the journal under `~/.local/state/DeckInstall/relocations/` or `adoptions/`. DeckInstall keeps both copies when it cannot tell which one is complete.
+After an interrupted move or adoption, a warning bar shows the destination folder, the source folder for a move, and the journal under `~/.local/state/home2play/relocations/` or `adoptions/`. DeckInstall keeps both copies when it cannot tell which one is complete.
 
 Check both folders. If the target disk was unplugged, mount it and restart DeckInstall first. Once your files look right, delete the journal file named in the warning.
 
 ## Turn off automatic update checks
 
-Untick **Check once a day when DeckInstall opens** in **Settings > Updates**, or set `DECKINSTALL_NO_UPDATE_CHECK=1`. You can still use **Check now** to check manually.
+Untick **Check once a day when DeckInstall opens** in **Settings > Updates**, or set `HOME2PLAY_NO_UPDATE_CHECK=1`. You can still use **Check now** to check manually.
 
 ## Remove DeckInstall
 

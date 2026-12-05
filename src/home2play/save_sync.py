@@ -19,6 +19,7 @@ from pathlib import Path
 from . import save_sync_repo as repo
 from .fsutil import atomic_write_bytes, file_identity, file_lock, is_within, needs_zip64, open_regular_fd
 from .i18n import tr
+from .library import LIBRARY_DIRNAMES
 from .steam_prefixes import (
     _RESTORE_MAX_ENTRIES,
     _RESTORE_MAX_FILE_BYTES,
@@ -1274,6 +1275,7 @@ def compute_prefix_saves_fingerprint(
     )
 
 
+# On-disk name shared with earlier releases.
 _SYNC_BASE_FILE = ".deckinstall_sync_base.json"
 
 
@@ -2490,10 +2492,14 @@ class SaveArchiveEntry:
 def list_save_archives(
     saves_dir: Path | None = None,
     legacy_backups_dir: Path | None = None,
+    *,
+    home_dir: Path | None = None,
 ) -> list[SaveArchiveEntry]:
     """List backup and snapshot ZIP archives across current and legacy save folders."""
     base_saves = saves_dir or DEFAULT_SAVES_DIR
-    legacy_base = legacy_backups_dir or (Path.home() / "Backups" / "DeckInstall")
+    legacy_dirs = (legacy_backups_dir,) if legacy_backups_dir is not None else tuple(
+        (home_dir or Path.home()) / "Backups" / name for name in LIBRARY_DIRNAMES
+    )
     seen: set[Path] = set()
     entries: list[SaveArchiveEntry] = []
 
@@ -2519,7 +2525,7 @@ def list_save_archives(
             )
         )
 
-    for bdir in (base_saves / "backups", legacy_base):
+    for bdir in (base_saves / "backups", *legacy_dirs):
         if not bdir.is_dir() or bdir.is_symlink():
             continue
         try:

@@ -77,13 +77,13 @@ def _fake_runtimes(home: Path) -> None:
     share = home / ".local" / "share"
     for f in (share / "Steam" / "compatibilitytools.d" / PROTON / "proton",
               share / "Steam" / "steamapps" / "common" / "Proton - Experimental" / "proton",
-              share / "DeckInstall" / "runtime" / "umu" / "umu-run",
+              share / "home2play" / "runtime" / "umu" / "umu-run",
               share / "umu" / "steamrt4" / "toolmanifest.vdf",
               share / "umu" / "steamrt4" / "mtree.txt.gz",
-              share / "DeckInstall" / "runtime" / "optiscaler" / "current" / "OptiScaler.dll"):
+              share / "home2play" / "runtime" / "optiscaler" / "current" / "OptiScaler.dll"):
         f.parent.mkdir(parents=True, exist_ok=True)
         f.touch()
-    mh = share / "DeckInstall" / "runtime" / "mangohud"
+    mh = share / "home2play" / "runtime" / "mangohud"
     layers = share / "vulkan" / "implicit_layer.d"
     layers.mkdir(parents=True, exist_ok=True)
     for lib, arch in (("lib64", "x86_64"), ("lib32", "x86")):
@@ -91,7 +91,7 @@ def _fake_runtimes(home: Path) -> None:
         so.parent.mkdir(parents=True, exist_ok=True)
         so.touch()
         (layers / f"MangoHud.{arch}.json").write_text(json.dumps({"layer": {"library_path": str(so)}}))
-    versions = share / "DeckInstall" / "runtime" / "versions.json"
+    versions = share / "home2play" / "runtime" / "versions.json"
     data = json.loads(versions.read_text()) if versions.is_file() else {}
     data.update({"mangohud_installed_version": "v0.8.1", "optiscaler_installed_version": "v0.7.7"})
     versions.write_text(json.dumps(data))
@@ -207,12 +207,12 @@ def isolate(home: Path) -> None:
     os.environ["XDG_DATA_DIRS"] = str(home / ".sysdata")
     os.environ["XDG_CONFIG_DIRS"] = str(home / ".sysconfig")
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
-    os.environ["DECKINSTALL_NO_UPDATE_CHECK"] = "1"
-    os.environ["DECKINSTALL_NO_WELCOME"] = "1"
+    os.environ["HOME2PLAY_NO_UPDATE_CHECK"] = "1"
+    os.environ["HOME2PLAY_NO_WELCOME"] = "1"
     os.environ["LANG"] = "C.UTF-8"
     for var in ("LANGUAGE", "LC_ALL", "LC_MESSAGES", "WAYLAND_DISPLAY", "GAMESCOPE_WAYLAND_DISPLAY",
                 "SteamGamepadUI", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE",
-                "DESKTOP_SESSION", "STEAM_EXTRA_COMPAT_TOOLS_PATHS", "DECKINSTALL_STEAM_ROOT"):
+                "DESKTOP_SESSION", "STEAM_EXTRA_COMPAT_TOOLS_PATHS", "HOME2PLAY_STEAM_ROOT", "DECKINSTALL_STEAM_ROOT"):
         os.environ.pop(var, None)
     sys.path.insert(0, str(REPO / "src"))
 
@@ -264,7 +264,7 @@ def patch_world(home: Path, device: str) -> None:
         def is_file(self, *a, **k) -> bool:  # type: ignore[no-untyped-def, override]
             return True
 
-    runtime_manager.find_system_umu_run = lambda: _ShownPath("~/.local/share/DeckInstall/runtime/umu/umu-run")  # type: ignore[assignment]
+    runtime_manager.find_system_umu_run = lambda: _ShownPath("~/.local/share/home2play/runtime/umu/umu-run")  # type: ignore[assignment]
 
 
 def main_window():  # type: ignore[no-untyped-def]
@@ -274,7 +274,7 @@ def main_window():  # type: ignore[no-untyped-def]
     from home2play import ui
 
     app = QApplication.instance() or QApplication(["DeckInstall"])
-    ini = Path(os.environ["HOME"]) / ".config" / "DeckInstall" / "DeckInstall.conf"
+    ini = Path(os.environ["HOME"]) / ".config" / "home2play" / "home2play.conf"
     ini.parent.mkdir(parents=True, exist_ok=True)
     if not ini.exists():
         ini.write_text("[General]\ntheme=dark\n")

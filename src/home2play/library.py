@@ -1,6 +1,7 @@
-"""Game libraries per disk: <disk>/DeckInstall/{Games,Prefixes,Caches} + library.json.
+"""Game libraries per disk: <disk>/home2play/{Games,Prefixes,Caches} + library.json.
 
-The internal library lives in ~/DeckInstall. Each removable disk (microSD, USB) mounted under
+The internal library defaults to ~/home2play. Legacy DeckInstall folders are reused.
+Each removable disk (microSD, USB) mounted under
 /run/media/$USER, /media or /mnt can hold its own library. A registry in the app data dir
 remembers every library seen, so games on a disk that is not mounted are listed as unavailable.
 
@@ -18,10 +19,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .app_paths import data_dir, env
 from .fsutil import atomic_write_text, file_lock, is_within, unescape_mount
 from .manifest import new_uid, now_iso
 
-LIBRARY_DIRNAME = "DeckInstall"
+LIBRARY_DIRNAME = "home2play"
+LIBRARY_DIRNAMES = (LIBRARY_DIRNAME, "DeckInstall")
+LIBRARY_DIRNAMES_LOWER = frozenset(name.lower() for name in LIBRARY_DIRNAMES)
 LIBRARY_FILE = "library.json"
 GAMES = "Games"
 PREFIXES = "Prefixes"
@@ -62,20 +66,50 @@ class Library:
 
 
 def internal_library_root() -> Path:
-    """Return ~/DeckInstall (or DECKINSTALL_LIBRARY_DIR / INTERNAL_ROOT when set)."""
+    """Return the internal library root, honoring the explicit library override."""
     if INTERNAL_ROOT is not None:
         return INTERNAL_ROOT
-    env_dir = os.environ.get("DECKINSTALL_LIBRARY_DIR", "").strip()
+    env_dir = env("LIBRARY_DIR").strip()
     if env_dir:
         return Path(env_dir).expanduser()
-    return Path.home() / LIBRARY_DIRNAME
+    return library_root_on_disk(Path.home())
+
+
+def internal_library_roots() -> list[Path]:
+    """Include both internal layouts if they coexist under the user's home."""
+    active = internal_library_root()
+    roots = [active]
+    home = Path.home()
+    if active.parent == home and active.name in LIBRARY_DIRNAMES:
+        roots.extend(
+            root for name in LIBRARY_DIRNAMES
+            if (root := home / name) != active and (root / GAMES).is_dir()
+        )
+    return roots
+
+
+def library_root_on_disk(mount: Path) -> Path:
+    """Choose where to install, reusing an existing library or its legacy folder."""
+    current = mount / LIBRARY_DIRNAME
+    legacy = mount / LIBRARY_DIRNAMES[1]
+    if (
+        not legacy.is_symlink()
+        and ((legacy / GAMES).is_dir() or (legacy / LIBRARY_FILE).is_file())
+        and read_library_file(current) is None
+    ):
+        return legacy
+    return current
+
+
+def disk_libraries(mount: Path) -> list[tuple[Path, dict[str, Any]]]:
+    """Read both library layouts on a mounted disk."""
+    roots = (mount / name for name in LIBRARY_DIRNAMES)
+    return [(root, data) for root in roots if (data := read_library_file(root)) is not None]
 
 
 def registry_path() -> Path:
     """Return the path of the registry of known libraries."""
-    data_home = os.environ.get("XDG_DATA_HOME", "").strip()
-    base = Path(data_home).expanduser() if data_home else Path.home() / ".local" / "share"
-    return base / "DeckInstall" / "libraries.json"
+    return data_dir() / "libraries.json"
 
 
 def read_mount_table(mounts_file: Path = Path("/proc/self/mounts")) -> list[tuple[Path, str]]:
@@ -204,6 +238,8 @@ def ensure_library(root: Path, label: str = "", internal: bool = False) -> Libra
     """Create (or open) the library at root with its Games/Prefixes/Caches folders."""
     if root.is_symlink():
         raise OSError(f"Library folder cannot be a symlink: {root}")
+    if not internal and root.name == LIBRARY_DIRNAME:
+        root = library_root_on_disk(root.parent)
     root.mkdir(parents=True, exist_ok=True)
     with _library_lock(root):
         lib_file = root / LIBRARY_FILE
@@ -268,9 +304,10 @@ def discover_libraries(
     libs: list[Library] = []
     seen_ids: set[str] = set()
 
-    internal_root = internal_library_root()
-    internal_data = read_library_file(internal_root)
-    if internal_data is not None:
+    for internal_root in internal_library_roots():
+        internal_data = read_library_file(internal_root)
+        if internal_data is None or str(internal_data["id"]) in seen_ids:
+            continue
         lib = Library(
             id=str(internal_data["id"]),
             root=internal_root,
@@ -285,21 +322,20 @@ def discover_libraries(
 
     mounts = mount_points if mount_points is not None else list_mount_points(search_roots)
     for mount in mounts:
-        root = mount / LIBRARY_DIRNAME
-        data = read_library_file(root)
-        if data is None or str(data["id"]) in seen_ids:
-            continue
-        lib = Library(
-            id=str(data["id"]),
-            root=root,
-            label=str(data.get("label") or mount.name),
-            internal=False,
-            available=True,
-            fs_type=fs_type_of(root, table),
-        )
-        _remember(lib, data)
-        libs.append(lib)
-        seen_ids.add(lib.id)
+        for root, disk_data in disk_libraries(mount):
+            if str(disk_data["id"]) in seen_ids:
+                continue
+            lib = Library(
+                id=str(disk_data["id"]),
+                root=root,
+                label=str(disk_data.get("label") or mount.name),
+                internal=False,
+                available=True,
+                fs_type=fs_type_of(root, table),
+            )
+            _remember(lib, disk_data)
+            libs.append(lib)
+            seen_ids.add(lib.id)
 
     mount_roots = search_roots if search_roots is not None else default_mount_search_roots()
     for lib_id, entry in _load_registry()["libraries"].items():
@@ -311,7 +347,7 @@ def discover_libraries(
         root = Path(raw_root)
         external_mount_gone = (
             not entry.get("internal")
-            and root.name == LIBRARY_DIRNAME
+            and root.name in LIBRARY_DIRNAMES
             and root.parent.parent in mount_roots
             and root.parent not in mounts
         )
@@ -332,7 +368,7 @@ def discover_libraries(
 
 def disks_without_library(search_roots: list[Path] | None = None) -> list[Path]:
     """Return mounted disks that do not hold a DeckInstall library yet."""
-    return [m for m in list_mount_points(search_roots) if read_library_file(m / LIBRARY_DIRNAME) is None]
+    return [m for m in list_mount_points(search_roots) if not disk_libraries(m)]
 
 
 def find_library_root(path: Path) -> Path | None:

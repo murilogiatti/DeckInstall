@@ -12,9 +12,11 @@ from contextlib import AbstractContextManager, ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
+from .app_paths import data_dir, state_dir
 from .fsutil import atomic_write_text, file_lock, open_regular_fd, remove_path_or_tree
 from .manifest import new_uid, now_iso
 
+# On-disk name shared with earlier releases.
 _EXTRACTION_PREFIXES = (".deckinstall_stage_", "deckinstall_pfx_", ".deckinstall-prefix-", "deckinstall_gog_")
 _RECEIPT_KINDS = ("install", "cleanup", "uninstall")
 _RECEIPT_ACTIONS = ("moved", "registered", "removed", "removed_directly", "source_not_removed")
@@ -36,8 +38,7 @@ class Receipt(TypedDict):
 
 
 def journal_dir(kind: str) -> Path:
-    state = os.environ.get("XDG_STATE_HOME", "").strip()
-    return (Path(state) if state else Path.home() / ".local" / "state") / "DeckInstall" / "ops" / kind
+    return state_dir() / "ops" / kind
 
 
 def journal_lock(kind: str) -> AbstractContextManager[None]:
@@ -58,8 +59,7 @@ def path_identity(path: Path) -> list[int] | None:
 
 
 def receipts_path() -> Path:
-    data = os.environ.get("XDG_DATA_HOME", "").strip()
-    return (Path(data) if data else Path.home() / ".local" / "share") / "DeckInstall" / "receipts.json"
+    return data_dir() / "receipts.json"
 
 
 def _valid_receipt(data: object) -> bool:

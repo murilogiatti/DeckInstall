@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,6 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __app_name__
+from .app_paths import env
 from .i18n import tr
 from .ui_cards import (
     _dialog_parent,
@@ -171,7 +171,7 @@ def set_steamgriddb_key(win: MainWindow) -> None:
 def show_welcome(win: MainWindow) -> None:
     """First start only (no settings saved yet): a short welcome in the message bar with the two
     things a new user needs first. Never a modal box; the daily update check waits for the next start."""
-    if win._closing_pending or os.environ.get("DECKINSTALL_NO_WELCOME", "").strip() == "1":
+    if win._closing_pending or env("NO_WELCOME").strip() == "1":
         return
     from .ui import PAGE_RUNTIMES, PAGE_SETTINGS
     from .ui_updates import check_updates

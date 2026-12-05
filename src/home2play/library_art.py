@@ -18,7 +18,7 @@ from pathlib import Path
 import requests
 
 from . import steamgriddb
-from .remove_all import data_dir
+from .app_paths import data_dir
 
 CAPSULE_ONLY = ("capsule",)
 

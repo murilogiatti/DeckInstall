@@ -38,11 +38,11 @@ INTENTIONAL_RESIDUE = (
     "home/.local",
     "home/.local/share",
     "home/.local/share/applications",
-    "home/.local/share/DeckInstall",
-    "home/.local/share/DeckInstall/logs",
+    "home/.local/share/home2play",
+    "home/.local/share/home2play/logs",
     # Completed operations remain in the maintenance history.
-    "home/.local/share/DeckInstall/receipts.json",
-    "home/.local/share/DeckInstall/receipts.lock",
+    "home/.local/share/home2play/receipts.json",
+    "home/.local/share/home2play/receipts.lock",
     "home/Desktop",
     # SAVES item: the saves snapshot taken before the prefix is deleted is kept on purpose.
     "home/Games",
@@ -50,8 +50,8 @@ INTENTIONAL_RESIDUE = (
     "home/Games/saves/**",
     # Lock files of Steam file edits (empty, reused by the next edit).
     "home/.local/state",
-    "home/.local/state/DeckInstall",
-    "home/.local/state/DeckInstall/**",
+    "home/.local/state/home2play",
+    "home/.local/state/home2play/**",
     # GNOME stores the desktop shortcut's "trusted" flag here, not DeckInstall.
     "home/.local/share/gvfs-metadata",
     "home/.local/share/gvfs-metadata/**",
@@ -61,8 +61,8 @@ INTENTIONAL_RESIDUE = (
 ROUND_TRIP_RESIDUE = (
     "DeckInstall/Prefixes/*/pfx",
     "home/.local/state",
-    "home/.local/state/DeckInstall",
-    "home/.local/state/DeckInstall/**",
+    "home/.local/state/home2play",
+    "home/.local/state/home2play/**",
 )
 _SKIP_TOP = {"proc", "runtime-session"}
 

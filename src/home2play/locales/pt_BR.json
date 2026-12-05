@@ -1,4 +1,6 @@
 {
+  "launcher.appimage_missing": "O home2play não foi encontrado em {path}, ~/.local/bin/home2play ou ~/.local/bin/deckinstall.",
+  "launcher.python_missing": "O interpretador Python do home2play não foi encontrado em {path}.",
   "launcher.env_defined": "<definida>",
   "archive.unsafe_symlink_attribute": "Atributo de link simbólico inseguro no arquivo {name}.",
   "archive.unsafe_symlink": "Link simbólico inseguro no arquivo {name}.",
@@ -918,6 +920,7 @@
   "remove_all.nothing": "Não há mais nada do home2play para remover neste PC.",
   "remove_all.done": "{count} item(ns) removido(s).",
   "remove_all.errors": "Alguns itens não puderam ser removidos:\n{errors}",
+  "remove_all.error_symlink_parent": "O item está em um diretório acessado por um link simbólico.",
   "remove_all.root_commands": "Estas mudanças precisam de administrador. Desfaça no terminal:\n{cmds}",
   "remove_all.delete_appimage": "Agora você pode apagar o AppImage:\n{path}",
   "winetricks.tools_label": "Ferramentas do Wine",

@@ -5,13 +5,14 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Mapping
-from pathlib import Path
 from string import Template
 from typing import Literal
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QApplication
+
+from .app_paths import cache_dir
 
 ThemeMode = Literal["auto", "dark", "light"]
 
@@ -395,7 +396,7 @@ _CHECKED_BG = "#1d6fa5"  # same blue as the primary button and the selection, in
 
 def _check_mark_png() -> str:
     """White check mark as a PNG in the cache, made once (QSS needs a file; PNG needs no plugin)."""
-    base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "DeckInstall" / "ui"
+    base = cache_dir() / "ui"
     path = base / "check-v1.png"
     if path.is_file():
         return path.as_posix()

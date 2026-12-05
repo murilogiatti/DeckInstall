@@ -33,6 +33,7 @@ from typing import IO, TYPE_CHECKING, Any, ParamSpec, TypeVar
 import requests
 
 from . import __version__
+from .app_paths import cache_dir, data_dir, env, formerly_fixed_path
 from .fsutil import (
     FileIdentity,
     atomic_write_bytes,
@@ -248,7 +249,7 @@ def detect_gpu_profile() -> GpuProfile:
 
 def get_runtime_dir() -> Path:
     """Return the portable DeckInstall runtime root directory."""
-    return Path.home() / ".local" / "share" / "DeckInstall" / "runtime"
+    return formerly_fixed_path(data_dir() / "runtime", data_dir(home=Path.home()) / "runtime")
 
 
 def get_umu_dir() -> Path:
@@ -283,6 +284,7 @@ def get_user_vulkan_layer_dir() -> Path:
 
 
 _MANGOHUD_LAYERS = (("MangoHud.x86_64.json", "lib64"), ("MangoHud.x86.json", "lib32"))
+# On-disk name shared with earlier releases.
 _MANAGED_MARKER = ".deckinstall-managed"
 
 
@@ -934,7 +936,7 @@ def _sanitize_asset_name(name: str) -> str:
     return cleaned
 
 
-GITHUB_TOKEN_ENV = "DECKINSTALL_GITHUB_TOKEN"
+GITHUB_TOKEN_ENV = "HOME2PLAY_GITHUB_TOKEN"
 _FETCH_RETRIES = 2  # extra attempts after a network error or a 5xx answer
 _STALE = threading.local()  # per thread: did a GitHub call answer from the cache (offline/rate limit)?
 
@@ -951,9 +953,7 @@ def stale_answers_used() -> bool:
 
 def github_cache_dir() -> Path:
     """Where GitHub API answers are kept with their ETag (re-asked with If-None-Match)."""
-    base = os.environ.get("XDG_CACHE_HOME", "").strip()
-    root = Path(base).expanduser() if base else Path.home() / ".cache"
-    return root / "DeckInstall" / "github"
+    return cache_dir() / "github"
 
 
 def _github_cache_file(url: str) -> Path:
@@ -1000,11 +1000,11 @@ def _fetch_json(url: str, timeout: int = 20) -> Any:
     """GET a GitHub API URL as JSON.
 
     Sends the cached ETag (a 304 answer costs no rate limit and returns the cached body),
-    retries network errors and 5xx answers twice, uses DECKINSTALL_GITHUB_TOKEN when set, and
+    retries network errors and 5xx answers twice, uses HOME2PLAY_GITHUB_TOKEN when set, and
     falls back to the cached body when GitHub is unreachable or rate-limits us.
     """
     headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
-    token = os.environ.get(GITHUB_TOKEN_ENV, "").strip()
+    token = env(GITHUB_TOKEN_ENV).strip()
     if token and urllib.parse.urlparse(url).hostname == "api.github.com":
         headers["Authorization"] = f"Bearer {token}"
     cached = _read_github_cache(url)
@@ -2088,6 +2088,7 @@ def validate_steamrt4_integrity() -> bool:
 _NTSYNC_DEVICE = Path("/dev/ntsync")
 _NTSYNC_MODULE = Path("/sys/module/ntsync")
 _KERNEL_MODULES = Path("/lib/modules")
+# On-disk name shared with earlier releases.
 _NTSYNC_MODULE_CONF = "/etc/modules-load.d/deckinstall-ntsync.conf"
 _NTSYNC_UDEV_RULE = "/etc/udev/rules.d/60-deckinstall-ntsync.rules"
 _NTSYNC_MARKER = "# Written by DeckInstall to enable NTSync"

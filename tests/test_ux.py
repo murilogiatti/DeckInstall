@@ -72,7 +72,7 @@ def test_check_boxes_have_a_visible_border_and_a_check_mark(tmp_path: Path, monk
         theme.apply_theme(app, mode)  # type: ignore[arg-type]
         qss = app.styleSheet()
         assert "QCheckBox::indicator" in qss and f"border: 1px solid {tokens['muted_fg']}" in qss
-    png = tmp_path / "DeckInstall" / "ui" / "check-v1.png"
+    png = tmp_path / "home2play" / "ui" / "check-v1.png"
     assert png.is_file() and png.read_bytes()[:4] == b"\x89PNG"
     assert f"url({png.as_posix()})" in app.styleSheet()
 
@@ -283,7 +283,7 @@ def test_welcome_only_on_a_first_start(monkeypatch) -> None:
     from home2play import ui_system
 
     app = _app()
-    monkeypatch.delenv("DECKINSTALL_NO_WELCOME")
+    monkeypatch.delenv("HOME2PLAY_NO_WELCOME")
     with tempfile.TemporaryDirectory() as tmp:
         win = _window(app, tmp)
         try:

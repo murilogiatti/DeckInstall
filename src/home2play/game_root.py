@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from .library import LIBRARY_DIRNAMES, LIBRARY_DIRNAMES_LOWER
+
 _SUBDIR_NAMES = {
     "win64",
     "win32",
@@ -24,7 +26,7 @@ _FORBIDDEN_ROOT_NAMES = {
     ".config",
     ".var",
     ".local",
-    "deckinstall",
+    *LIBRARY_DIRNAMES_LOWER,
     "heroic",
     "lutris",
     "prefixes",
@@ -114,10 +116,7 @@ def infer_game_root_from_exe(exe_path: Path) -> Path:
         for p in (
             home,
             home / "Games",
-            home / "DeckInstall",
-            home / "DeckInstall" / "Games",
-            home / "DeckInstall" / "Prefixes",
-            home / "DeckInstall" / "Caches",
+            *(home / name / sub for name in LIBRARY_DIRNAMES for sub in ("", "Games", "Prefixes", "Caches")),
             home / "Downloads",
             home / "Syncthing",
             home / "Desktop",
@@ -171,10 +170,7 @@ def infer_game_root_from_exe(exe_path: Path) -> Path:
             for extra in (
                 parent,
                 parent / "Games",
-                parent / "DeckInstall",
-                parent / "DeckInstall" / "Games",
-                parent / "DeckInstall" / "Prefixes",
-                parent / "DeckInstall" / "Caches",
+                *(parent / name / sub for name in LIBRARY_DIRNAMES for sub in ("", "Games", "Prefixes", "Caches")),
             ):
                 try:
                     known_containers.add(extra.resolve() if extra.exists() or extra.is_symlink() else extra)
@@ -209,11 +205,14 @@ def infer_game_root_from_exe(exe_path: Path) -> Path:
     def _is_container(p: Path) -> bool:
         if p in known_containers or _is_media_mount_container(p):
             return True
-        if p.name.lower() in ("games", "deckinstall", "prefixes", "caches") and _is_media_mount_container(p.parent):
+        if (
+            p.name.lower() in ("games", "prefixes", "caches", *LIBRARY_DIRNAMES_LOWER)
+            and _is_media_mount_container(p.parent)
+        ):
             return True
         return (
             p.name.lower() == "games"
-            and p.parent.name.lower() == "deckinstall"
+            and p.parent.name.lower() in LIBRARY_DIRNAMES_LOWER
             and _is_media_mount_container(p.parent.parent)
         )
 

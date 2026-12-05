@@ -45,7 +45,7 @@ Open the **Install game** tab. It has three steps.
    - Extract `.zip`, `.rar` and `.7z` archives with your file manager first.
    - DeckInstall looks for games in your Downloads folder, `~/Games` and the folders you add in **Scan Folders…**, where you can also add a microSD card or USB disk. The list refreshes once when you close that dialog.
 2. Check the game. Make sure the name and executable are right. If DeckInstall picked the wrong `.exe`, click **Pick an executable…**.
-3. Choose where and how it runs. Pick the mode and the disk: your internal library (`~/DeckInstall`) or a mounted microSD card or USB disk (`<disk>/DeckInstall`). Then click **Install**.
+3. Choose where and how it runs. Pick the mode and the disk: your internal library (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). Then click **Install**.
    - On `exFAT` or `NTFS` disks, game files go on the external disk and the Wine prefix stays on internal Linux storage.
    - From your second install on, DeckInstall reuses your general preferences from last time (MangoHud and shader cache). It never copies one game's compatibility fixes or DLL overrides to another.
    - If DeckInstall already has a save snapshot or Ludusavi backup for the game, it asks whether to restore it. *No* is the default.

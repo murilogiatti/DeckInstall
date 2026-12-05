@@ -418,6 +418,7 @@ def extract_archive_to_dir(archive: Path, dest_dir: Path) -> None:
             "No 7-Zip extraction tool found (tried 7z, 7zz, 7za). Install 7zip/p7zip to extract .7z archives."
         )
 
+    # On-disk name shared with earlier releases.
     with tempfile.TemporaryDirectory(prefix=".deckinstall_stage_", dir=str(dest_dir.parent)) as tmp_str:
         stage_dir = Path(tmp_str)
         cmd = [seven_z, "x", "-y", "-p-", f"-o{stage_dir}", "--", str(archive)]
@@ -468,6 +469,7 @@ def _strip_symlinks_and_specials(root: Path) -> None:
 
 def _set_aside(path: Path) -> Path:
     """Rename an existing file/folder to '<name>.deckinstall-old[.N]' instead of deleting it."""
+    # On-disk name shared with earlier releases.
     candidate = path.with_name(f"{path.name}.deckinstall-old")
     idx = 1
     while candidate.exists() or candidate.is_symlink():
@@ -638,6 +640,7 @@ _SYSTEM_DIRS = {"common files", "internet explorer", "windows media player", "wi
 # t: (Steam drive) itself on every run, so the installer gets letters Proton never touches.
 INSTALLER_SOURCE_DRIVE = "i:"
 INSTALLER_TARGET_DRIVE = "d:"
+# On-disk name shared with earlier releases.
 _NO_ROOT_DIR = ".deckinstall_no_root"
 _DRIVE_RE = re.compile(r"^[a-z]:$")
 
@@ -1034,6 +1037,7 @@ def run_windows_installer(
     # malicious Windows installer can never see, overwrite, or delete sibling games in the library.
     with (
         extraction_workspace(target_dir.parent, ".deckinstall_stage_") as stage_root,
+        # On-disk name shared with earlier releases.
         extraction_workspace(prefix_parent, "deckinstall_pfx_") as tmp_pfx,
     ):
         stage_target = stage_root / target_dir.name
@@ -1114,6 +1118,7 @@ def run_windows_installer(
             if not moved and not _adopt_from_drive_c(inst_pfx / "drive_c", target_dir):
                 raise RuntimeError(f"No files were installed in {target_dir}.")
         game_root = game_root_from_new_files(target_dir, _collect_regular_files(target_dir) - pre_existing)
+        # On-disk name shared with earlier releases.
         saved_pfx = game_root / ".deckinstall_installer_pfx"
         if (
             keep
@@ -1122,6 +1127,7 @@ def run_windows_installer(
             and library.fs_type_of(game_root).lower() not in library.NON_UNIX_FS
         ):
             if not saved_pfx.exists() and not saved_pfx.is_symlink():
+                # On-disk name shared with earlier releases.
                 with extraction_workspace(game_root, ".deckinstall-prefix-") as staging:
                     staged = staging / "prefix"
                     copy_dir_no_symlinks(inst_pfx, staged)

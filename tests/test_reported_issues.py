@@ -528,9 +528,9 @@ class LibraryColumnsFilterAndLogsTests(unittest.TestCase):
             (d2 / "b.bin").write_bytes(b"y" * 250)
             self.assertEqual(steam_paths.dir_size_bytes_many([d1, d2, d1]), 350)
 
-            with mock.patch.dict("os.environ", {"HOME": str(root)}):
+            with mock.patch.dict("os.environ", {"HOME": str(root), "XDG_DATA_HOME": ""}):
                 log_p = ui_cards.get_game_log_path("My: Game!")
-            self.assertEqual(log_p, root / ".local" / "share" / "DeckInstall" / "logs" / "My__Game.log")
+            self.assertEqual(log_p, root / ".local" / "share" / "home2play" / "logs" / "My__Game.log")
 
 
 class UiUxSimplificationTests(unittest.TestCase):

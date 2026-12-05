@@ -55,7 +55,7 @@ To sync a third device, repeat with one pair at a time. LAN sync supports the sa
 <summary>How it stays safe</summary>
 
 - The connection uses TLS 1.3. A device accepts connections while its Sync on LAN window is open.
-- The six digits are derived from both certificate fingerprints and fresh random values for each attempt. The connecting device commits to its random value before the receiving device sends its own. After both confirmations, each device stores the other’s ID, name, certificate and address in `~/.config/DeckInstall/lan_trusted_peers.json` with permissions `0600`. Every subsequent sync verifies both pinned certificates.
+- The six digits are derived from both certificate fingerprints and fresh random values for each attempt. The connecting device commits to its random value before the receiving device sends its own. After both confirmations, each device stores the other’s ID, name, certificate and address in `~/.config/home2play/lan_trusted_peers.json` with permissions `0600`. Every subsequent sync verifies both pinned certificates.
 - Incoming saves go first to `~/Games/saves/lan_sync_replica`; your real saves only change when you click **Sync Now**. Saves of games that are not installed here stay stored there as backups.
 - Saves are only written inside the game's own save folders; a backup with anything outside them is rejected whole.
 

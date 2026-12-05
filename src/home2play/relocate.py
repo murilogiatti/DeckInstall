@@ -26,6 +26,7 @@ from . import library as _lib
 from . import save_sync
 from . import standalone as _sa
 from .adopt import SnapshotFn, _move_back, _move_tree
+from .app_paths import state_dir
 from .fsutil import CopyCancelledError, atomic_write_text, is_within, move_dir_safely, symlink_points_to, unique_dir
 from .library import Library, find_library_root
 from .manifest import decode_path, encode_path, find_manifest, read_manifest_fields
@@ -305,8 +306,7 @@ def _run_undo(steps: list[tuple[str, Callable[[], None]]]) -> list[str]:
 # --- journal: what a move was doing, on disk, so an interrupted one is found next time --------
 
 def _journal_dir() -> Path:
-    base = os.environ.get("XDG_STATE_HOME", "").strip()
-    return (Path(base) if base else Path.home() / ".local" / "state") / "DeckInstall" / "relocations"
+    return state_dir() / "relocations"
 
 
 def _journal_path(game: StandaloneGame) -> Path:
