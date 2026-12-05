@@ -95,3 +95,36 @@ def test_gradient_cover_is_stable_per_name_and_initials_stay_readable() -> None:
     for stops in GRADIENT_PAPERS:  # the initials sit on the top color
         top = QColor(stops[0])
         assert max(contrast_ratio(top, white), contrast_ratio(top, black)) >= 4.5, stops
+
+
+def test_progress_text_stays_readable_over_the_gradient_fill() -> None:
+    """The centered "%" text can sit over any point of the fill."""
+    from PySide6.QtGui import QColor
+
+    from deckinstall.theme import _DARK_TOKENS, _LIGHT_TOKENS, contrast_ratio
+
+    for tokens in (_DARK_TOKENS, _LIGHT_TOKENS):
+        a, b, fg = QColor(tokens["progress_fill"]), QColor(tokens["progress_fill_end"]), QColor(tokens["progress_fg"])
+        for step in range(21):
+            t = step / 20
+            mid = QColor(
+                round(a.red() + (b.red() - a.red()) * t),
+                round(a.green() + (b.green() - a.green()) * t),
+                round(a.blue() + (b.blue() - a.blue()) * t),
+            )
+            assert contrast_ratio(fg, mid) >= 4.5, (tokens["progress_fill"], t)
+
+
+def test_empty_state_art_is_drawn_at_the_screen_scale() -> None:
+    from PySide6.QtWidgets import QApplication
+
+    from deckinstall.ui_library_grid import empty_state_art
+
+    QApplication.instance() or QApplication([])
+    pix = empty_state_art(2.0)
+    assert (pix.width(), pix.height(), pix.devicePixelRatio()) == (360, 240, 2.0)
+    img = pix.toImage()
+    assert img.pixelColor(180, 140).alpha() == 255  # the middle cover
+    assert img.pixelColor(2, 2).alpha() == 0  # transparent around the fan
+    faded = empty_state_art(2.0, faded=True).toImage()
+    assert faded.pixelColor(180, 140).alpha() < 200

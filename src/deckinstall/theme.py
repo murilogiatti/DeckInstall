@@ -218,8 +218,14 @@ QProgressBar {
     color: $progress_fg;
 }
 QProgressBar::chunk {
-    background-color: $progress_fill;
+    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+        stop:0 $progress_fill, stop:1 $progress_fill_end);
     border-radius: 7px;
+}
+QFrame#BrandStrip {
+    border: none;
+    background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 $brand_0,
+        stop:0.333 $brand_1, stop:0.667 $brand_2, stop:1 $brand_3);
 }
 QLabel#SteamReady { color: $good_fg; font-size: 12px; }
 QLabel#SteamWarning { color: $warning_fg; font-size: 12px; }
@@ -283,7 +289,10 @@ _DARK_TOKENS: dict[str, str] = {
     "progress_bg": "#11141a",
     "progress_border": "#2c3445",
     "progress_fg": "#ffffff",
-    "progress_fill": "#1d6fa5",
+    # Nighttime paper, pink end a little deeper so white "%" text stays >= 4.5:1 over the whole fill.
+    "progress_fill": "#562EA4",
+    "progress_fill_end": "#B8478F",
+    "brand_0": "#0A0A12", "brand_1": "#562EA4", "brand_2": "#D958A8", "brand_3": "#22D3EE",
     "warning_fg": "#ffd180",
     "warning_bg": "#342819",
     "error_fg": "#ff9b9b",
@@ -333,7 +342,10 @@ _LIGHT_TOKENS: dict[str, str] = {
     "progress_bg": "#e9eef6",
     "progress_border": "#cbd4e3",
     "progress_fg": "#1b2230",
-    "progress_fill": "#83b7dc",
+    # Contours paper, start lifted a little so dark "%" text stays >= 4.5:1 over the whole fill.
+    "progress_fill": "#6497C2",
+    "progress_fill_end": "#00B4D8",
+    "brand_0": "#04448C", "brand_1": "#5286B5", "brand_2": "#00B4D8", "brand_3": "#CAF0F8",
     "warning_fg": "#744000",
     "warning_bg": "#fff2d9",
     "error_fg": "#9d2128",

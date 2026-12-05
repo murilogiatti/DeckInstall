@@ -8,12 +8,14 @@ from PySide6.QtCore import (
     QEvent,
     QObject,
     QPoint,
+    QSize,
     Qt,
     QTimer,
 )
 from PySide6.QtGui import (
     QAction,
     QKeySequence,
+    QPaintEvent,
     QShortcut,
 )
 from PySide6.QtWidgets import (
@@ -30,6 +32,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -448,12 +451,35 @@ def _build_library_loading_state(win: MainWindow) -> QWidget:
     return box
 
 
+class _EmptyArt(QLabel):
+    """Decoration above an empty state. It asks for no height and takes only spare room (its
+    stretch), and is drawn only when it fits whole, so the 1024x640 Deck window keeps its buttons."""
+
+    def __init__(self, win: MainWindow, *, faded: bool) -> None:
+        from .ui_library_grid import empty_state_art
+
+        super().__init__()
+        self.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom)
+        self.setPixmap(empty_state_art(win.devicePixelRatioF(), faded=faded))
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+
+    def sizeHint(self) -> QSize:
+        return QSize(self.pixmap().deviceIndependentSize().toSize().width(), 0)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, 0)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        if self.height() >= self.pixmap().deviceIndependentSize().height():
+            super().paintEvent(event)
+
+
 def _build_library_empty_state(win: MainWindow) -> QWidget:
     """Shown instead of the table when the library has no game at all (not when a filter hides them)."""
     box = QWidget()
     box.setObjectName("LibraryEmptyState")
     lay = QVBoxLayout(box)
-    lay.addStretch(1)
+    lay.addWidget(_EmptyArt(win, faded=False), 2)
     title = QLabel(tr("library.empty_title"))
     title.setObjectName("SectionTitle")
     title.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -485,7 +511,7 @@ def _build_library_no_results_state(win: MainWindow) -> QWidget:
     box = QWidget()
     box.setObjectName("LibraryNoResultsState")
     lay = QVBoxLayout(box)
-    lay.addStretch(1)
+    lay.addWidget(_EmptyArt(win, faded=True), 2)
     title = QLabel(tr("library.no_results_title"))
     title.setObjectName("SectionTitle")
     title.setAlignment(Qt.AlignmentFlag.AlignCenter)

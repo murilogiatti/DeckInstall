@@ -61,6 +61,32 @@ def cover_path(kind: str, obj: object, paths: SteamPaths | None, key: str = "") 
     return None
 
 
+def empty_state_art(dpr: float = 1.0, *, faded: bool = False) -> QPixmap:
+    """Three fanned gradient covers, for the empty and no-results states of the Library."""
+    size = QSize(180, 120)
+    pix = QPixmap(size * dpr)
+    pix.setDevicePixelRatio(dpr)
+    pix.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pix)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setOpacity(0.45 if faded else 1.0)
+    w, h = 56, 84
+    for angle, dx, paper in ((-12, -38, 0), (12, 38, 12), (0, 0, 9)):  # Flame, Contours, Nighttime on top
+        painter.save()
+        painter.translate(size.width() / 2 + dx, size.height() / 2 + 6)
+        painter.rotate(angle)
+        gradient = QLinearGradient(0, -h / 2, 0, h / 2)
+        stops = GRADIENT_PAPERS[paper]
+        for i, color in enumerate(stops):
+            gradient.setColorAt(i / (len(stops) - 1), QColor(color))
+        painter.setPen(QColor(0, 0, 0, 40))
+        painter.setBrush(gradient)
+        painter.drawRoundedRect(-w // 2, -h // 2, w, h, 6, 6)
+        painter.restore()
+    painter.end()
+    return pix
+
+
 def _initials_tile(name: str) -> QPixmap:
     """Cover for a game without artwork: one of the gradient papers (always the same for a name),
     a 2 px dither, the initials on the top color in white or black, whichever reads better."""

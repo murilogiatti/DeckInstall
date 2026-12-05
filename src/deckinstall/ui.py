@@ -757,9 +757,13 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         central = QWidget()
         central.setObjectName("ContentArea")
-        shell = QHBoxLayout(central)
+        shell = QVBoxLayout(central)
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(0)
+        brand_strip = QFrame()  # thin gradient line along the top: the app's signature color
+        brand_strip.setObjectName("BrandStrip")
+        brand_strip.setFixedHeight(3)
+        shell.addWidget(brand_strip)
 
         right = QWidget()
         right_layout = QVBoxLayout(right)
