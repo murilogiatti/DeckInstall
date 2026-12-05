@@ -11,7 +11,7 @@ Every game runs in one of two modes:
 
 You can switch a game to the other mode at any time in **Configure**.
 
-**Current version:** `0.51.0`
+**Current version:** `0.51.1`
 
 ## Screenshots
 
@@ -39,7 +39,7 @@ Step-by-step pairing and save sync between a PC and a Steam Deck, with screensho
 2. Open a terminal in the download folder and run (set `VERSION` to the one you downloaded):
 
 ```bash
-VERSION=0.51.0
+VERSION=0.51.1
 chmod +x "DeckInstall-$VERSION-x86_64.AppImage"
 "./DeckInstall-$VERSION-x86_64.AppImage" --version
 QT_QPA_PLATFORM=offscreen "./DeckInstall-$VERSION-x86_64.AppImage" --smoke-test

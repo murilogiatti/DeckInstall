@@ -31,6 +31,12 @@ GITHUB_REPO = "murilogiatti/DeckInstall"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases"
 GITHUB_RELEASE_DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/download/"
+# The project is being renamed to home2play: once the repository is renamed, GitHub serves this
+# repository's release files from the new address, so both are accepted (and nothing else).
+GITHUB_RELEASE_DOWNLOAD_PREFIXES = (
+    GITHUB_RELEASE_DOWNLOAD_PREFIX,
+    "https://github.com/murilogiatti/home2play/releases/download/",
+)
 
 # Keys a release may be signed with. To rotate: ship the new key here in one release (still signed
 # with the old key), sign later releases with the new one, then drop the old key from this tuple.
@@ -76,8 +82,8 @@ def _validate_release_asset_url(url: str) -> str:
         or parsed.username is not None
         or parsed.password is not None
         or parsed.port is not None
-        or not cleaned.startswith(GITHUB_RELEASE_DOWNLOAD_PREFIX)
-        or ".." in parsed.path.split("/")
+        or not cleaned.startswith(GITHUB_RELEASE_DOWNLOAD_PREFIXES)
+        or ".." in urllib.parse.unquote(parsed.path).split("/")
     ):
         raise ValueError(f"Disallowed asset download URL (must belong to {GITHUB_REPO}): {url!r}")
     return cleaned
