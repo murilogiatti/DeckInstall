@@ -1,6 +1,6 @@
 # DeckInstall guides
 
-These guides cover DeckInstall 0.49.0. If you're new, start with [Getting started](GETTING_STARTED.md). The other guides follow the app's tabs, so you can jump to the one that matches the screen you're on.
+These guides cover DeckInstall 0.50.0. If you're new, start with [Getting started](GETTING_STARTED.md). The other guides follow the app's tabs, so you can jump to the one that matches the screen you're on.
 
 | Guide | Tab | What it covers |
 |---|---|---|
