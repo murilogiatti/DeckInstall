@@ -7,7 +7,7 @@ import re
 import time
 import zipfile
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 from .. import __app_name__, save_sources
 from .. import ludusavi as lds
 from ..i18n import tr
+from ..play_monitor import running_game_prefixes
 from ..save_sources import is_nexus_running, nexus_save_sources, saves_size, steam_save_sources
 from ..save_sync import (
     DEFAULT_SYNC_DIR,
@@ -67,7 +68,7 @@ from ..save_sync import (
 )
 from ..standalone import StandaloneGame, game_log_dir
 from ..steam_paths import SteamPaths, invalidate_process_cache, is_steam_running
-from ..steam_vdf import DEFAULT_SAVES_DIR
+from ..steam_vdf import DEFAULT_SAVES_DIR, shutdown_steam
 from ..ui_cards import (
     _dialog_parent,
     _format_worker_error,
@@ -84,6 +85,7 @@ from ..ui_cards import (
     show_text_dialog,
 )
 from ..ui_workers import SteamOpWorker
+from ..ui_workers_library import close_steam_for_edit
 
 if TYPE_CHECKING:
     from ..ui import MainWindow
@@ -677,12 +679,13 @@ def _start_after_play(win: MainWindow, targets: list[SaveTarget]) -> None:
 
 
 def _run(
-    win: MainWindow, status: str, job: Callable[[], object], on_ok: Callable[[object], None]
+    win: MainWindow, status: str, job: Callable[[], object], on_ok: Callable[[object], None],
+    *, need_steam_closed: bool = False,
 ) -> None:
     """Run job() in a worker with the window busy; on_ok(result) on the UI thread."""
     win._begin_busy()
     win.status_label.setText(status)
-    worker = SteamOpWorker(job)
+    worker = SteamOpWorker(job, need_steam_closed=need_steam_closed, restart_if_was_running=False)
     win._track_worker(worker)
 
     def _done(res: object) -> None:
@@ -701,6 +704,7 @@ def _run(
 
     worker.finished_ok.connect(_done)
     worker.failed.connect(_err)
+    worker.status.connect(win.status_label.setText)
     worker.start()
 def _info(win: MainWindow, msg: str) -> None:
     win.status_label.setText(msg.splitlines()[0])
@@ -773,14 +777,6 @@ def _restore_selected(win: MainWindow) -> None:
             QMessageBox.warning(_dialog_parent(win), __app_name__, tr("saves.nexus_running"))
             return
         question += "\n\n" + tr("saves.nexus_cloud_warning")
-    if _restores_steam_cloud(t, entry):
-        invalidate_process_cache()
-        if is_steam_running():
-            QMessageBox.warning(_dialog_parent(win), __app_name__, tr("saves.steam_running"))
-            return
-    if _is_wine_game_running():
-        QMessageBox.warning(_dialog_parent(win), __app_name__, tr("saves.game_running"))
-        return
     if not ask_yes_no(_dialog_parent(win), question):
         return
 
@@ -793,11 +789,36 @@ def _restore_selected(win: MainWindow) -> None:
         _info(win, msg)
         _offer_snapshot_cleanup(win, t, entry, data)
 
+    _run_snapshot_restore(win, t, entry, _ok)
+
+
+def _confirm_steam_restore(parent: QWidget | None) -> bool:
+    box = QMessageBox(QMessageBox.Icon.Warning, __app_name__, tr("saves.steam_running"), parent=parent)
+    close = box.addButton(tr("saves.close_steam_and_continue"), QMessageBox.ButtonRole.AcceptRole)
+    cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+    box.exec()
+    return box.clickedButton() == close
+
+
+def _steam_running_for_restore() -> bool:
+    invalidate_process_cache()
+    return is_steam_running()
+
+
+def _run_snapshot_restore(
+    win: MainWindow, t: SaveTarget, entry: SaveArchiveEntry, on_ok: Callable[[object], None],
+) -> None:
+    need_steam_closed = _restores_steam_cloud(t, entry) and _steam_running_for_restore()
+    if need_steam_closed and not _confirm_steam_restore(_dialog_parent(win)):
+        return
+    if not need_steam_closed and _is_wine_game_running():
+        QMessageBox.warning(_dialog_parent(win), __app_name__, tr("saves.game_running"))
+        return
     _run(
-        win,
-        tr("saves.restore_running", name=t.name),
-        lambda: _restore_and_verify_job(t, entry),
-        _ok,
+        win, tr("saves.restore_running", name=t.name), lambda: _restore_and_verify_job(t, entry), on_ok,
+        need_steam_closed=need_steam_closed,
     )
 
 
@@ -814,10 +835,8 @@ def _restores_steam_cloud(t: SaveTarget, entry: SaveArchiveEntry) -> bool:
 def _restore_job(t: SaveTarget, entry: SaveArchiveEntry) -> object:
     if t.source == "nexus" and is_nexus_running():  # checked again right before writing
         raise RuntimeError(tr("saves.nexus_running"))
-    if _restores_steam_cloud(t, entry):
-        invalidate_process_cache()
-        if is_steam_running():  # Steam would sync over the restored files
-            raise RuntimeError(tr("saves.steam_running"))
+    if _restores_steam_cloud(t, entry) and _steam_running_for_restore():
+        raise RuntimeError(tr("saves.steam_running"))
     if _is_wine_game_running():
         raise RuntimeError(tr("saves.game_running"))
     skipped: list[str] = []
@@ -1066,10 +1085,7 @@ def offer_existing_saves(win: MainWindow, game: StandaloneGame) -> None:
             _info(win, msg)
             _offer_snapshot_cleanup(win, target, newest, data)
 
-        _run(
-            win, tr("saves.restore_running", name=game.name),
-            lambda: _restore_and_verify_job(target, newest), _restored,
-        )
+        _run_snapshot_restore(win, target, newest, _restored)
         return
 
     saved = str(win.settings.value(LUDUSAVI_DIR_KEY, "") or "")
@@ -1275,7 +1291,24 @@ def _ask_conflict_choice(parent: QWidget, item: SyncPlanItem) -> str:
     return choice[0]
 
 
-def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = None) -> None:
+def _confirm_sync_game(
+    item: SyncPlanItem, *, sending: bool, local_device: str, peer_running: Mapping[str, str],
+    confirm: Callable[[str], bool],
+) -> tuple[bool, bool]:
+    """Return whether to sync and whether the local game was already confirmed open."""
+    peer_device = peer_running.get(item.slug)
+    if not sending and peer_device is not None:
+        if not confirm(tr("lan_sync.peer_running", name=item.game_name, device=peer_device)):
+            return False, False
+    if running_game_prefixes((item.prefix_dir,)):
+        accepted = confirm(tr("save_sync.local_running", name=item.game_name, device=local_device))
+        return accepted, accepted
+    return True, False
+
+
+def open_save_sync_dialog(
+    win: MainWindow, *, folder_override: Path | None = None, peer_running: Mapping[str, str] | None = None,
+) -> None:
     """Open the folder-based Save Sync dialog."""
     dlg_alive = {"open": True}
     syncing = {"active": False}
@@ -1299,6 +1332,7 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
 
     clamp_dialog_size(dlg, 780, 540, dlg.parentWidget())
     local_device = repo.device_label()
+    running_on_peer = dict(peer_running or {})
     lay = QVBoxLayout(dlg)
 
     def _on_finished(_r: int) -> None:
@@ -1526,6 +1560,7 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
 
     class _FolderSaveSyncWorker(QThread):
         status = Signal(str)
+        confirmation = Signal(str, bool, object)
         finished_ok = Signal(int, int, list)
         failed = Signal(str)
 
@@ -1540,6 +1575,11 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
             self._sync_root = sync_root
             self._max_keep = max_keep
 
+        def _confirm(self, message: str, *, close_steam: bool = False) -> bool:
+            answer: list[bool] = [False]
+            self.confirmation.emit(message, close_steam, answer)
+            return answer[0] and not self.isInterruptionRequested()
+
         def run(self) -> None:
             try:
                 pushed = 0
@@ -1549,6 +1589,12 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
                     if self.isInterruptionRequested():
                         break
                     sending = action in ("PUSH", "PUSH_RESOLVE")
+                    proceed, confirmed_open = _confirm_sync_game(
+                        item, sending=sending, local_device=local_device, peer_running=running_on_peer,
+                        confirm=self._confirm,
+                    )
+                    if not proceed:
+                        continue
                     self.status.emit(
                         tr("save_sync.syncing_game", name=item.game_name,
                            action=action_labels["PUSH" if sending else "PULL"])
@@ -1574,13 +1620,21 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
                         elif action == "PULL" or pull_rev:
                             if item.source == "nexus" and is_nexus_running():
                                 raise RuntimeError(tr("saves.nexus_running"))
-                            if any(name == "steamcloud" for name, _ in item.extra_dirs):
-                                invalidate_process_cache()
-                                if is_steam_running():
-                                    raise RuntimeError(tr("saves.steam_running"))
-                            if _is_wine_game_running():
-                                raise RuntimeError(tr("saves.game_running"))
+                            has_steam_cloud = any(name == "steamcloud" for name, _ in item.extra_dirs)
+                            if has_steam_cloud and _steam_running_for_restore():
+                                if not self._confirm("", close_steam=True):
+                                    continue
+                                close_steam_for_edit(_steam_running_for_restore, shutdown_steam, self.status.emit)
+                                if not confirmed_open:
+                                    proceed, _ = _confirm_sync_game(
+                                        item, sending=False, local_device=local_device, peer_running={},
+                                        confirm=self._confirm,
+                                    )
+                                    if not proceed:
+                                        continue
                             skipped_home: list[str] = []
+                            if has_steam_cloud and _steam_running_for_restore():
+                                raise RuntimeError(tr("saves.steam_running"))
                             restored, _ = pull_game_saves(
                                 item.game_name,
                                 item.prefix_dir,
@@ -1683,7 +1737,13 @@ def open_save_sync_dialog(win: MainWindow, *, folder_override: Path | None = Non
             if dlg_alive["open"]:
                 lbl_status.setText(m)
 
+        def _confirm_operation(message: str, close_steam: bool, answer: list[bool]) -> None:
+            if dlg_alive["open"] and not win._closing_pending:
+                answer[0] = _confirm_steam_restore(dlg) if close_steam else ask_yes_no(dlg, message)
+
         worker.status.connect(_on_sync_status)
+        # Wait for the UI's answer before the worker reads or writes the game's saves.
+        worker.confirmation.connect(_confirm_operation, Qt.ConnectionType.BlockingQueuedConnection)
         worker.finished_ok.connect(_ok)
         worker.failed.connect(_err)
         worker.start()

@@ -1,8 +1,9 @@
 """Drive real Qt dialogs while replacing only external operations."""
 
 from collections.abc import Callable, Iterator
+from os import fsencode
 from pathlib import Path
-from threading import Event
+from threading import Event, current_thread
 from time import monotonic
 from unittest.mock import Mock
 
@@ -24,7 +25,7 @@ from PySide6.QtWidgets import (
     QToolButton,
 )
 
-from deckinstall import ui, ui_workers
+from deckinstall import lan_sync, play_monitor, save_sync, ui, ui_workers
 from deckinstall.i18n import tr
 from deckinstall.library import Library
 from deckinstall.optiscaler import BulkOutcome, BulkTarget, OptiScalerCompatibility, OptiScalerState
@@ -35,11 +36,13 @@ from deckinstall.steam_paths import SteamPaths
 from deckinstall.steam_vdf import ShortcutEntry
 from deckinstall.ui_dialogs import (
     configure_game_dialog,
+    lan_sync_dialog,
     launch_presets_dialog,
     optiscaler_bulk_dialog,
     prefix_tools_dialogs,
     proton_bulk_dialog,
     relocate_dialog,
+    save_sync_dialog,
 )
 from tests import dialog_hosts
 
@@ -123,6 +126,228 @@ def _modal(call: Callable[[], object], steps: list[Callable[[QDialog], bool]]) -
 def _escape(dlg: QDialog) -> bool:
     QTest.keyClick(dlg, Qt.Key.Key_Escape)
     return True
+
+
+@pytest.mark.parametrize("approve", [False, True], ids=["default-no", "explicit-yes"])
+def test_folder_sync_asks_before_sending_open_game(
+    window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, approve: bool,
+) -> None:
+    prefix = tmp_path / "Prefixes" / "running"
+    plan = [
+        save_sync.SyncPlanItem("Running Game", "running", prefix, "PUSH", ""),
+        save_sync.SyncPlanItem("Idle Game", "idle", tmp_path / "Prefixes" / "idle", "PUSH", ""),
+    ]
+    proc = Path(play_monitor._PROC_ROOT)
+    monkeypatch.setattr(save_sync_dialog, "plan_sync_all", lambda *_: plan)
+    push = Mock(return_value=tmp_path / "revision.zip")
+    monkeypatch.setattr(save_sync_dialog, "push_game_saves", push)
+
+    def start(dialog: QDialog) -> bool:
+        button = _button(dialog, "save_sync.btn_sync_now")
+        if not button.isEnabled():
+            return False
+        (proc / "123").mkdir()
+        (proc / "123" / "environ").write_bytes(b"WINEPREFIX=" + fsencode(prefix) + b"\0")
+        button.click()
+        return True
+
+    def answer(dialog: QDialog) -> bool:
+        if not isinstance(dialog, QMessageBox):
+            return False
+        assert "Running Game" in dialog.text()
+        assert dialog.defaultButton() == dialog.button(QMessageBox.StandardButton.No)
+        assert dialog.escapeButton() == dialog.defaultButton()
+        push.assert_not_called()
+        if approve:
+            dialog.button(QMessageBox.StandardButton.Yes).click()
+        else:
+            QTest.keyClick(dialog, Qt.Key.Key_Return)
+        return True
+
+    def finish(dialog: QDialog) -> bool:
+        if not isinstance(dialog, QMessageBox):
+            return False
+        dialog.button(QMessageBox.StandardButton.Ok).click()
+        return True
+
+    _modal(
+        lambda: save_sync_dialog.open_save_sync_dialog(window, folder_override=tmp_path / "sync"),
+        [start, answer, finish, _escape],
+    )
+    assert [call.args[0] for call in push.call_args_list] == (["Running Game", "Idle Game"] if approve else ["Idle Game"])
+
+
+@pytest.mark.parametrize(
+    "can_close, game_open, reopen",
+    [(False, False, False), (True, False, False), (True, True, False), (True, False, True)],
+    ids=["steam-stays-open", "steam-closes", "running-game-confirmed-once", "steam-reopens-during-game-confirmation"],
+)
+def test_folder_restore_closes_steam_before_applying_cloud_saves(
+    window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, can_close: bool, game_open: bool, reopen: bool,
+) -> None:
+    item = save_sync.SyncPlanItem(
+        "Cloud Game", "cloud-game", tmp_path / "prefix", "PULL", "", extra_dirs=(("steamcloud", tmp_path / "cloud"),),
+    )
+    monkeypatch.setattr(save_sync_dialog, "plan_sync_all", lambda *_: [item])
+    steam_running = True
+    local_running = game_open
+    monkeypatch.setattr(save_sync_dialog, "running_game_prefixes", lambda _: {item.prefix_dir} if local_running else set())
+
+    def shutdown() -> bool:
+        nonlocal steam_running, local_running
+        if can_close:
+            steam_running = False
+        if reopen:
+            local_running = True
+        return can_close
+
+    close = Mock(side_effect=shutdown)
+    monkeypatch.setattr(save_sync_dialog, "is_steam_running", lambda: steam_running)
+    monkeypatch.setattr(save_sync_dialog, "shutdown_steam", close)
+
+    def apply(*_args, **_kwargs):
+        assert not steam_running
+        return 1, None
+
+    pull = Mock(side_effect=apply)
+    monkeypatch.setattr(save_sync_dialog, "pull_game_saves", pull)
+    unexpected_prompts: list[str] = []
+    summary: list[str] = []
+
+    def start(dialog: QDialog) -> bool:
+        button = _button(dialog, "save_sync.btn_sync_now")
+        if not button.isEnabled():
+            return False
+        button.click()
+        return True
+
+    def close_steam(dialog: QDialog) -> bool:
+        if not isinstance(dialog, QMessageBox):
+            return False
+        assert dialog.text() == tr("saves.steam_running")
+        assert dialog.defaultButton() == dialog.button(QMessageBox.StandardButton.Cancel)
+        close.assert_not_called()
+        pull.assert_not_called()
+        _button(dialog, "saves.close_steam_and_continue").click()
+        return True
+
+    def confirm_game(dialog: QDialog) -> bool:
+        nonlocal steam_running
+        if not isinstance(dialog, QMessageBox):
+            return False
+        assert "Cloud Game" in dialog.text()
+        assert dialog.defaultButton() == dialog.button(QMessageBox.StandardButton.No)
+        if reopen:
+            close.assert_called_once()
+            steam_running = True
+        else:
+            close.assert_not_called()
+        dialog.button(QMessageBox.StandardButton.Yes).click()
+        return True
+
+    def finish(dialog: QDialog) -> bool:
+        if not isinstance(dialog, QMessageBox):
+            return False
+        ok = dialog.button(QMessageBox.StandardButton.Ok)
+        if ok is None:
+            unexpected_prompts.append(dialog.text())
+            dialog.reject()
+            return False
+        summary.append(dialog.text())
+        ok.click()
+        return True
+
+    prompts = [confirm_game, close_steam] if game_open else [close_steam]
+    if reopen:
+        prompts.append(confirm_game)
+    _modal(
+        lambda: save_sync_dialog.open_save_sync_dialog(window, folder_override=tmp_path / "sync"),
+        [start, *prompts, finish, _escape],
+    )
+    assert not unexpected_prompts
+    close.assert_called_once()
+    if reopen:
+        assert tr("saves.steam_running") in summary[0]
+    elif can_close:
+        assert tr("save_sync.done", pushed=0, pulled=1) in summary[0]
+    else:
+        assert tr("add.close_steam_timeout") in summary[0]
+    if can_close and not reopen:
+        pull.assert_called_once()
+    else:
+        pull.assert_not_called()
+
+
+@pytest.mark.parametrize("approve", [False, True], ids=["decline-connect", "approve-connect"])
+def test_lan_auto_share_skips_open_games_without_prompt_and_connect_checks_in_worker(
+    window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, approve: bool,
+) -> None:
+    running = tmp_path / "running"
+    idle = tmp_path / "idle"
+    monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _: [
+        save_sync_dialog.SaveTarget("Running Game", running, None, None, None),
+        save_sync_dialog.SaveTarget("Idle Game", idle, None, None, None),
+    ])
+    gui_thread = current_thread()
+    scans = []
+
+    def scan_prefixes(prefixes):
+        scans.append((current_thread(), tuple(prefixes)))
+        return {running}
+
+    monkeypatch.setattr(lan_sync_dialog, "running_game_prefixes", scan_prefixes)
+    monkeypatch.setattr(lan_sync_dialog, "LAN_REPLICA_DIR", tmp_path / "replica")
+    prepare = Mock(return_value=(0, ()))
+    monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", prepare)
+    server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), formatted_code="123-456", short_fp="ABC", port=1234)
+    monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
+    monkeypatch.setattr(lan_sync_dialog, "get_local_ips", lambda: ["127.0.0.1"])
+    monkeypatch.setattr(lan_sync_dialog, "discover_peers", lambda **_: [])
+    monkeypatch.setattr(lan_sync_dialog, "probe_peer", Mock())
+    exchange = Mock(return_value=lan_sync.LanSyncResult(0, 0, (), "Other PC", "TLSv1.3"))
+    monkeypatch.setattr(lan_sync_dialog, "sync_with_peer", exchange)
+    monkeypatch.setattr(save_sync_dialog, "open_save_sync_dialog", Mock())
+    prompts: list[str] = []
+
+    def connect(dialog: QDialog) -> bool:
+        if isinstance(dialog, QMessageBox):
+            prompts.append(dialog.text())
+            dialog.reject()
+            return False
+        button = _button(dialog, "lan_sync.btn_connect")
+        if not button.isEnabled():
+            return False
+        if not any(
+            label.isVisible() and label.text() == tr("lan_sync.share_game_running", name="Running Game")
+            for label in dialog.findChildren(QLabel)
+        ):
+            return False
+        addr = next(edit for edit in dialog.findChildren(QLineEdit) if edit.placeholderText() == tr("lan_sync.addr_placeholder"))
+        addr.setText("127.0.0.1:4321")
+        button.click()
+        return True
+
+    def answer(dialog: QDialog) -> bool:
+        if not isinstance(dialog, QMessageBox):
+            return False
+        prompts.append(dialog.text())
+        assert "Running Game" in dialog.text()
+        assert dialog.defaultButton() == dialog.button(QMessageBox.StandardButton.No)
+        if approve:
+            dialog.button(QMessageBox.StandardButton.Yes).click()
+        else:
+            QTest.keyClick(dialog, Qt.Key.Key_Return)
+        return True
+
+    _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [connect, answer] + ([] if approve else [_escape]))
+
+    assert len(prompts) == 1
+    assert [prefixes for _, prefixes in scans] == [(running, idle), (running, idle)]
+    assert all(thread is not gui_thread for thread, _ in scans)
+    assert [
+        [target.game_name for target in call.args[0]] for call in prepare.call_args_list
+    ] == [["Idle Game"]] * (2 if approve else 1)
+    assert exchange.call_count == int(approve)
 
 
 def test_winetricks_busy_escape_and_explicit_cancel(

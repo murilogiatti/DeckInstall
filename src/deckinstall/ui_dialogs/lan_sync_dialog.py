@@ -45,7 +45,9 @@ from ..lan_sync import (
     probe_peer,
     sync_with_peer,
 )
+from ..play_monitor import running_game_prefixes
 from ..save_sync import SyncGameTarget, _game_sync_folder
+from ..save_sync_repo import device_label
 from ..steam_vdf import DEFAULT_SAVES_DIR
 from ..ui_cards import _dialog_parent, ask_yes_no, clamp_dialog_size, note_label, section_card
 from ..ui_workers import SteamOpWorker
@@ -54,6 +56,14 @@ if TYPE_CHECKING:
     from ..ui import MainWindow
 
 LAN_REPLICA_DIR = DEFAULT_SAVES_DIR / "lan_sync_replica"
+
+
+def _running_target_slugs(targets: list[SyncGameTarget], replica_root: Path) -> list[str]:
+    running = running_game_prefixes(target.prefix_dir for target in targets)
+    return list(dict.fromkeys(
+        _game_sync_folder(replica_root, target.game_name, target.prefix_dir, target.game_dir)[0]
+        for target in targets if target.prefix_dir in running
+    ))
 
 
 class _PairPrompt(QWidget):
@@ -185,6 +195,13 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             for target in targets
         }
 
+    def _targets_to_prepare(targets: list[SyncGameTarget]) -> tuple[list[SyncGameTarget], list[str]]:
+        running = running_game_prefixes(target.prefix_dir for target in targets)
+        return (
+            [target for target in targets if target.prefix_dir not in running],
+            list(dict.fromkeys(target.game_name for target in targets if target.prefix_dir in running)),
+        )
+
     def _failure_list() -> QListWidget:
         widget = QListWidget()
         widget.setMaximumHeight(115)
@@ -257,6 +274,10 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     lbl_share_stats = note_label(tr("lan_sync.preparing"))
     lbl_share_stats.setTextFormat(Qt.TextFormat.PlainText)
     s_lay.addWidget(lbl_share_stats)
+    lbl_share_running = note_label("", kind="WarningText")
+    lbl_share_running.setTextFormat(Qt.TextFormat.PlainText)
+    lbl_share_running.hide()
+    s_lay.addWidget(lbl_share_running)
     share_failures = _failure_list()
     s_lay.addWidget(share_failures)
     host_prompt = _PairPrompt()
@@ -350,6 +371,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     peers_by_key: dict[str, DiscoveredPeer] = {}
     share_prep_failures: tuple[tuple[str, str], ...] = ()
     share_game_names: dict[str, str] = {}
+    peer_running: dict[str, str] = {}
     stats_timer = QTimer(dlg)
     stats_timer.setInterval(300)
     rescan_timer = QTimer(dlg)
@@ -367,18 +389,18 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             srv.stop()
 
     def _open_received_review() -> None:
-        if not state["open"] or state["opened_review"] or getattr(win, "_closing_pending", False):
+        if not state["open"] or state["opened_review"] or state["preparing"] or win._closing_pending:
             return
         state["opened_review"] = True
         dlg.accept()
-        open_save_sync_dialog(win, folder_override=LAN_REPLICA_DIR)
+        open_save_sync_dialog(win, folder_override=LAN_REPLICA_DIR, peer_running=peer_running)
 
     btn_apply_received.clicked.connect(_open_received_review)
     btn_review_partial.clicked.connect(_open_received_review)
 
     def _auto_review_received() -> None:
         srv = server_box[0]
-        if srv is not None and not share_prep_failures:
+        if srv is not None and not share_prep_failures and not state["preparing"]:
             activity = srv.activity
             if activity.state == "completed" and not activity.failures:
                 _open_received_review()
@@ -466,21 +488,32 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         lbl_addrs.setText("")
         lbl_fp.setText("")
         lbl_share_stats.setText(tr("lan_sync.preparing"))
+        lbl_share_running.hide()
         _set_preparing(True)
         targets = _sync_targets()
-        prep_worker = SteamOpWorker(lambda: prepare_lan_replica(targets, Path(LAN_REPLICA_DIR)))
+
+        def _prepare() -> tuple[tuple[tuple[str, str], ...], list[str]]:
+            to_prepare, running = _targets_to_prepare(targets)
+            _, failures = prepare_lan_replica(to_prepare, LAN_REPLICA_DIR)
+            return failures, running
+
+        prep_worker = SteamOpWorker(_prepare)
         win._track_worker(prep_worker)
 
-        def _start_after_prep(result: tuple[int, tuple[tuple[str, str], ...]]) -> None:
+        def _start_after_prep(result: tuple[tuple[tuple[str, str], ...], list[str]]) -> None:
             nonlocal share_prep_failures, share_game_names
-            if not state["open"]:
+            if not state["open"] or win._closing_pending:
                 return
             _set_preparing(False)
-            _published, share_prep_failures = result
+            share_prep_failures, running = result
+            lbl_share_running.setText("\n".join(tr("lan_sync.share_game_running", name=name) for name in running))
+            lbl_share_running.setVisible(bool(running))
             share_game_names = _target_names(targets)
             _show_failures(share_failures, share_prep_failures, share_game_names)
             try:
-                srv = LanSyncServer(LAN_REPLICA_DIR)
+                srv = LanSyncServer(
+                    LAN_REPLICA_DIR, running_slugs=lambda: _running_target_slugs(targets, LAN_REPLICA_DIR),
+                )
                 srv.start()
             except Exception as exc:
                 lbl_share_stats.setText(str(exc))
@@ -618,7 +651,6 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     def _connect_and_sync() -> None:
         if state["preparing"]:
             return
-        rescan_timer.stop()
         addr = inp_addr.text().strip()
         code = inp_code.text().strip()
         if ":" not in addr:
@@ -640,14 +672,11 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
         prep_failures: tuple[tuple[str, str], ...] = ()
 
-        def _job() -> LanSyncResult:
+        def _job(to_prepare: list[SyncGameTarget]) -> LanSyncResult:
             nonlocal prep_failures
-            _published, prep_failures = prepare_lan_replica(targets, LAN_REPLICA_DIR)
+            _published, prep_failures = prepare_lan_replica(to_prepare, LAN_REPLICA_DIR)
             peer = known_peer if known_peer is not None else probe_peer(host.strip(), port)
             return sync_with_peer(peer, code, Path(LAN_REPLICA_DIR), confirm_sas=client_prompt.confirm_sas)
-
-        worker = SteamOpWorker(_job)
-        win._track_worker(worker)
 
         def _ok(res: object) -> None:
             if not state["open"]:
@@ -656,6 +685,10 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             if not isinstance(res, LanSyncResult):
                 return
             state["connect_finished"] = True
+            for slug, device in list(peer_running.items()):
+                if device == res.peer_device:
+                    del peer_running[slug]
+            peer_running.update((slug, res.peer_device) for slug in res.peer_running)
             failures = prep_failures + res.failures
             if failures:
                 lbl_connect_status.setText(
@@ -676,9 +709,30 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             _show_failures(connect_failures, prep_failures, _target_names(targets))
             _fit_height()
 
-        worker.finished_ok.connect(_ok)
-        worker.failed.connect(_fail)
-        worker.start()
+        def _after_check(result: tuple[list[SyncGameTarget], list[str]]) -> None:
+            if not state["open"] or win._closing_pending:
+                return
+            to_prepare, running = result
+            if running and not ask_yes_no(
+                dlg, tr("lan_sync.local_running", games="\n".join(running), device=device_label()),
+            ):
+                _set_preparing(False)
+                lbl_connect_status.setText(tr("lan_sync.prepare_cancelled"))
+                return
+            if not state["open"] or win._closing_pending:
+                return
+            rescan_timer.stop()
+            worker = SteamOpWorker(lambda: _job(to_prepare))
+            win._track_worker(worker)
+            worker.finished_ok.connect(_ok)
+            worker.failed.connect(_fail)
+            worker.start()
+
+        check = SteamOpWorker(lambda: _targets_to_prepare(targets))
+        win._track_worker(check)
+        check.finished_ok.connect(_after_check)
+        check.failed.connect(_fail)
+        check.start()
 
     btn_connect.clicked.connect(_connect_and_sync)
     inp_code.returnPressed.connect(_connect_and_sync)
@@ -689,8 +743,10 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         srv = server_box[0]
         recv = srv.stats[1] if srv is not None else 0
         _stop_server()
-        if recv > 0 and not state["opened_review"] and not getattr(win, "_closing_pending", False):
-            QTimer.singleShot(0, lambda: open_save_sync_dialog(win, folder_override=LAN_REPLICA_DIR))
+        if recv > 0 and not state["opened_review"] and not state["preparing"] and not win._closing_pending:
+            QTimer.singleShot(0, lambda: open_save_sync_dialog(
+                win, folder_override=LAN_REPLICA_DIR, peer_running=peer_running,
+            ))
 
     dlg.finished.connect(_on_finished)
     QTimer.singleShot(0, _start_share)

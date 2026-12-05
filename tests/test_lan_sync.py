@@ -15,10 +15,13 @@ import warnings
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
-from deckinstall import lan_sync
+from deckinstall import lan_sync, play_monitor, save_sync
+from deckinstall.i18n import tr
+from deckinstall.ui_dialogs import lan_sync_dialog, save_sync_dialog
 
 
 def _make_rev(repo_root: Path, game: str, rev_id: str, payload: bytes) -> Path:
@@ -1075,6 +1078,63 @@ def test_manifest_running_metadata_is_available_before_transfer_and_ignored_by_o
         game: revisions for game, revisions in manifest.items()
         if isinstance(game, str) and isinstance(revisions, list)
     } == {"playing": ["rev-1"]}
+
+
+def test_lan_running_linked_game_requires_confirmation_before_pull(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    host = tmp_path / "host"
+    _make_rev(host, "original-game", "rev-1", b"save")
+    prefix = tmp_path / "Prefixes" / "uid"
+    prefix.mkdir(parents=True)
+    save_sync._record_sync_link(prefix, host, None, "Renamed Game", "original-game", "save-id")
+    target = save_sync.SyncGameTarget("Renamed Game", prefix)
+    proc = tmp_path / "proc"
+    (proc / "123").mkdir(parents=True)
+    env = proc / "123" / "environ"
+    env.write_bytes(b"WINEPREFIX=" + os.fsencode(prefix) + b"\0")
+    monkeypatch.setattr(play_monitor, "_PROC_ROOT", str(proc))
+
+    request = Mock(path="/manifest")
+    request.server.repo_root = host
+    request.server.running_slugs = lambda: lan_sync_dialog._running_target_slugs([target], host)
+    request._authenticate_headers.return_value = (200, b"key", "nonce")
+    lan_sync._SyncRequestHandler.do_GET(request)
+    status, body, *_ = request._send_signed.call_args.args
+    assert status == 200
+    slugs = json.loads(body)["_running"]["slugs"]
+    assert slugs == ["original-game"]
+    env.unlink()
+    item = save_sync.SyncPlanItem("Renamed Game", "original-game", prefix, "PULL", "")
+    running = dict.fromkeys(slugs, "Other PC")
+    messages: list[str] = []
+
+    def decline(message: str) -> bool:
+        messages.append(message)
+        return False
+
+    proceed, _ = save_sync_dialog._confirm_sync_game(
+        item, sending=False, local_device="This PC", peer_running=running, confirm=decline,
+    )
+    assert not proceed
+    assert messages == [tr("lan_sync.peer_running", name="Renamed Game", device="Other PC")]
+    messages.clear()
+
+    def accept_remote_then_launch_locally(message: str) -> bool:
+        if not messages:
+            env.write_bytes(b"WINEPREFIX=" + os.fsencode(prefix) + b"\0")
+            messages.append(message)
+            return True
+        return decline(message)
+
+    proceed, _ = save_sync_dialog._confirm_sync_game(
+        item, sending=False, local_device="This PC", peer_running=running, confirm=accept_remote_then_launch_locally,
+    )
+    assert not proceed
+    assert messages == [
+        tr("lan_sync.peer_running", name="Renamed Game", device="Other PC"),
+        tr("save_sync.local_running", name="Renamed Game", device="This PC"),
+    ]
 
 
 @pytest.mark.parametrize("refusal_status", [400, 413, 507])

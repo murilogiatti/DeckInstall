@@ -57,6 +57,26 @@ def _wait(m: pm.PlayMonitor, cond, timeout: float = 8.0) -> None:
     assert cond()
 
 
+def test_running_game_prefixes_matches_wine_and_steam_paths(tmp_path: Path) -> None:
+    proc = tmp_path / "proc"
+    standalone = tmp_path / "Prefixes" / "uid"
+    compat = tmp_path / "compatdata" / "42"
+    steam = compat / "pfx"
+    standalone.mkdir(parents=True)
+    steam.mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(standalone, target_is_directory=True)
+    for pid, key, path in [("1", b"WINEPREFIX", alias), ("2", b"STEAM_COMPAT_DATA_PATH", compat)]:
+        (proc / pid).mkdir(parents=True)
+        (proc / pid / "environ").write_bytes(b"HOME=/home/user\0" + key + b"=" + os.fsencode(path) + b"\0")
+    (proc / "3").mkdir()  # PID gone before environ can be read
+
+    assert pm.running_game_prefixes([standalone], proc_root=proc) == {standalone}
+    assert pm.running_game_prefixes([standalone, steam, compat / "pfx-other"], proc) == {standalone, steam}
+    (proc / "1" / "environ").unlink()
+    assert pm.running_game_prefixes([standalone, steam], proc) == {steam}
+
+
 def test_running_then_stop_returns_to_play(mon: pm.PlayMonitor) -> None:
     mon.launch("g", "Game", ["sleep", "30"])
     assert mon.state("g") == pm.LOADING

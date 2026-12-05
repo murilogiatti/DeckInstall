@@ -14,10 +14,10 @@ import os
 import shutil
 import signal
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
@@ -255,6 +255,47 @@ class _ProcessSnapshot:
 _PROC_ROOT = "/proc"
 _PROC_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="deckinstall-proc")
 _RELEVANT_ENV_KEYS = frozenset(key.rstrip(b"=") for key in _ENV_KEYS)
+
+
+def running_game_prefixes(prefixes: Iterable[Path], proc_root: Path | str | None = None) -> set[Path]:
+    """Return the supplied game prefixes referenced by a live process's Wine/Proton environment."""
+    @cache
+    def _resolved(path: Path) -> Path | None:
+        try:
+            return path.resolve()
+        except (OSError, RuntimeError, ValueError):
+            return None
+
+    watched: dict[Path, set[Path]] = {}
+    for prefix in prefixes:
+        for candidate in (prefix, prefix / "pfx"):
+            resolved = _resolved(candidate)
+            if resolved is not None and resolved != Path("/"):
+                watched.setdefault(resolved, set()).add(prefix)
+    if not watched:
+        return set()
+
+    running: set[Path] = set()
+    try:
+        with os.scandir(proc_root if proc_root is not None else _PROC_ROOT) as listing:
+            for entry in listing:
+                if not entry.name.isascii() or not entry.name.isdigit():
+                    continue
+                for field in _read(f"{entry.path}/environ").split(b"\0"):
+                    key, _, value = field.partition(b"=")
+                    if key not in _RELEVANT_ENV_KEYS or not value:
+                        continue
+                    path = Path(os.fsdecode(value))
+                    if not path.is_absolute():
+                        path = Path(entry.path) / "cwd" / path
+                    candidates = (path, path / "pfx") if key == b"STEAM_COMPAT_DATA_PATH" else (path,)
+                    for candidate in candidates:
+                        resolved = _resolved(candidate)
+                        if resolved is not None and resolved in watched:
+                            running.update(watched[resolved])
+    except OSError:
+        pass
+    return running
 
 
 def _scan_processes(
