@@ -850,7 +850,7 @@ def _request_with_validated_redirects(
     *,
     allowed_hosts: frozenset[str],
     headers: dict[str, str],
-    timeout: float,
+    timeout: float | tuple[float, float],
     stream: bool = False,
     max_redirects: int = 5,
     label: str = "resource",
@@ -900,7 +900,7 @@ def _request_github_with_validated_redirects(
     url: str,
     *,
     headers: dict[str, str],
-    timeout: float,
+    timeout: float | tuple[float, float],
     stream: bool = False,
     max_redirects: int = 5,
 ) -> requests.Response:
@@ -1040,6 +1040,24 @@ def _fetch_json(url: str, timeout: int = 20) -> Any:
 
 
 _MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024 * 1024
+_DOWNLOAD_MAX_ATTEMPTS = 3
+_DOWNLOAD_RETRY_DELAYS = (1.0, 3.0)
+_CONTENT_RANGE_RE = re.compile(r"^\s*bytes\s+(\d+)-(\d+)/(\d+|\*)\s*$", re.IGNORECASE)
+
+
+def _parse_content_range(header: str | None) -> tuple[int, int, int | None] | None:
+    """Parse an HTTP Content-Range header into (start, end, total_or_none)."""
+    if not header:
+        return None
+    match = _CONTENT_RANGE_RE.match(header)
+    if not match:
+        return None
+    start = int(match.group(1))
+    end = int(match.group(2))
+    total = None if match.group(3) == "*" else int(match.group(3))
+    if start > end or (total is not None and end >= total):
+        return None
+    return start, end, total
 
 
 def _download_file(
@@ -1047,38 +1065,118 @@ def _download_file(
     dest: Path,
     label: str,
     progress_cb: ProgressCallback | None = None,
-    timeout: int = 60,
+    timeout: float | tuple[float, float] = 60,
     max_bytes: int = _MAX_DOWNLOAD_BYTES,
 ) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with _request_github_with_validated_redirects(
-        url,
-        headers={"User-Agent": USER_AGENT},
-        stream=True,
-        timeout=timeout,
-    ) as resp:
-        resp.raise_for_status()
-        total_raw = resp.headers.get("Content-Length")
-        total = int(total_raw) if total_raw and total_raw.isdigit() else 0
-        if total > max_bytes:
-            raise RuntimeError(f"Download for {label} exceeds maximum size limit ({max_bytes} bytes).")
-        downloaded = 0
-        last_pct = -1
-        _emit_progress(progress_cb, f"Downloading {label}...", 0)
-        with open(dest, "wb") as handle:
-            for chunk in resp.iter_content(chunk_size=65536):
-                if not chunk:
-                    continue
-                downloaded += len(chunk)
-                if downloaded > max_bytes:
-                    raise RuntimeError(f"Download for {label} exceeds maximum size limit ({max_bytes} bytes).")
-                handle.write(chunk)
-                if total > 0:
-                    pct = min(99, int((downloaded * 100) / total))
-                    if pct != last_pct:
-                        last_pct = pct
-                        _emit_progress(progress_cb, f"Downloading {label}...", pct)
-    _emit_progress(progress_cb, f"Downloaded {label}.", 100)
+    dest.unlink(missing_ok=True)
+    req_timeout: float | tuple[float, float] = (
+        timeout if isinstance(timeout, tuple) else (min(10.0, float(timeout)), float(timeout))
+    )
+    known_total = 0
+    last_exc: Exception | None = None
+    _emit_progress(progress_cb, f"Downloading {label}...", 0)
+
+    for attempt in range(_DOWNLOAD_MAX_ATTEMPTS):
+        if attempt > 0:
+            delay = _DOWNLOAD_RETRY_DELAYS[min(attempt - 1, len(_DOWNLOAD_RETRY_DELAYS) - 1)]
+            time.sleep(delay)
+
+        partial_size = dest.stat().st_size if attempt > 0 and dest.exists() else 0
+        headers: dict[str, str] = {"User-Agent": USER_AGENT}
+        if partial_size > 0:
+            headers["Range"] = f"bytes={partial_size}-"
+
+        try:
+            with _request_github_with_validated_redirects(
+                url,
+                headers=headers,
+                stream=True,
+                timeout=req_timeout,
+            ) as resp:
+                status = resp.status_code if isinstance(resp.status_code, int) else 200
+                if status == 429 or 500 <= status < 600:
+                    last_exc = requests.HTTPError(f"HTTP {status} for {url}", response=resp)
+                    if attempt < _DOWNLOAD_MAX_ATTEMPTS - 1:
+                        continue
+                    resp.raise_for_status()
+                    raise last_exc
+
+                if status == 416 and partial_size > 0:
+                    dest.unlink(missing_ok=True)
+                    known_total = 0
+                    last_exc = requests.HTTPError(f"HTTP 416 for {url}", response=resp)
+                    if attempt < _DOWNLOAD_MAX_ATTEMPTS - 1:
+                        continue
+                    resp.raise_for_status()
+                    raise last_exc
+
+                if status >= 400:
+                    resp.raise_for_status()
+                    raise requests.HTTPError(f"HTTP {status} for {url}", response=resp)
+
+                if status == 206 and partial_size > 0:
+                    cr_raw = resp.headers.get("Content-Range")
+                    parsed_cr = _parse_content_range(cr_raw)
+                    if (
+                        parsed_cr is None
+                        or parsed_cr[0] != partial_size
+                        or (known_total > 0 and parsed_cr[2] != known_total)
+                    ):
+                        dest.unlink(missing_ok=True)
+                        known_total = 0
+                        last_exc = RuntimeError(f"Incoherent Content-Range for {label}: {cr_raw!r}")
+                        if attempt < _DOWNLOAD_MAX_ATTEMPTS - 1:
+                            continue
+                        raise last_exc
+                    if known_total == 0 and parsed_cr[2] is not None:
+                        known_total = parsed_cr[2]
+                    total = known_total
+                    downloaded = partial_size
+                    open_mode = "ab"
+                else:
+                    # 200 OK (or server ignored Range): start fresh from byte 0.
+                    total_raw = resp.headers.get("Content-Length")
+                    total = int(total_raw) if total_raw and total_raw.isdigit() else 0
+                    if total > 0:
+                        known_total = total
+                    downloaded = 0
+                    open_mode = "wb"
+
+                if total > max_bytes:
+                    raise RuntimeError(
+                        f"Download for {label} exceeds maximum size limit ({max_bytes} bytes)."
+                    )
+
+                last_pct = min(99, int((downloaded * 100) / total)) if total > 0 and downloaded > 0 else -1
+                with open(dest, open_mode) as handle:
+                    for chunk in resp.iter_content(chunk_size=65536):
+                        if not chunk:
+                            continue
+                        downloaded += len(chunk)
+                        if downloaded > max_bytes:
+                            raise RuntimeError(
+                                f"Download for {label} exceeds maximum size limit ({max_bytes} bytes)."
+                            )
+                        handle.write(chunk)
+                        if total > 0:
+                            pct = min(99, int((downloaded * 100) / total))
+                            if pct != last_pct:
+                                last_pct = pct
+                                _emit_progress(progress_cb, f"Downloading {label}...", pct)
+            _emit_progress(progress_cb, f"Downloaded {label}.", 100)
+            return
+        except (
+            requests.ConnectionError,
+            requests.exceptions.ChunkedEncodingError,
+            requests.ReadTimeout,
+        ) as exc:
+            last_exc = exc
+            if attempt >= _DOWNLOAD_MAX_ATTEMPTS - 1:
+                raise
+
+    if last_exc is not None:
+        raise last_exc
 
 
 _MAX_RUNTIME_TAR_ENTRIES = 50_000
