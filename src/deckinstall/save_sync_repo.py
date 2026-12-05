@@ -208,8 +208,8 @@ def sync_root_id(sync_root: Path) -> str:
             rid = raw.get("root_id") if isinstance(raw, dict) else None
             if isinstance(rid, str) and rid:
                 return rid
-    except (OSError, ValueError):
-        pass
+    except (OSError, ValueError) as exc:
+        logging.debug("Could not read sync root id from %s: %s", marker, exc)
     return ""
 
 

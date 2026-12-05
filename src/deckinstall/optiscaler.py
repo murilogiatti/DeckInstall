@@ -213,8 +213,8 @@ def find_native_upscalers(
                 found.add(kind)
             if len(found) == 3:
                 break
-    except OSError:
-        pass
+    except OSError as exc:
+        logging.debug("Could not scan %s for upscaler DLLs: %s", scan_root, exc)
     return tuple(k for k in ("DLSS", "FSR", "XeSS") if k in found)
 
 
@@ -513,8 +513,8 @@ def _write_state_manifest(state: OptiScalerState) -> None:
             if rel not in hashes and p.is_file() and not p.is_symlink():
                 try:
                     hashes[rel] = file_sha256(p)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logging.debug("Could not hash OptiScaler file %s: %s", p, exc)
     manifest_data = {
         "proxy_dll": state.proxy_dll,
         "backend": state.backend,
@@ -1080,8 +1080,8 @@ def _remove_state_files(
                         )
                         preserved.add(installed)
                         continue
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logging.debug("Could not verify hash of %s during OptiScaler removal: %s", installed, exc)
             if track is not None:
                 track(installed)
             installed.unlink(missing_ok=True)

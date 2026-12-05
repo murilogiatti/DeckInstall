@@ -71,8 +71,8 @@ class SingleInstanceGuard(QObject):
                 self._lock_path = str(self._runtime_dir / f"{self._name}.lock")
             else:
                 os.chmod(self._runtime_dir, 0o700)
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.debug("SingleInstanceGuard: could not prepare runtime dir %s: %s", self._runtime_dir, exc)
 
         lock = QLockFile(self._lock_path)
         lock.setStaleLockTime(0)  # Qt uses PID liveness check on Unix to detect stale locks after crashes

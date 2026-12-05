@@ -600,8 +600,8 @@ def _ensure_device_tls(trusted_path: Path | None = None) -> tuple[Path, Path, st
             try:
                 der = ssl.PEM_cert_to_DER_cert(cert.read_text(encoding="utf-8"))
                 return cert, key, hashlib.sha256(der).hexdigest()
-            except (OSError, ValueError):
-                pass
+            except (OSError, ValueError) as exc:
+                logging.debug("Existing LAN sync certificate %s unreadable (%s); regenerating", cert, exc)
         openssl = shutil.which("openssl")
         if not openssl:
             raise LanSyncError(tr("lan_sync.err.no_openssl"))
@@ -652,8 +652,8 @@ def get_local_ips() -> list[str]:
                     ip = parts[3].split("/")[0]
                     if ip and not ip.startswith("127.") and ip not in ips:
                         ips.append(ip)
-    except OSError:
-        pass
+    except OSError as exc:
+        logging.debug("Could not list local IPs via 'ip addr': %s", exc)
     if not ips:
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -661,8 +661,8 @@ def get_local_ips() -> list[str]:
                 ip = s.getsockname()[0]
                 if ip and not ip.startswith("127."):
                     ips.append(ip)
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.debug("Fallback local IP detection failed: %s", exc)
     return ips
 
 
@@ -1188,8 +1188,8 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
                                 ):
                                     failures.append((pair[0], pair[1]))
                         names = _read_game_names(msg.get("game_names"))
-                except (UnicodeDecodeError, ValueError, RecursionError):
-                    pass
+                except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+                    logging.debug("Could not parse /sync-complete payload: %s", exc)
             self.server.record_activity(
                 state="completed", peer_device=peer_name, peer_id=self._peer_quota_key,
                 failures=failures, game_names=names,
@@ -1468,8 +1468,8 @@ def discover_peers(
     if exclude_self:
         try:
             skip_ids.add(get_self_device_id(trusted_path))
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.debug("Could not read self device id for peer discovery: %s", exc)
     found: dict[tuple[str, int], DiscoveredPeer] = {}
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -1588,9 +1588,9 @@ def _https_response(
             def send_upload() -> None:
                 try:
                     _send_revision(source, length, sock)
-                except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError) as exc:
                     # An older peer can refuse the request without reading the body.
-                    pass
+                    logging.debug("Revision upload interrupted before completion: %s", exc)
                 sock.settimeout(work_timeout)
 
             if expect_continue:
@@ -1771,8 +1771,8 @@ def _pair_with_peer(
     def cancel() -> None:
         try:
             request("/pair/cancel", {"pair_id": pair_id}, host_fp, min(timeout, 2.0))
-        except LanSyncError:
-            pass
+        except LanSyncError as exc:
+            logging.debug("Could not send /pair/cancel for %s: %s", pair_id, exc)
 
     try:
         commit = _pair_field(msg, "commit", CERT_FP_RE)
@@ -1992,8 +1992,8 @@ def sync_with_peer(
             peer.host, peer.port, "POST", "/sync-complete",
             key=key, peer_id=self_id, expected_fp=verified_fp, body=done_body, timeout=5.0,
         )
-    except _ConnectionError:
-        pass  # All revision transfers have finished.
+    except _ConnectionError as exc:
+        logging.debug("Could not send /sync-complete to %s:%s: %s", peer.host, peer.port, exc)
     else:
         if status in (401, 403):
             raise LanSyncError(tr("lan_sync.err.revoked"))

@@ -136,8 +136,8 @@ def list_runtimes(paths: SteamPaths | None = None) -> list[RuntimeItem]:
                     for u_name in users.get(tid, ()):
                         if u_name not in tool_users:
                             tool_users.append(u_name)
-            except OSError:
-                pass
+            except OSError as exc:
+                logging.debug("Could not read compat tool id from %s: %s", vdf_file, exc)
         previous_of = tuple(
             game.name for game in games
             if str(game.meta.get("proton_previous") or "") == path.name

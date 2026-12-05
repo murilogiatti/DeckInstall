@@ -594,8 +594,8 @@ def _scan_steam(paths: SteamPaths) -> list[AdoptionCandidate]:
         try:
             if _is_shortcut_shared_across_users(paths, entry.appid_u32):
                 warnings.append(W_STEAM_OTHER_USERS)
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.debug("Could not check if shortcut %s is shared across Steam users: %s", entry.appid_u32, exc)
         out.append(
             AdoptionCandidate(
                 kind=STEAM,

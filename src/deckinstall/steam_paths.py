@@ -415,8 +415,8 @@ def _read_compat_tool_id(vdf_path: Path, fallback: str) -> str:
             first_key = next(iter(tools.keys()))
             if isinstance(first_key, str) and first_key.strip():
                 return first_key.strip()
-    except _VDF_READ_ERRORS:
-        pass
+    except _VDF_READ_ERRORS as exc:
+        logging.debug("Could not read compat tool id from %s: %s", vdf_path, exc)
     return fallback
 
 

@@ -384,8 +384,8 @@ class _ScanContext:
         for game in (*self.standalone_games, *self.custom_home_games):
             try:
                 protected.add(game.prefix_dir.resolve())
-            except OSError:
-                pass
+            except OSError as exc:
+                logging.debug("Cleanup: could not resolve protected prefix %s: %s", game.prefix_dir, exc)
         if games_dir.is_dir():
             try:
                 for gdir in games_dir.iterdir():
@@ -397,10 +397,12 @@ class _ScanContext:
                         if self.standalone_prefixes_dir.is_dir():
                             try:
                                 protected.add((self.standalone_prefixes_dir / gdir.name).resolve())
-                            except OSError:
-                                pass
-            except OSError:
-                pass
+                            except OSError as exc:
+                                logging.debug(
+                                    "Cleanup: could not resolve standalone prefix for %s: %s", gdir.name, exc
+                                )
+            except OSError as exc:
+                logging.debug("Cleanup: could not scan games dir %s for protected prefixes: %s", games_dir, exc)
         apps_dir = self.data_home / "applications"
         if apps_dir.is_dir():
             try:
@@ -415,10 +417,10 @@ class _ScanContext:
                                 if manifest is not None:
                                     _add_manifest_prefix(manifest, protected)
                                 break
-                    except Exception:
-                        pass
-            except OSError:
-                pass
+                    except Exception as exc:
+                        logging.debug("Cleanup: could not inspect desktop file %s: %s", desktop_file, exc)
+            except OSError as exc:
+                logging.debug("Cleanup: could not scan desktop files in %s: %s", apps_dir, exc)
         return protected
 
     @cached_property
@@ -901,8 +903,8 @@ def _find_library_leftovers(ctx: _ScanContext) -> Iterator[_Found]:
     for entry in ctx.all_user_entries:
         try:
             game_dirs.add(shortcut_game_dir(entry).resolve())
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as exc:
+            logging.debug("Cleanup: could not resolve game dir for shortcut %s: %s", entry.app_name, exc)
     for root in roots:
         data = lib.read_library_file(root)
         if data is None:

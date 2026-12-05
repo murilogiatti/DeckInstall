@@ -227,8 +227,8 @@ def _read_text(path: Path) -> str | None:
     try:
         if path.is_file() and not path.is_symlink():
             return path.read_text(encoding="utf-8")
-    except OSError:
-        pass
+    except OSError as exc:
+        logging.debug("Could not read %s before relocation: %s", path, exc)
     return None
 
 
