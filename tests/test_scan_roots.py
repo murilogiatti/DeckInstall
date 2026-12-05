@@ -9,8 +9,8 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import library, scanner, standalone
-from deckinstall.scanner import scan_all_games
+from home2play import library, scanner, standalone
+from home2play.scanner import scan_all_games
 
 MOUNTINFO = "\n".join(
     [
@@ -98,7 +98,7 @@ class _FakeSettingsWin:
     def __init__(self, ini: Path) -> None:
         from PySide6.QtCore import QSettings
 
-        from deckinstall import ui
+        from home2play import ui
 
         self.settings = QSettings(str(ini), QSettings.Format.IniFormat)
         self.refreshed = 0
@@ -120,9 +120,9 @@ def test_scan_folder_defaults_can_be_removed_and_restored(tmp_path: Path) -> Non
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTableWidget
 
-    from deckinstall import ui_flow_install
-    from deckinstall.i18n import tr
-    from deckinstall.ui_dialogs import configure_game_dialog
+    from home2play import ui_flow_install
+    from home2play.i18n import tr
+    from home2play.ui_dialogs import configure_game_dialog
 
     app = QApplication.instance() or QApplication([])
     home = tmp_path / "alex"
@@ -212,8 +212,8 @@ class TestScannerRegressions(unittest.TestCase):
 
             mountinfo = f"40 30 179:1 / {device_dir} rw,relatime - ext4 /dev/mmcblk0p1 rw\n"
             with (
-                mock.patch("deckinstall.scanner._read_mountinfo", return_value=mountinfo),
-                mock.patch("deckinstall.scanner.Path.home", return_value=fake_home),
+                mock.patch("home2play.scanner._read_mountinfo", return_value=mountinfo),
+                mock.patch("home2play.scanner.Path.home", return_value=fake_home),
             ):
                 self.assertEqual(scan_all_games(), [])
                 found = scan_all_games([device_dir])

@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import library, relocate
+from home2play import library, relocate
 from tests.test_relocate import _install_v2_game
 
 

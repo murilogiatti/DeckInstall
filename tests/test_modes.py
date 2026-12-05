@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from deckinstall import modes
-from deckinstall.i18n import tr
-from deckinstall.modes import STANDALONE, STEAM, ModeEnv, feature_note, mode_of_kind
+from home2play import modes
+from home2play.i18n import tr
+from home2play.modes import STANDALONE, STEAM, ModeEnv, feature_note, mode_of_kind
 
 
 @pytest.mark.parametrize(
@@ -80,7 +80,7 @@ def test_immutable_os_detection(tmp_path: Path) -> None:
 
 
 def test_system_proton_and_runtime_handling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from deckinstall import proton_policy, runtime_manager
+    from home2play import proton_policy, runtime_manager
 
     sys_compat = tmp_path / "usr_share_compat"
     cachy_dir = sys_compat / "UMU-Proton-11.0-2"  # a distro package (system folder)
@@ -118,7 +118,7 @@ def test_system_proton_and_runtime_handling(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setattr(runtime_manager.shutil, "which", lambda name: str(sys_umu) if name == "umu-run" else None)
     assert runtime_manager.ensure_umu_run() == sys_umu
 
-    from deckinstall import game_runner, standalone
+    from home2play import game_runner, standalone
 
     game_dir = tmp_path / "Game"
     game_dir.mkdir()

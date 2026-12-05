@@ -1,4 +1,4 @@
-name: Build DeckInstall AppImage
+name: Build home2play AppImage
 
 on:
   push:
@@ -23,7 +23,7 @@ concurrency:
 
 env:
   NUITKA_VERSION: "4.3.5"
-  APPIMAGE_ARTIFACT: DeckInstall-AppImage
+  APPIMAGE_ARTIFACT: home2play-AppImage
 
 jobs:
   # Decides what this run has to do, so a release never repeats work that already passed on the same commit:
@@ -219,7 +219,7 @@ jobs:
         id: meta
         run: |
           VERSION=$(cat VERSION | tr -d '[:space:]')
-          PKG_VER=$(PYTHONPATH=src python -c "import deckinstall; print(deckinstall.__version__)")
+          PKG_VER=$(PYTHONPATH=src python -c "import home2play; print(home2play.__version__)")
           test "$VERSION" = "$PKG_VER"
           if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
             test "${GITHUB_REF_NAME}" = "v${VERSION}"
@@ -237,8 +237,8 @@ jobs:
           PYTHONPATH=src python -m nuitka \
             --standalone \
             --enable-plugin=pyside6 \
-            --include-package=deckinstall \
-            --include-data-dir=src/deckinstall/locales=locales \
+            --include-package=home2play \
+            --include-data-dir=src/home2play/locales=locales \
             --include-data-files=assets/icon.png=assets/icon.png \
             --lto=no \
             --python-flag=no_site \
@@ -246,41 +246,41 @@ jobs:
             --nofollow-import-to=tkinter,unittest,pytest,ruff,mypy,pip,setuptools \
             --report=build/nuitka-report.xml \
             --output-dir=build \
-            --output-filename=deckinstall \
+            --output-filename=home2play \
             main.py
           ccache -s || true
 
       - name: Prepare AppDir and validate metadata
         run: |
-          APPDIR="build/DeckInstall.AppDir"
+          APPDIR="build/home2play.AppDir"
           mv build/main.dist "$APPDIR"
-          cp assets/deckinstall.desktop "$APPDIR/deckinstall.desktop"
-          desktop-file-validate "$APPDIR/deckinstall.desktop"
-          cp assets/icon.png "$APPDIR/deckinstall.png"
+          cp assets/home2play.desktop "$APPDIR/home2play.desktop"
+          desktop-file-validate "$APPDIR/home2play.desktop"
+          cp assets/icon.png "$APPDIR/home2play.png"
           mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"
-          cp assets/icon.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/deckinstall.png"
+          cp assets/icon.png "$APPDIR/usr/share/icons/hicolor/256x256/apps/home2play.png"
           cat <<'EOF' > "$APPDIR/AppRun"
           #!/usr/bin/env bash
           set -euo pipefail
           HERE="$(dirname "$(readlink -f "$0")")"
           export PATH="$HERE:$PATH"
-          exec "$HERE/deckinstall" "$@"
+          exec "$HERE/home2play" "$@"
           EOF
           chmod +x "$APPDIR/AppRun"
 
       - name: Bundle OpenSSL LTS and check TLS on Jammy
         run: |
-          bash tools/bundle-appimage-openssl.sh build/DeckInstall.AppDir
-          bash tools/validate-appimage-tls.sh build/DeckInstall.AppDir
+          bash tools/bundle-appimage-openssl.sh build/home2play.AppDir
+          bash tools/validate-appimage-tls.sh build/home2play.AppDir
 
       - name: Smoke test packaged AppDir
         run: |
-          APPDIR="build/DeckInstall.AppDir"
+          APPDIR="build/home2play.AppDir"
           VER_OUT="$("$APPDIR/AppRun" --version)"
           echo "$VER_OUT"
           echo "$VER_OUT" | grep -qF "${{ steps.meta.outputs.version }}"
           timeout 30s env QT_QPA_PLATFORM=offscreen "$APPDIR/AppRun" --smoke-test
-          LOG_FILE="$HOME/.local/share/DeckInstall/deckinstall.log"
+          LOG_FILE="$HOME/.local/share/home2play/home2play.log"
           if [ -f "$LOG_FILE" ] && grep -q "Uncaught exception" "$LOG_FILE"; then
             cat "$LOG_FILE"
             exit 1
@@ -292,13 +292,13 @@ jobs:
           echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool-x86_64.AppImage" | sha256sum -c -
           chmod +x appimagetool-x86_64.AppImage
           ARCH=x86_64 ./appimagetool-x86_64.AppImage --appimage-extract-and-run \
-            build/DeckInstall.AppDir \
-            "DeckInstall-${{ steps.meta.outputs.version }}-x86_64.AppImage"
-          sha256sum "DeckInstall-${{ steps.meta.outputs.version }}-x86_64.AppImage" > SHA256SUMS
+            build/home2play.AppDir \
+            "home2play-${{ steps.meta.outputs.version }}-x86_64.AppImage"
+          sha256sum "home2play-${{ steps.meta.outputs.version }}-x86_64.AppImage" > SHA256SUMS
 
       - name: Smoke test the AppImage file itself
         run: |
-          APPIMAGE="./DeckInstall-${{ steps.meta.outputs.version }}-x86_64.AppImage"
+          APPIMAGE="./home2play-${{ steps.meta.outputs.version }}-x86_64.AppImage"
           chmod +x "$APPIMAGE"
           # The runner may lack FUSE: --appimage-extract-and-run tests the same file without mounting it.
           "$APPIMAGE" --appimage-extract-and-run --version | grep -qF "${{ steps.meta.outputs.version }}"
@@ -319,7 +319,7 @@ jobs:
           name: ${{ env.APPIMAGE_ARTIFACT }}
           retention-days: 30
           path: |
-            DeckInstall-*-x86_64.AppImage
+            home2play-*-x86_64.AppImage
             SHA256SUMS
 
       - name: Upload Nuitka report
@@ -353,7 +353,7 @@ jobs:
           name: ${{ env.APPIMAGE_ARTIFACT }}
       - name: Run the AppImage
         run: |
-          APPIMAGE=$(ls DeckInstall-*-x86_64.AppImage)
+          APPIMAGE=$(ls home2play-*-x86_64.AppImage)
           chmod +x "$APPIMAGE"
           "./$APPIMAGE" --appimage-extract-and-run --version
           QT_QPA_PLATFORM=offscreen timeout 60s "./$APPIMAGE" --appimage-extract-and-run --smoke-test
@@ -391,7 +391,7 @@ jobs:
           VERSION=$(cat VERSION | tr -d '[:space:]')
           test "${GITHUB_REF_NAME}" = "v${VERSION}"
           cd dist
-          test -f "DeckInstall-${VERSION}-x86_64.AppImage"
+          test -f "home2play-${VERSION}-x86_64.AppImage"
           sha256sum -c SHA256SUMS
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
@@ -405,7 +405,7 @@ jobs:
             echo "::error::RELEASE_SIGNING_KEY secret is empty."
             exit 1
           fi
-          appimage="dist/DeckInstall-${RELEASE_VERSION}-x86_64.AppImage"
+          appimage="dist/home2play-${RELEASE_VERSION}-x86_64.AppImage"
           read -r digest _ < <(sha256sum "$appimage")
           python3 - "$RELEASE_VERSION" "${appimage##*/}" "$digest" > dist/release.json <<'PY'
           import json
@@ -428,18 +428,18 @@ jobs:
           done
 
       # Signed provenance: anyone can check the file was built by this workflow from this tag with
-      #   gh attestation verify DeckInstall-<version>-x86_64.AppImage --repo <owner>/DeckInstall
+      #   gh attestation verify home2play-<version>-x86_64.AppImage --repo <owner>/home2play
       - name: Sign the AppImage provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
-          subject-path: dist/DeckInstall-${{ steps.meta.outputs.version }}-x86_64.AppImage
+          subject-path: dist/home2play-${{ steps.meta.outputs.version }}-x86_64.AppImage
 
       - name: Attach to GitHub Release
         if: github.ref_name == format('v{0}', steps.meta.outputs.version)
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           files: |
-            dist/DeckInstall-${{ steps.meta.outputs.version }}-x86_64.AppImage
+            dist/home2play-${{ steps.meta.outputs.version }}-x86_64.AppImage
             dist/SHA256SUMS
             dist/SHA256SUMS.sig
             dist/release.json

@@ -10,10 +10,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from deckinstall import runtime_manager
-from deckinstall.external_actions import import_external_saves_to_target
-from deckinstall.launcher_scan import ExternalLauncherGame
-from deckinstall.optiscaler import OPTISCALER_MANIFEST, install_optiscaler_for_game
+from home2play import runtime_manager
+from home2play.external_actions import import_external_saves_to_target
+from home2play.launcher_scan import ExternalLauncherGame
+from home2play.optiscaler import OPTISCALER_MANIFEST, install_optiscaler_for_game
 
 
 class RuntimeArchiveSecurityTests(unittest.TestCase):

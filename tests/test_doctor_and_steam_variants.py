@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from deckinstall import doctor, steam_paths
+from home2play import doctor, steam_paths
 
 
 def _make_steam(home: Path, rel: str, logged_in: bool = True) -> Path:
@@ -85,7 +85,7 @@ def test_doctor_isolates_a_crashing_section(monkeypatch: pytest.MonkeyPatch) -> 
 
     monkeypatch.setattr(doctor, "_SECTIONS", (("app", doctor._app), ("gpu", boom)))
     report = doctor.collect_report()
-    assert report["app"][0]["detail"].startswith("DeckInstall ")
+    assert report["app"][0]["detail"].startswith("home2play ")
     assert report["gpu"][0]["status"] == doctor.FAIL
     assert doctor.worst_status(report) == doctor.FAIL
     assert "[FAIL] gpu: check crashed" in doctor.format_text(report)
@@ -118,7 +118,7 @@ def test_doctor_full_report_runs(home: Path) -> None:
 
 
 def test_clean_child_env_drops_appimage_paths() -> None:
-    from deckinstall.fsutil import clean_child_env
+    from home2play.fsutil import clean_child_env
 
     env = clean_child_env(
         {
@@ -135,7 +135,7 @@ def test_clean_child_env_drops_appimage_paths() -> None:
 
 def test_old_dedicated_gpu_option_is_dropped_from_launch_lines() -> None:
     # The GPU is always automatic now: the PRIME variables of the removed option go on any rewrite.
-    from deckinstall import launch_presets
+    from home2play import launch_presets
 
     nvidia = (
         "__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only "
@@ -150,7 +150,7 @@ def test_old_dedicated_gpu_option_is_dropped_from_launch_lines() -> None:
 
 
 def test_debug_log_preset_round_trip() -> None:
-    from deckinstall import launch_presets
+    from home2play import launch_presets
 
     opts = launch_presets.apply_presets("%command% -x", {"debug_log": True})
     assert opts == "UMU_LOG=1 PROTON_LOG=1 PROTON_LOCAL_SHADER_CACHE=1 %command% -x"

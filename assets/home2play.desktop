@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=home2play
+GenericName=Game Manager
+GenericName[pt_BR]=Gerenciador de jogos
+Comment=Your Windows games, at home on Linux
+Comment[pt_BR]=Seus jogos de Windows, em casa no Linux
+Keywords=games;installer;proton;umu;steam;saves;wine;
+Exec=home2play
+TryExec=home2play
+Icon=home2play
+Categories=Utility;Game;
+Terminal=false
+StartupWMClass=home2play

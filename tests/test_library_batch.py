@@ -7,8 +7,8 @@ from unittest import mock
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QPushButton
 
-from deckinstall import ui
-from deckinstall.i18n import tr
+from home2play import ui
+from home2play.i18n import tr
 
 
 def test_batch_actions_are_grouped_in_the_library() -> None:

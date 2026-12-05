@@ -8,8 +8,8 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from deckinstall import optiscaler, save_sync, standalone
-from deckinstall.ui_dialogs import save_sync_dialog
+from home2play import optiscaler, save_sync, standalone
+from home2play.ui_dialogs import save_sync_dialog
 
 
 class OptiScalerSnapshotTests(unittest.TestCase):
@@ -129,8 +129,8 @@ class InstallButtonTests(unittest.TestCase):
         from PySide6.QtCore import QSettings
         from PySide6.QtWidgets import QApplication
 
-        from deckinstall import ui, ui_flow_install
-        from deckinstall.i18n import tr
+        from home2play import ui, ui_flow_install
+        from home2play.i18n import tr
 
         app = QApplication.instance() or QApplication([])
         with (
@@ -165,8 +165,8 @@ class UniqueLibraryActionTests(unittest.TestCase):
         from PySide6.QtCore import QSettings, Qt
         from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
-        from deckinstall import ui
-        from deckinstall.i18n import tr
+        from home2play import ui
+        from home2play.i18n import tr
 
         app = QApplication.instance() or QApplication([])
         with (
@@ -225,8 +225,8 @@ class SortableTablesTests(unittest.TestCase):
         from PySide6.QtCore import QSettings, Qt
         from PySide6.QtWidgets import QApplication, QTableWidget
 
-        from deckinstall import ui
-        from deckinstall.ui_cards import _SortableTableItem
+        from home2play import ui
+        from home2play.ui_cards import _SortableTableItem
 
         app = QApplication.instance() or QApplication([])
         small = _SortableTableItem("500.0 MB", 500 * 1024 * 1024)
@@ -262,8 +262,8 @@ class SortableTablesTests(unittest.TestCase):
                     self.assertIsInstance(widget, QTableWidget)
                     self.assertTrue(widget.isSortingEnabled())
                 # Cleanup opens largest first and supports alternative sort orders.
-                from deckinstall import ui_maintenance
-                from deckinstall.cleanup import CleanupCandidate
+                from home2play import ui_maintenance
+                from home2play.cleanup import CleanupCandidate
 
                 self.assertTrue(win.maint_list.isSortingEnabled())
                 self.assertTrue(win.maint_list.horizontalHeader().sectionsClickable())
@@ -298,7 +298,7 @@ class SortableTablesTests(unittest.TestCase):
 
 class StandaloneRestoreAndSavesTabTests(unittest.TestCase):
     def test_old_backup_check_maps_standalone_games_without_steam(self) -> None:
-        from deckinstall import steam_prefixes
+        from home2play import steam_prefixes
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -368,9 +368,9 @@ class LibraryColumnsFilterAndLogsTests(unittest.TestCase):
         from PySide6.QtCore import QSettings
         from PySide6.QtWidgets import QApplication
 
-        from deckinstall import ui
-        from deckinstall.launcher_scan import ExternalLauncherGame
-        from deckinstall.steam_vdf import ShortcutEntry
+        from home2play import ui
+        from home2play.launcher_scan import ExternalLauncherGame
+        from home2play.steam_vdf import ShortcutEntry
 
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as tmp:
@@ -516,7 +516,7 @@ class LibraryColumnsFilterAndLogsTests(unittest.TestCase):
                     app.processEvents()
 
     def test_get_game_log_path_and_dir_size_bytes_many(self) -> None:
-        from deckinstall import steam_paths, ui_cards
+        from home2play import steam_paths, ui_cards
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -538,7 +538,7 @@ class UiUxSimplificationTests(unittest.TestCase):
         from PySide6.QtCore import QSettings
         from PySide6.QtWidgets import QApplication
 
-        from deckinstall import ui
+        from home2play import ui
 
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as tmp:
@@ -622,8 +622,8 @@ class UiUxSimplificationTests(unittest.TestCase):
         from PySide6.QtCore import QSettings, QTimer
         from PySide6.QtWidgets import QApplication, QComboBox, QTabWidget
 
-        from deckinstall import ui
-        from deckinstall.ui_dialogs import configure_game_dialog
+        from home2play import ui
+        from home2play.ui_dialogs import configure_game_dialog
 
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as tmp:

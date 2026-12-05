@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from deckinstall import extractor
+from home2play import extractor
 
 GIB = 1024**3
 

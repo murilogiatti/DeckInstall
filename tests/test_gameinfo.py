@@ -7,8 +7,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from deckinstall import gameinfo
-from deckinstall.gameinfo import detect_game_tech
+from home2play import gameinfo
+from home2play.gameinfo import detect_game_tech
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
 
@@ -219,7 +219,7 @@ def test_old_unity_maindata(tmp_path: Path) -> None:
 
 def test_breadth_first_walk_reaches_binaries(tmp_path: Path, monkeypatch) -> None:
     """A huge content folder must not hide Engine/ and Binaries/ from the walk."""
-    import deckinstall.gameinfo as gi
+    import home2play.gameinfo as gi
 
     monkeypatch.setattr(gi, "_MAX_ENTRIES", 50)
     content = tmp_path / "AAContent" / "deep"
@@ -235,7 +235,7 @@ def test_breadth_first_walk_reaches_binaries(tmp_path: Path, monkeypatch) -> Non
 
 
 def test_container_folder_is_not_walked(tmp_path: Path) -> None:
-    from deckinstall.gameinfo import safe_scan_root
+    from home2play.gameinfo import safe_scan_root
 
     games = Path.home() / "Games"
     exe = games / "A" / "a.exe"

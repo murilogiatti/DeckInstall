@@ -13,14 +13,14 @@ import requests
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QCheckBox
 
-from deckinstall import runtime_manager as rm
-from deckinstall import ui, ui_flow_install, ui_updates, updates
+from home2play import runtime_manager as rm
+from home2play import ui, ui_flow_install, ui_updates, updates
 
 
 def _app_info(**kw: object) -> SimpleNamespace:
     base = dict(
         current_version="0.27.1", latest_version="0.28.0", has_update=True, can_self_update=True,
-        cannot_update_reason="", html_url="https://github.com/murilogiatti/DeckInstall/releases/tag/v0.28.0",
+        cannot_update_reason="", html_url="https://github.com/murilogiatti/home2play/releases/tag/v0.28.0",
     )
     base.update(kw)
     return SimpleNamespace(**base)
@@ -243,7 +243,7 @@ class _FakeWorker:
 
 
 def test_app_check_uses_the_cached_release_when_github_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
-    body = {"tag_name": "v99.0.0", "assets": [], "html_url": "https://github.com/murilogiatti/DeckInstall/releases"}
+    body = {"tag_name": "v99.0.0", "assets": [], "html_url": "https://github.com/murilogiatti/home2play/releases"}
     monkeypatch.setattr(rm, "_read_github_cache", lambda url: {"etag": "x", "body": body})
     monkeypatch.setattr(rm.time, "sleep", lambda _s: None)
 

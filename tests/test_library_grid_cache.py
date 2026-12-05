@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
 
-from deckinstall import ui_library_grid as g
+from home2play import ui_library_grid as g
 
 
 def _wait(app: QApplication, cond, timeout: float = 20.0) -> None:  # type: ignore[no-untyped-def]
@@ -82,8 +82,8 @@ def test_gradient_cover_is_stable_per_name_and_initials_stay_readable() -> None:
     from PySide6.QtGui import QColor
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall import ui_library_grid as grid
-    from deckinstall.theme import GRADIENT_PAPERS, contrast_ratio
+    from home2play import ui_library_grid as grid
+    from home2play.theme import GRADIENT_PAPERS, contrast_ratio
 
     QApplication.instance() or QApplication([])
     grid._initials_cache.clear()
@@ -101,7 +101,7 @@ def test_progress_text_stays_readable_over_the_gradient_fill() -> None:
     """The centered "%" text can sit over any point of the fill."""
     from PySide6.QtGui import QColor
 
-    from deckinstall.theme import _DARK_TOKENS, _LIGHT_TOKENS, contrast_ratio
+    from home2play.theme import _DARK_TOKENS, _LIGHT_TOKENS, contrast_ratio
 
     for tokens in (_DARK_TOKENS, _LIGHT_TOKENS):
         a, b, fg = QColor(tokens["progress_fill"]), QColor(tokens["progress_fill_end"]), QColor(tokens["progress_fg"])
@@ -118,7 +118,7 @@ def test_progress_text_stays_readable_over_the_gradient_fill() -> None:
 def test_empty_state_art_is_drawn_at_the_screen_scale() -> None:
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall.ui_library_grid import empty_state_art
+    from home2play.ui_library_grid import empty_state_art
 
     QApplication.instance() or QApplication([])
     pix = empty_state_art(2.0)

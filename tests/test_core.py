@@ -26,23 +26,23 @@ except ImportError:
 
 from conftest import pe_exe_bytes
 
-from deckinstall.cleanup import find_cleanup_candidates
-from deckinstall.extractor import (
+from home2play.cleanup import find_cleanup_candidates
+from home2play.extractor import (
     extract_archive_to_dir,
     is_archive,
     sanitize_folder_name,
     suggest_target_name,
 )
-from deckinstall.game_root import infer_game_root_from_exe
-from deckinstall.scanner import (
+from home2play.game_root import infer_game_root_from_exe
+from home2play.scanner import (
     clean_game_name,
     detect_steam_appid,
     scan_all_games,
     scan_game_folder,
 )
-from deckinstall.steam_paths import SteamPaths, find_default_proton_name, list_steam_users
-from deckinstall.steam_prefixes import import_external_prefix_saves, sync_all_external_saves
-from deckinstall.steam_vdf import ShortcutEntry, _backup_file, compute_shortcut_appid
+from home2play.steam_paths import SteamPaths, find_default_proton_name, list_steam_users
+from home2play.steam_prefixes import import_external_prefix_saves, sync_all_external_saves
+from home2play.steam_vdf import ShortcutEntry, _backup_file, compute_shortcut_appid
 
 _ORIG_UNRAISABLE_HOOK = None
 _UNRAISABLE_ERRORS: list[str] = []
@@ -274,7 +274,7 @@ class CoreTests(unittest.TestCase):
                 compatdata_dir=compat_dir,
             )
             active_entry = ShortcutEntry("0", 3000000001, "Active", '"/g/a.exe"', '"/g"', "", "")
-            with mock.patch("deckinstall.steam_prefixes.load_shortcuts", return_value=[active_entry]):
+            with mock.patch("home2play.steam_prefixes.load_shortcuts", return_value=[active_entry]):
                 cands = find_cleanup_candidates(paths, extra_external_roots=[ext_root])
 
                 cand_paths = {c.path for c in cands}
@@ -282,7 +282,7 @@ class CoreTests(unittest.TestCase):
                 ext_cand = next(c for c in cands if c.path == ext_pfx)
                 self.assertTrue(ext_cand.has_saves)
 
-                from deckinstall.cleanup import delete_cleanup_candidates_checked
+                from home2play.cleanup import delete_cleanup_candidates_checked
 
                 deleted, freed, _ = delete_cleanup_candidates_checked(
                     paths, [c for c in cands if c.path in (orphan, bak)], allow_unverified_saves=True
@@ -321,7 +321,7 @@ class CoreTests(unittest.TestCase):
             (bak_with_save / "pfx" / "drive_c" / "users" / "steamuser" / "Documents" / "s.dat").write_bytes(b"save")
 
             other_entry = ShortcutEntry("0", 3555555555, "OtherUserGame", '"/g/o.exe"', '"/g"', "", "")
-            with mock.patch("deckinstall.steam_prefixes.load_shortcuts", side_effect=[[], [], [other_entry]]):
+            with mock.patch("home2play.steam_prefixes.load_shortcuts", side_effect=[[], [], [other_entry]]):
                 cands = find_cleanup_candidates(paths, extra_external_roots=[])
             self.assertNotIn(other_compat, {c.path for c in cands})
             bak_cand = next(c for c in cands if c.path == bak_with_save)
@@ -358,7 +358,7 @@ class CoreTests(unittest.TestCase):
                 compatdata_dir=compat_dir,
             )
             entry = ShortcutEntry("0", appid_u32, "Hollow Knight", f'"{exe}"', f'"{game_dir}"', "", "")
-            with mock.patch("deckinstall.steam_prefixes.load_shortcuts", return_value=[entry]):
+            with mock.patch("home2play.steam_prefixes.load_shortcuts", return_value=[entry]):
                 before = find_cleanup_candidates(paths, extra_external_roots=[ext_root])
                 self.assertEqual(len(before), 1)
                 self.assertTrue(before[0].has_saves)
@@ -401,13 +401,13 @@ class CoreTests(unittest.TestCase):
                 compatdata_dir=compat_dir,
             )
             entry = ShortcutEntry("0", 3000000099, "StillActive", f'"{active_exe}"', f'"{active_exe.parent}"', "", "")
-            with mock.patch("deckinstall.steam_prefixes.load_shortcuts", return_value=[entry]):
+            with mock.patch("home2play.steam_prefixes.load_shortcuts", return_value=[entry]):
                 cands = find_cleanup_candidates(paths, extra_external_roots=[ext_root])
             self.assertEqual(cands, [])
 
     def test_i18n_and_artwork_backup_restore(self) -> None:
-        from deckinstall.artwork import backup_steam_artwork
-        from deckinstall.i18n import available_languages, set_language, tr
+        from home2play.artwork import backup_steam_artwork
+        from home2play.i18n import available_languages, set_language, tr
 
         langs = dict(available_languages())
         self.assertIn("en", langs)
@@ -428,9 +428,9 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(set(backed), {f"{appid}p.jpg", f"{appid}.jpg"})
 
     def test_symlinks_proton_and_launch_presets(self) -> None:
-        from deckinstall.launch_options import apply_launch_presets
-        from deckinstall.steam_paths import list_installed_protons
-        from deckinstall.steam_prefixes import sync_prefix_symlinks
+        from home2play.launch_options import apply_launch_presets
+        from home2play.steam_paths import list_installed_protons
+        from home2play.steam_prefixes import sync_prefix_symlinks
 
         # 1) Launch presets
         opts = apply_launch_presets("--fullscreen", gamemode=True, mangohud=True, wined3d=False, no_fsync=False)
@@ -473,20 +473,20 @@ class CoreTests(unittest.TestCase):
                 compatdata_dir=compat_dir,
             )
             entry = ShortcutEntry("0", appid, "TestGame", '"/g/t.exe"', '"/g"', "", "")
-            with mock.patch("deckinstall.steam_prefixes.load_shortcuts", return_value=[entry]):
+            with mock.patch("home2play.steam_prefixes.load_shortcuts", return_value=[entry]):
                 created, removed = sync_prefix_symlinks(paths, links_root=root / "Links")
                 self.assertEqual((created, removed), (1, 0))
                 self.assertTrue((root / "Links" / "TestGame").is_symlink())
 
     def test_v073_audit_regressions(self) -> None:
-        from deckinstall.artwork import backup_steam_artwork
-        from deckinstall.cleanup import CleanupCandidate, delete_cleanup_candidates_checked
-        from deckinstall.fsutil import file_sha256
-        from deckinstall.launch_options import apply_launch_presets
-        from deckinstall.scanner import clean_game_name
-        from deckinstall.steam_paths import SteamPaths
-        from deckinstall.steam_prefixes import save_backup_matches_installed_games, sync_prefix_symlinks
-        from deckinstall.steam_vdf import ShortcutEntry, update_shortcut_launch_options
+        from home2play.artwork import backup_steam_artwork
+        from home2play.cleanup import CleanupCandidate, delete_cleanup_candidates_checked
+        from home2play.fsutil import file_sha256
+        from home2play.launch_options import apply_launch_presets
+        from home2play.scanner import clean_game_name
+        from home2play.steam_paths import SteamPaths
+        from home2play.steam_prefixes import save_backup_matches_installed_games, sync_prefix_symlinks
+        from home2play.steam_vdf import ShortcutEntry, update_shortcut_launch_options
 
         # 1) clean_game_name preserves legitimate words containing scene tag substrings
         self.assertEqual(clean_game_name("Old School RuneScape"), "Old School RuneScape")
@@ -569,7 +569,7 @@ class CoreTests(unittest.TestCase):
                     zf.writestr(f"{old_id}/{rel.as_posix()}", p.read_bytes())
                 zf.writestr("manifest.json", json.dumps({str(old_id): "Cool Game"}))
             new_drive_c = compat_dir / str(new_id) / "pfx" / "drive_c"
-            with mock.patch("deckinstall.steam_prefixes.load_shortcuts", return_value=[new_entry]):
+            with mock.patch("home2play.steam_prefixes.load_shortcuts", return_value=[new_entry]):
                 self.assertFalse(save_backup_matches_installed_games(paths, zpath))
                 for p in (u1, u2, pd):
                     moved = new_drive_c / p.relative_to(compat_dir / str(old_id) / "pfx" / "drive_c")
@@ -585,7 +585,7 @@ class CoreTests(unittest.TestCase):
             manual_target = root / "OtherTarget"
             manual_target.mkdir()
             (links_root / "ManualLink").symlink_to(manual_target)
-            with mock.patch("deckinstall.steam_prefixes.load_shortcuts", return_value=[]):
+            with mock.patch("home2play.steam_prefixes.load_shortcuts", return_value=[]):
                 sync_prefix_symlinks(paths, links_root=links_root)
             self.assertTrue((links_root / "ManualLink").is_symlink())
 
@@ -594,7 +594,7 @@ class CoreTests(unittest.TestCase):
             (orphan_pfx / "pfx" / "drive_c" / "users" / "steamuser" / "Documents").mkdir(parents=True)
             cand = CleanupCandidate("Compatdata Órfão", "compatdata/2888888888", orphan_pfx, 0, False, False)
             (orphan_pfx / "pfx" / "drive_c" / "users" / "steamuser" / "Documents" / "new.sav").write_bytes(b"DATA")
-            with mock.patch("deckinstall.steam_prefixes.load_shortcuts", return_value=[]):
+            with mock.patch("home2play.steam_prefixes.load_shortcuts", return_value=[]):
                 deleted, _, errs = delete_cleanup_candidates_checked(paths, [cand])
             self.assertEqual(deleted, 0)
             self.assertTrue(orphan_pfx.exists())
@@ -618,9 +618,9 @@ class CoreTests(unittest.TestCase):
             paths.shortcuts_vdf.write_bytes(b"DUMMY")
             written: list[dict] = []
             with (
-                mock.patch("deckinstall.steam_vdf.vdf.binary_loads", return_value=stored),
+                mock.patch("home2play.steam_vdf.vdf.binary_loads", return_value=stored),
                 mock.patch(
-                    "deckinstall.steam_vdf.vdf.binary_dumps",
+                    "home2play.steam_vdf.vdf.binary_dumps",
                     side_effect=lambda d: (written.append(d), b"OUT")[1],
                 ),
             ):
@@ -633,10 +633,10 @@ class CoreTests(unittest.TestCase):
         # 9) i18n parity and zero unused keys
         import re
 
-        en = json.loads(Path(__file__).resolve().parents[1].joinpath("src/deckinstall/locales/en.json").read_text())
-        pt = json.loads(Path(__file__).resolve().parents[1].joinpath("src/deckinstall/locales/pt_BR.json").read_text())
+        en = json.loads(Path(__file__).resolve().parents[1].joinpath("src/home2play/locales/en.json").read_text())
+        pt = json.loads(Path(__file__).resolve().parents[1].joinpath("src/home2play/locales/pt_BR.json").read_text())
         self.assertEqual(set(en.keys()), set(pt.keys()))
-        pkg_dir = Path(__file__).resolve().parents[1].joinpath("src/deckinstall")
+        pkg_dir = Path(__file__).resolve().parents[1].joinpath("src/home2play")
         used: set[str] = set()
         for py_file in pkg_dir.rglob("*.py"):
             used.update(re.findall(r'\btr\(\s*["\']([^"\']+)["\']', py_file.read_text()))
@@ -644,16 +644,16 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(sorted(set(en.keys()) - used), [])
 
     def test_v074_audit_regressions(self) -> None:
-        from deckinstall.cleanup import delete_cleanup_candidates_checked
-        from deckinstall.launch_options import apply_launch_presets
-        from deckinstall.steam_paths import find_proton_binary
-        from deckinstall.steam_prefixes import (
+        from home2play.cleanup import delete_cleanup_candidates_checked
+        from home2play.launch_options import apply_launch_presets
+        from home2play.steam_paths import find_proton_binary
+        from home2play.steam_prefixes import (
             _is_prefix_referenced_by_shortcuts,
             _iter_prefix_save_pairs,
             save_backup_matches_installed_games,
             sync_prefix_symlinks,
         )
-        from deckinstall.steam_vdf import add_or_update_shortcut
+        from home2play.steam_vdf import add_or_update_shortcut
 
         # 1) Desktop included & distinct Wine user profiles preserved when >1 non-public user
         with tempfile.TemporaryDirectory() as tmp:
@@ -696,7 +696,7 @@ class CoreTests(unittest.TestCase):
                 icon="",
                 launch_options="",
             )
-            with mock.patch("deckinstall.steam_prefixes.Path.home", return_value=fake_home):
+            with mock.patch("home2play.steam_prefixes.Path.home", return_value=fake_home):
                 self.assertTrue(_is_prefix_referenced_by_shortcuts(ext_pfx, [entry]))
 
             # 4) sync_prefix_symlinks preserves unmanaged symlinks
@@ -718,7 +718,7 @@ class CoreTests(unittest.TestCase):
             )
             paths_links.shortcuts_vdf.parent.mkdir(parents=True, exist_ok=True)
             paths_links.shortcuts_vdf.write_bytes(b"VDF")
-            with mock.patch("deckinstall.steam_prefixes.load_shortcuts", return_value=[entry]):
+            with mock.patch("home2play.steam_prefixes.load_shortcuts", return_value=[entry]):
                 sync_prefix_symlinks(paths_links, links_root=links_root)
             self.assertTrue((links_root / "My Custom Link").is_symlink())
             self.assertEqual((links_root / "My Custom Link").resolve(), user_target.resolve())
@@ -768,7 +768,7 @@ class CoreTests(unittest.TestCase):
                     _json.dumps({"entries": [{"appid": "999", "prefix": str(root / "outside"), "files": ["999/a.sav"]}]}),
                 )
                 zf.writestr("999/a.sav", b"X")
-            with mock.patch("deckinstall.steam_prefixes.load_shortcuts", return_value=[fake_entry]):
+            with mock.patch("home2play.steam_prefixes.load_shortcuts", return_value=[fake_entry]):
                 self.assertFalse(save_backup_matches_installed_games(paths, bad_zip))
             self.assertFalse((root / "outside").exists())
 
@@ -781,7 +781,7 @@ class CoreTests(unittest.TestCase):
             (ge_dir / "compatibilitytool.vdf").write_text(
                 '"compatibilitytools" { "compat_tools" { "GE-Proton9-20" { "install_path" "." } } }'
             )
-            with mock.patch("deckinstall.steam_paths.Path.home", return_value=Path(tmp)):
+            with mock.patch("home2play.steam_paths.Path.home", return_value=Path(tmp)):
                 self.assertEqual(find_default_proton_name(steam_root), "GE-Proton9-20")
                 self.assertEqual(find_proton_binary(steam_root), ge_dir / "proton")
 
@@ -816,12 +816,12 @@ class CoreTests(unittest.TestCase):
             }
             written: list[dict] = []
             with (
-                mock.patch("deckinstall.steam_vdf.vdf.binary_loads", return_value=stored),
+                mock.patch("home2play.steam_vdf.vdf.binary_loads", return_value=stored),
                 mock.patch(
-                    "deckinstall.steam_vdf.vdf.binary_dumps",
+                    "home2play.steam_vdf.vdf.binary_dumps",
                     side_effect=lambda d: (written.append(d), b"MODIFIED")[1],
                 ),
-                mock.patch("deckinstall.steam_compat.set_compat_tool", side_effect=OSError("disk full")),
+                mock.patch("home2play.steam_compat.set_compat_tool", side_effect=OSError("disk full")),
             ):
                 with self.assertRaises(OSError):
                     add_or_update_shortcut(
@@ -854,10 +854,10 @@ class CoreTests(unittest.TestCase):
             )
             paths.shortcuts_vdf.parent.mkdir(parents=True, exist_ok=True)
             paths.shortcuts_vdf.write_bytes(b"VDF")
-            from deckinstall.cleanup import CleanupCandidate
+            from home2play.cleanup import CleanupCandidate
             cand = CleanupCandidate("orphan", "Orphan", cand_pfx.parent, 100, False)
             live_entry = ShortcutEntry("0", 555, "Orphan", '"/g/a.exe"', '"/g"', "", "")
-            with mock.patch("deckinstall.steam_prefixes.load_shortcuts", return_value=[live_entry]):
+            with mock.patch("home2play.steam_prefixes.load_shortcuts", return_value=[live_entry]):
                 deleted, freed, errs = delete_cleanup_candidates_checked(paths, [cand])
             self.assertEqual(deleted, 0)
             self.assertTrue(cand_pfx.parent.exists())
@@ -868,8 +868,8 @@ class CoreTests(unittest.TestCase):
         import vdf as _real_vdf
         if getattr(_real_vdf, "__file__", None) is None:
             self.skipTest("real vdf package not installed")
-        from deckinstall.steam_compat import get_shortcut_proton
-        from deckinstall.steam_vdf import add_or_update_shortcut, load_shortcuts, remove_shortcut
+        from home2play.steam_compat import get_shortcut_proton
+        from home2play.steam_vdf import add_or_update_shortcut, load_shortcuts, remove_shortcut
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             steam_root = root / "Steam"
@@ -890,7 +890,7 @@ class CoreTests(unittest.TestCase):
             exe = root / "Games" / "MyGame" / "game.exe"
             exe.parent.mkdir(parents=True)
             exe.write_bytes(b"MZ")
-            with mock.patch("deckinstall.steam_vdf.find_default_proton_name", return_value="proton_experimental"):
+            with mock.patch("home2play.steam_vdf.find_default_proton_name", return_value="proton_experimental"):
                 appid = add_or_update_shortcut(paths, "MyGame", exe, exe.parent, enable_proton=True)
             loaded = load_shortcuts(paths.shortcuts_vdf)
             self.assertEqual(len(loaded), 1)
@@ -907,11 +907,11 @@ class CoreTests(unittest.TestCase):
         """Cover v0.7.5 security, backend, frontend, i18n, and packaging regressions."""
         import tarfile
 
-        from deckinstall.artwork import _is_valid_image_bytes, _validate_appid, fetch_header_preview
-        from deckinstall.launch_options import apply_launch_presets
-        from deckinstall.steam_paths import _proton_version_key
-        from deckinstall.steam_prefixes import _iter_prefix_save_pairs
-        from deckinstall.steam_vdf import _steam_transaction_lock
+        from home2play.artwork import _is_valid_image_bytes, _validate_appid, fetch_header_preview
+        from home2play.launch_options import apply_launch_presets
+        from home2play.steam_paths import _proton_version_key
+        from home2play.steam_prefixes import _iter_prefix_save_pairs
+        from home2play.steam_vdf import _steam_transaction_lock
 
         # 1) Split archive detection & tar symlink stripping + flags
         self.assertTrue(is_archive(Path("game.part1.rar")))
@@ -950,7 +950,7 @@ class CoreTests(unittest.TestCase):
         fake_resp.iter_content.return_value = [b"<html>oops</html>"]
         fake_resp.__enter__ = lambda s: s
         fake_resp.__exit__ = lambda s, *a: False
-        with mock.patch("deckinstall.artwork.requests.get", return_value=fake_resp):
+        with mock.patch("home2play.artwork.requests.get", return_value=fake_resp):
             self.assertIsNone(fetch_header_preview(12345))
 
         # 4) Launch options safety + empty preset + reentrant flock + Default user skip
@@ -991,9 +991,9 @@ class CoreTests(unittest.TestCase):
             from PySide6.QtWidgets import QApplication, QPushButton, QWidget
         except ImportError:
             self.skipTest("PySide6 not installed in this environment")
-        from deckinstall.theme import apply_theme
-        from deckinstall.ui import MainWindow
-        from deckinstall.ui_cards import FlowLayout
+        from home2play.theme import apply_theme
+        from home2play.ui import MainWindow
+        from home2play.ui_cards import FlowLayout
 
         app = QApplication.instance() or QApplication([])
         apply_theme(app, "dark")
@@ -1007,27 +1007,27 @@ class CoreTests(unittest.TestCase):
         fl.addWidget(b2)
         self.assertGreater(fl.minimumSize().width(), 0)
         with (
-            mock.patch("deckinstall.ui.resolve_steam_paths", return_value=None),
-            mock.patch("deckinstall.ui_flow_install.scan_all_games", return_value=[]),
+            mock.patch("home2play.ui.resolve_steam_paths", return_value=None),
+            mock.patch("home2play.ui_flow_install.scan_all_games", return_value=[]),
         ):
             win = MainWindow(app)
-            self.assertIn("DeckInstall", win.windowTitle())
+            self.assertIn("home2play", win.windowTitle())
             for w in list(win._active_workers):
                 w.wait(2000)
             win.close()
             app.processEvents()
         # --smoke-test: every worker still runs (the AppImage check covers them), none walks the disks.
-        from deckinstall import ui as ui_mod
+        from home2play import ui as ui_mod
 
         with (
-            mock.patch("deckinstall.ui.resolve_steam_paths", return_value=None),
-            mock.patch("deckinstall.ui.find_steam_root", return_value=None),
-            mock.patch("deckinstall.ui.scan_external_launcher_games", return_value=[]),
-            mock.patch("deckinstall.ui.list_standalone_games", return_value=[]) as standalone,
-            mock.patch("deckinstall.ui_flow_install.scan_all_games", return_value=[]) as scan,
-            mock.patch("deckinstall.ui.discover_libraries", return_value=[]) as discover,
-            mock.patch("deckinstall.ui_flow_install.discover_libraries", return_value=[]),
-            mock.patch("deckinstall.ui.list_mount_points", return_value=[]) as disks,
+            mock.patch("home2play.ui.resolve_steam_paths", return_value=None),
+            mock.patch("home2play.ui.find_steam_root", return_value=None),
+            mock.patch("home2play.ui.scan_external_launcher_games", return_value=[]),
+            mock.patch("home2play.ui.list_standalone_games", return_value=[]) as standalone,
+            mock.patch("home2play.ui_flow_install.scan_all_games", return_value=[]) as scan,
+            mock.patch("home2play.ui.discover_libraries", return_value=[]) as discover,
+            mock.patch("home2play.ui_flow_install.discover_libraries", return_value=[]),
+            mock.patch("home2play.ui.list_mount_points", return_value=[]) as disks,
         ):
             win = MainWindow(app, smoke=True)
             self.assertTrue(ui_mod._wait_for_workers(app, win, 10.0))
@@ -1045,17 +1045,17 @@ class CoreTests(unittest.TestCase):
             from PySide6.QtWidgets import QApplication
         except ImportError:
             self.skipTest("PySide6 not installed in this environment")
-        from deckinstall import ui as ui_mod
+        from home2play import ui as ui_mod
 
         app = QApplication.instance() or QApplication([])
         fake_win = mock.Mock(_active_workers=set())
         fake_win.close.return_value = True
         with (
             mock.patch.object(sys, "argv", ["deckinstall", "--smoke-test"]),
-            mock.patch("deckinstall.ui.QApplication", return_value=app),
-            mock.patch("deckinstall.ui.qInstallMessageHandler"),
-            mock.patch("deckinstall.ui.install_touch_scroll"),
-            mock.patch("deckinstall.ui.MainWindow", return_value=fake_win) as main_window,
+            mock.patch("home2play.ui.QApplication", return_value=app),
+            mock.patch("home2play.ui.qInstallMessageHandler"),
+            mock.patch("home2play.ui.install_touch_scroll"),
+            mock.patch("home2play.ui.MainWindow", return_value=fake_win) as main_window,
         ):
             self.assertEqual(ui_mod.main(), 0)
         main_window.assert_called_once_with(app, smoke=True)
@@ -1069,7 +1069,7 @@ class CoreTests(unittest.TestCase):
             from PySide6.QtWidgets import QApplication
         except ImportError:
             self.skipTest("PySide6 not installed in this environment")
-        from deckinstall import ui as ui_mod
+        from home2play import ui as ui_mod
 
         app = QApplication.instance() or QApplication([])
         class Sleeper(QThread):
@@ -1097,8 +1097,8 @@ class CoreTests(unittest.TestCase):
 
     def test_v076_audit_regressions(self) -> None:
         """Regression tests for v0.7.6 multi-agent audit findings (#1-#16)."""
-        from deckinstall import cleanup, steam_prefixes, steam_vdf
-        from deckinstall.extractor import run_windows_installer
+        from home2play import cleanup, steam_prefixes, steam_vdf
+        from home2play.extractor import run_windows_installer
 
         with self.subTest("1_unconventional_saves_block_verified_cleanup"):
             with tempfile.TemporaryDirectory() as tmp:
@@ -1133,7 +1133,7 @@ class CoreTests(unittest.TestCase):
                     config_vdf=root / "config.vdf",
                     compatdata_dir=compat,
                 )
-                with mock.patch("deckinstall.steam_prefixes.find_external_prefixes", return_value=[src_pfx]):
+                with mock.patch("home2play.steam_prefixes.find_external_prefixes", return_value=[src_pfx]):
                     with self.assertRaises(OSError):
                         import_external_prefix_saves(paths, 999, "TestGame")
 
@@ -1182,9 +1182,9 @@ class CoreTests(unittest.TestCase):
                 )
                 # Rollback unlinks brand-new shortcuts.vdf on error
                 with (
-                    mock.patch("deckinstall.steam_vdf.vdf.binary_loads", return_value={"shortcuts": {}}),
-                    mock.patch("deckinstall.steam_vdf.vdf.binary_dumps", return_value=b"VDF"),
-                    mock.patch("deckinstall.steam_compat.set_compat_tool", side_effect=OSError("fail")),
+                    mock.patch("home2play.steam_vdf.vdf.binary_loads", return_value={"shortcuts": {}}),
+                    mock.patch("home2play.steam_vdf.vdf.binary_dumps", return_value=b"VDF"),
+                    mock.patch("home2play.steam_compat.set_compat_tool", side_effect=OSError("fail")),
                 ):
                     with self.assertRaises(OSError):
                         steam_vdf.add_or_update_shortcut(paths, "MyGame", exe, enable_proton=True)
@@ -1200,7 +1200,7 @@ class CoreTests(unittest.TestCase):
 
                 with (
                     mock.patch(
-                        "deckinstall.steam_vdf.vdf.binary_loads",
+                        "home2play.steam_vdf.vdf.binary_loads",
                         return_value={
                             "shortcuts": {
                                 "0": {
@@ -1212,12 +1212,12 @@ class CoreTests(unittest.TestCase):
                             }
                         },
                     ),
-                    mock.patch("deckinstall.steam_vdf.vdf.binary_dumps", side_effect=_cap_dumps),
-                    mock.patch("deckinstall.steam_compat.get_compat_tool_map", return_value={
+                    mock.patch("home2play.steam_vdf.vdf.binary_dumps", side_effect=_cap_dumps),
+                    mock.patch("home2play.steam_compat.get_compat_tool_map", return_value={
                         steam_vdf.compute_shortcut_appid(f'"{exe}"', "MyGame")[0]: "Proton Experimental",
                     }),
-                    mock.patch("deckinstall.steam_compat.set_compat_tool") as m_set_compat,
-                    mock.patch("deckinstall.steam_compat.remove_compat_tool") as m_rm_compat,
+                    mock.patch("home2play.steam_compat.set_compat_tool") as m_set_compat,
+                    mock.patch("home2play.steam_compat.remove_compat_tool") as m_rm_compat,
                 ):
                     new_id = steam_vdf.add_or_update_shortcut(paths, "MyGame", exe, enable_proton=True)
                 self.assertTrue(dumped)
@@ -1250,10 +1250,10 @@ class CoreTests(unittest.TestCase):
                     return proc
 
                 with (
-                    mock.patch("deckinstall.extractor.find_steam_root", return_value=root),
-                    mock.patch("deckinstall.extractor.find_proton_binary", return_value=proton_bin),
-                    mock.patch("deckinstall.extractor.subprocess.Popen", side_effect=_fake_popen),
-                    mock.patch("deckinstall.extractor._drain_stream_lines", return_value=0),
+                    mock.patch("home2play.extractor.find_steam_root", return_value=root),
+                    mock.patch("home2play.extractor.find_proton_binary", return_value=proton_bin),
+                    mock.patch("home2play.extractor.subprocess.Popen", side_effect=_fake_popen),
+                    mock.patch("home2play.extractor._drain_stream_lines", return_value=0),
                 ):
                     res = run_windows_installer(inst, target)
                 self.assertEqual(res, target)
@@ -1292,7 +1292,7 @@ class CoreTests(unittest.TestCase):
                         raise PermissionError("denied")
                     return orig_scan(folder, should_stop, deadline=deadline)
 
-                with mock.patch("deckinstall.scanner.scan_game_folder", side_effect=_flaky_scan):
+                with mock.patch("home2play.scanner.scan_game_folder", side_effect=_flaky_scan):
                     games = scan_all_games([root])
                 self.assertEqual([g.name for g in games], ["GoodGame"])
 
@@ -1307,7 +1307,7 @@ class CoreTests(unittest.TestCase):
             except ImportError:
                 pass
             else:
-                from deckinstall.ui import MainWindow
+                from home2play.ui import MainWindow
 
                 app = QApplication.instance() or QApplication([])
                 with tempfile.TemporaryDirectory() as tmp:
@@ -1323,9 +1323,9 @@ class CoreTests(unittest.TestCase):
                     )
                     (root / "shortcuts.vdf").write_bytes(b"corrupt")
                     with (
-                        mock.patch("deckinstall.ui.resolve_steam_paths", return_value=paths),
-                        mock.patch("deckinstall.ui_flow_install.scan_all_games", return_value=[]),
-                        mock.patch("deckinstall.ui.load_shortcuts", side_effect=ValueError("bad vdf")),
+                        mock.patch("home2play.ui.resolve_steam_paths", return_value=paths),
+                        mock.patch("home2play.ui_flow_install.scan_all_games", return_value=[]),
+                        mock.patch("home2play.ui.load_shortcuts", side_effect=ValueError("bad vdf")),
                     ):
                         win = MainWindow(app)
                         for w in list(win._active_workers):
@@ -1348,7 +1348,7 @@ class CoreTests(unittest.TestCase):
 
     def test_system_and_steam_cleanup_discovery(self) -> None:
         """Verify Steam cleanup covers game data and preserves system files and Steam-owned runtimes."""
-        from deckinstall.cleanup import delete_cleanup_candidates_checked, find_cleanup_candidates
+        from home2play.cleanup import delete_cleanup_candidates_checked, find_cleanup_candidates
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1389,7 +1389,7 @@ class CoreTests(unittest.TestCase):
                 compatdata_dir=steam / "steamapps" / "compatdata",
             )
             with (
-                mock.patch("deckinstall.steam_prefixes.load_shortcuts", return_value=[]),
+                mock.patch("home2play.steam_prefixes.load_shortcuts", return_value=[]),
                 mock.patch("pathlib.Path.home", return_value=home),
             ):
                 cands = find_cleanup_candidates(
@@ -1406,7 +1406,7 @@ class CoreTests(unittest.TestCase):
             self.assertNotIn("common/Proton 10.0", labels)
             self.assertNotIn("common/SteamLinuxRuntime_sniper", labels)
             with (
-                mock.patch("deckinstall.steam_prefixes.load_shortcuts", return_value=[]),
+                mock.patch("home2play.steam_prefixes.load_shortcuts", return_value=[]),
                 mock.patch("pathlib.Path.home", return_value=home),
             ):
                 deleted, _, errs = delete_cleanup_candidates_checked(
@@ -1418,7 +1418,7 @@ class CoreTests(unittest.TestCase):
 
     def test_bulk_proton_migration_and_orphan_mapping_cleanup(self) -> None:
         """Verify list_compat_tool_usage, bulk_migrate_compat_tool, and remove_compat_tools."""
-        from deckinstall.steam_compat import bulk_migrate_compat_tool, list_compat_tool_usage, remove_compat_tools
+        from home2play.steam_compat import bulk_migrate_compat_tool, list_compat_tool_usage, remove_compat_tools
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1454,9 +1454,9 @@ class CoreTests(unittest.TestCase):
             cfg.write_text("{}", encoding="utf-8")
             sc = ShortcutEntry("0", 1001, "ActiveGame", '"g.exe"', '"."', "", "")
             with (
-                mock.patch("deckinstall.steam_compat.load_shortcuts", return_value=[sc]),
-                mock.patch("deckinstall.steam_compat.vdf.loads", return_value=cfg_data),
-                mock.patch("deckinstall.steam_compat.vdf.dumps", return_value="{}"),
+                mock.patch("home2play.steam_compat.load_shortcuts", return_value=[sc]),
+                mock.patch("home2play.steam_compat.vdf.loads", return_value=cfg_data),
+                mock.patch("home2play.steam_compat.vdf.dumps", return_value="{}"),
             ):
                 usage = list_compat_tool_usage(paths)
                 self.assertEqual([(u.appid_u32, u.source, u.name, u.tool_name) for u in usage], [

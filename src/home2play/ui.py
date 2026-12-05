@@ -1610,7 +1610,7 @@ def main() -> int:
     scale_set = set_scale_env(resolve_scale(scale_choice, gaming_mode=is_gamescope_session(), env=os.environ))
     app = QApplication(sys.argv)
     clear_scale_env(scale_set)
-    app.setDesktopFileName("deckinstall")
+    app.setDesktopFileName("home2play")
     app.setApplicationName(__app_name__)
     app.setApplicationVersion(__version__)
     icon_file = _resolve_asset_path("icon.png")
@@ -1680,7 +1680,7 @@ def exit_now(code: int) -> NoReturn:
 
 
 def run() -> NoReturn:
-    """Entry point (main.py and the "deckinstall" command): main(), then exit_now with its code.
+    """Entry point (main.py and the "home2play" command): main(), then exit_now with its code.
 
     Exiting through os._exit also keeps running games alive: PySide's teardown would destroy
     their QProcess objects, which kills the process.

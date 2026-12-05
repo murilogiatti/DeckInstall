@@ -4,7 +4,7 @@ This guide takes you from download to your first running game. It takes about fi
 
 ## 1. Download and run the AppImage
 
-1. Download the latest `DeckInstall-<version>-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/DeckInstall/releases).
+1. Download the latest `DeckInstall-<version>-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/home2play/releases).
 2. Open a terminal in the download folder, make the file executable and start it:
 
 ```bash

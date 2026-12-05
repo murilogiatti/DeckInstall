@@ -27,16 +27,16 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from deckinstall import lan_sync, play_monitor, save_sync, ui, ui_workers
-from deckinstall.i18n import tr
-from deckinstall.library import Library
-from deckinstall.optiscaler import BulkOutcome, BulkTarget, OptiScalerCompatibility, OptiScalerState
-from deckinstall.relocate import RelocatePlan
-from deckinstall.runtime_manager import InstalledCompatTool
-from deckinstall.standalone import StandaloneGame
-from deckinstall.steam_paths import SteamPaths
-from deckinstall.steam_vdf import ShortcutEntry
-from deckinstall.ui_dialogs import (
+from home2play import lan_sync, play_monitor, save_sync, ui, ui_workers
+from home2play.i18n import tr
+from home2play.library import Library
+from home2play.optiscaler import BulkOutcome, BulkTarget, OptiScalerCompatibility, OptiScalerState
+from home2play.relocate import RelocatePlan
+from home2play.runtime_manager import InstalledCompatTool
+from home2play.standalone import StandaloneGame
+from home2play.steam_paths import SteamPaths
+from home2play.steam_vdf import ShortcutEntry
+from home2play.ui_dialogs import (
     configure_game_dialog,
     lan_sync_dialog,
     launch_presets_dialog,
@@ -638,8 +638,8 @@ def test_configure_applies_proton_and_options_together_for_steam(
     window: ui.MainWindow, game: StandaloneGame, tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch, queued: bool,
 ) -> None:
-    from deckinstall import steam_compat, steam_vdf
-    from deckinstall.launch_presets import parse_presets
+    from home2play import steam_compat, steam_vdf
+    from home2play.launch_presets import parse_presets
 
     window.paths = paths = _paths(tmp_path)
     (game.game_dir / "nvngx_dlss.dll").write_bytes(b"")
@@ -696,8 +696,8 @@ def test_configure_applies_proton_and_options_together_for_steam(
 def test_configure_standalone_persists_options_from_one_apply(
     window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from deckinstall import standalone
-    from deckinstall.launch_presets import parse_presets
+    from home2play import standalone
+    from home2play.launch_presets import parse_presets
     from tests.conftest import pe_exe_bytes
 
     source = tmp_path / "Game"
@@ -965,8 +965,8 @@ def test_configure_shows_optiscaler_options_in_the_list(
     window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """OptiScaler's options sit in Configure's own list (More options), not behind a button."""
-    from deckinstall import standalone
-    from deckinstall.ui_dialogs import prefix_tools_dialogs
+    from home2play import standalone
+    from home2play.ui_dialogs import prefix_tools_dialogs
     from tests.conftest import pe_exe_bytes
 
     source = tmp_path / "Game"

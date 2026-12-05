@@ -11,7 +11,7 @@ from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea, QTableWidgetItem, QWidget
 
-from deckinstall import (
+from home2play import (
     extractor,
     i18n,
     library,
@@ -22,9 +22,9 @@ from deckinstall import (
     ui_flow_library,
     ui_workers,
 )
-from deckinstall.standalone import StandaloneGame
-from deckinstall.ui_cards import _SortableTableItem
-from deckinstall.ui_dialogs import save_sync_dialog
+from home2play.standalone import StandaloneGame
+from home2play.ui_cards import _SortableTableItem
+from home2play.ui_dialogs import save_sync_dialog
 
 
 def _make_offscreen_window(tmp_path: Path, monkeypatch) -> ui.MainWindow:
@@ -333,7 +333,7 @@ def test_play_with_pinned_or_local_proton_skips_offline_probe(tmp_path: Path, mo
         assert ui._wait_for_workers(app, win, 5)
         probe = mock.Mock(side_effect=AssertionError("network should not be needed"))
         monkeypatch.setattr(ui, "is_network_available", probe)
-        monkeypatch.setattr("deckinstall.runtime_manager.find_system_umu_run", lambda: tmp_path / "umu-run")
+        monkeypatch.setattr("home2play.runtime_manager.find_system_umu_run", lambda: tmp_path / "umu-run")
         monkeypatch.setattr(win, "_confirm_play_with_low_memory", lambda _name: True)
         monkeypatch.setattr(win, "_close_stale_instance", lambda _key, _obj, start: start())
         launched = []
@@ -453,7 +453,7 @@ def test_mount_poll_waits_for_the_librarys_first_load(tmp_path: Path, monkeypatc
 
 def test_tech_walk_does_not_stat_code_folder_names_per_game(tmp_path: Path, monkeypatch) -> None:
     # Probing every conventional code-folder name (15 names x 3 spellings) for each game cost ~1 s at 3,000 games.
-    from deckinstall import gameinfo
+    from home2play import gameinfo
 
     game = tmp_path / "game"
     (game / "Binaries" / "Win64").mkdir(parents=True)
@@ -506,7 +506,7 @@ def test_library_list_uses_the_screen_at_1280x800(tmp_path: Path, monkeypatch) -
 
 def test_tech_walk_reaches_code_folders_past_a_huge_root(tmp_path: Path) -> None:
     # Thousands of loose files at the root used to use up the budget before Engine/Binaries was read.
-    from deckinstall import gameinfo
+    from home2play import gameinfo
 
     game = tmp_path / "game"
     code = game / "Engine" / "Binaries"

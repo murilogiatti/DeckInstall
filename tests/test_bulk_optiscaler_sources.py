@@ -8,12 +8,12 @@ from unittest import mock
 import pytest
 import vdf
 
-from deckinstall import optiscaler as opti
-from deckinstall import standalone, steam_compat, steam_vdf
-from deckinstall.steam_paths import SteamPaths
-from deckinstall.ui_dialogs import optiscaler_bulk_dialog
-from deckinstall.ui_dialogs import optiscaler_bulk_dialog as bulk
-from deckinstall.vdf_queue import QueuedVdfEdit, VdfEditQueue
+from home2play import optiscaler as opti
+from home2play import standalone, steam_compat, steam_vdf
+from home2play.steam_paths import SteamPaths
+from home2play.ui_dialogs import optiscaler_bulk_dialog
+from home2play.ui_dialogs import optiscaler_bulk_dialog as bulk
+from home2play.vdf_queue import QueuedVdfEdit, VdfEditQueue
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
 
@@ -187,7 +187,7 @@ def test_start_steam_reports_failure_and_skips_gaming_mode() -> None:
 
 
 def test_qt_environment_no_portal_in_gaming_mode() -> None:
-    from deckinstall.steam_paths import configure_qt_environment
+    from home2play.steam_paths import configure_qt_environment
 
     env = {"XDG_CURRENT_DESKTOP": "gamescope", "DISPLAY": ":0", "QT_QPA_PLATFORMTHEME": "xdgdesktopportal"}
     configure_qt_environment(env)

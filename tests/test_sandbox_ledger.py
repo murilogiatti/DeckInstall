@@ -8,8 +8,8 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import remove_all, runtime_manager, steam_sandbox, system_changes
-from deckinstall.steam_vdf import ShortcutEntry, shortcuts_for_exe
+from home2play import remove_all, runtime_manager, steam_sandbox, system_changes
+from home2play.steam_vdf import ShortcutEntry, shortcuts_for_exe
 
 HOME = Path("/home/u")
 
@@ -94,7 +94,7 @@ def test_shortcuts_for_exe_matches_any_name(tmp_path: Path) -> None:
 
 
 def test_remove_everything_keeps_games_and_foreign_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from deckinstall import remove_all
+    from home2play import remove_all
 
     data = tmp_path / "data" / "DeckInstall"
     (data / "logs").mkdir(parents=True)
@@ -110,7 +110,7 @@ def test_remove_everything_keeps_games_and_foreign_files(tmp_path: Path, monkeyp
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr(system_changes, "ledger_path", lambda: data / "system-changes.json")
-    monkeypatch.setattr("deckinstall.runtime_uninstall.list_runtimes", lambda paths=None: [])
+    monkeypatch.setattr("home2play.runtime_uninstall.list_runtimes", lambda paths=None: [])
     system_changes.record_change(system_changes.KIND_FLATPAK_ACCESS, str(games.parent), "x", needs_root=False)
     system_changes.record_change(system_changes.KIND_APPARMOR, "/etc/apparmor.d/bwrap", "sudo rm it", needs_root=True)
     monkeypatch.setattr(steam_sandbox, "revoke_flatpak_access", lambda folders: (True, ""))
@@ -130,7 +130,7 @@ def test_remove_everything_keeps_games_and_foreign_files(tmp_path: Path, monkeyp
 def test_remove_everything_also_covers_the_fixed_local_share_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from deckinstall import remove_all
+    from home2play import remove_all
 
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
@@ -141,8 +141,8 @@ def test_remove_everything_also_covers_the_fixed_local_share_folder(
     (fixed / "my-notes.txt").write_text("mine", encoding="utf-8")  # not written by DeckInstall
     (tmp_path / "custom-data" / "DeckInstall").mkdir(parents=True)
     (tmp_path / "custom-data" / "DeckInstall" / "deckinstall.log").write_text("x", encoding="utf-8")
-    monkeypatch.setattr("deckinstall.runtime_uninstall.list_runtimes", lambda: [])
-    monkeypatch.setattr("deckinstall.system_changes.list_changes", lambda: [])
+    monkeypatch.setattr("home2play.runtime_uninstall.list_runtimes", lambda: [])
+    monkeypatch.setattr("home2play.system_changes.list_changes", lambda: [])
     parts = remove_all.plan()
     app = next(p for p in parts if p.key == remove_all.APP_DATA)
     assert fixed / "logs" in app.paths and fixed / "vdf_queue.json" in app.paths

@@ -23,8 +23,8 @@ except ImportError:
     fake_vdf.dumps = lambda d, pretty=True: "{}"
     sys.modules["vdf"] = fake_vdf
 
-from deckinstall import cleanup, launch_options, runtime_manager, standalone, steam_prefixes
-from deckinstall.cleanup import delete_cleanup_candidates_checked, find_cleanup_candidates
+from home2play import cleanup, launch_options, runtime_manager, standalone, steam_prefixes
+from home2play.cleanup import delete_cleanup_candidates_checked, find_cleanup_candidates
 
 
 def _write_standalone_manifest(
@@ -131,7 +131,7 @@ class MaintenanceTests(unittest.TestCase):
             self.assertTrue(all(zip_path.is_file() for zip_path in zip_paths))
 
     def test_cleanup_protects_a_pinned_game_version(self) -> None:
-        from deckinstall import steam_paths
+        from home2play import steam_paths
 
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
@@ -211,7 +211,7 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_format_size_bytes_mb_and_gb(self) -> None:
         try:
-            from deckinstall.ui_cards import format_size_bytes
+            from home2play.ui_cards import format_size_bytes
         except Exception:
             self.skipTest("PySide6 not installed in this environment")
         self.assertEqual(format_size_bytes(500 * 1024 * 1024), "500.0 MB")

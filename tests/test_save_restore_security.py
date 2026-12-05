@@ -8,9 +8,9 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import save_sync
-from deckinstall import save_sync_repo as repo
-from deckinstall.steam_prefixes import restore_entry_blocked
+from home2play import save_sync
+from home2play import save_sync_repo as repo
+from home2play.steam_prefixes import restore_entry_blocked
 
 
 def _publish_crafted_revision(

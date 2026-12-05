@@ -8,7 +8,7 @@ from unittest import mock
 import pytest
 import requests
 
-from deckinstall import runtime_manager as rm
+from home2play import runtime_manager as rm
 
 URL = "https://api.github.com/repos/x/y/releases/latest"
 

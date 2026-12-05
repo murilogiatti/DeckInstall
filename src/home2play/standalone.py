@@ -640,7 +640,7 @@ def _write_launch_script(
             "  fi",
             "  exit 127",
             "fi",
-            f'exec "$PY" -m deckinstall run {quoted_uid} "$@"',
+            f'exec "$PY" -m home2play run {quoted_uid} "$@"',
         ])
 
     atomic_write_text(script_path, "\n".join(lines) + "\n", mode=0o700)

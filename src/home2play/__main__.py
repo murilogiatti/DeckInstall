@@ -1,4 +1,4 @@
-"""Allow ``python -m deckinstall``."""
+"""Allow ``python -m home2play``."""
 
 from __future__ import annotations
 

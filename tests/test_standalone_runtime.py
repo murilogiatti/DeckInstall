@@ -29,13 +29,13 @@ import pytest
 import vdf as real_vdf
 from launcher_fixtures import PE, fake_umu_run
 
-from deckinstall import runtime_manager, standalone, steam_vdf
-from deckinstall import runtime_manager as rm
-from deckinstall.cleanup import find_cleanup_candidates
-from deckinstall.fsutil import copy_or_move_dir_contents
-from deckinstall.launch_options import apply_launch_presets
-from deckinstall.scanner import detect_exe_kind, detect_steam_appid
-from deckinstall.standalone import (
+from home2play import runtime_manager, standalone, steam_vdf
+from home2play import runtime_manager as rm
+from home2play.cleanup import find_cleanup_candidates
+from home2play.fsutil import copy_or_move_dir_contents
+from home2play.launch_options import apply_launch_presets
+from home2play.scanner import detect_exe_kind, detect_steam_appid
+from home2play.standalone import (
     StandaloneGame,
     _resolve_proton_path,
     find_orphan_shader_caches,
@@ -43,7 +43,7 @@ from deckinstall.standalone import (
     remove_standalone_game,
     resolve_standalone_proton_fallback,
 )
-from deckinstall.steam_paths import SteamPaths
+from home2play.steam_paths import SteamPaths
 
 
 def _make_steam_paths(root: Path, user_id: str = "123456") -> SteamPaths:
@@ -328,7 +328,7 @@ class StandaloneAndVdfTests(unittest.TestCase):
                 cache = standalone.get_game_cache_dir(source)
                 cache.mkdir(parents=True)
                 (cache / "existing.cache").write_bytes(b"keep-cache")
-                from deckinstall import cleanup
+                from home2play import cleanup
 
                 stale = [
                     c for c in cleanup.find_cleanup_candidates(home_dir=root)
@@ -390,7 +390,7 @@ class StandaloneAndVdfTests(unittest.TestCase):
                 self.assertEqual(updated.winedlloverrides, "winmm=n,b")
                 self.assertEqual(updated.launch_options, "gamemoderun %command%")
                 self.assertEqual(updated.proton_name, "GE-Proton12-1")
-                from deckinstall import game_runner
+                from home2play import game_runner
 
                 _, run_env, _ = game_runner.build_run_plan(updated)
                 self.assertEqual(run_env["WINEDLLOVERRIDES"], "winmm=n,b")
@@ -604,7 +604,7 @@ class StandaloneAndVdfTests(unittest.TestCase):
                 self.assertEqual(game.exe_path.read_bytes(), PE)
                 self.assertFalse(exe.exists())
                 self.assertTrue(unrelated.is_file())
-                from deckinstall import game_runner
+                from home2play import game_runner
 
                 with fake_umu_run(root, 'echo "launched $1"\n'):
                     rc = game_runner.run_game(game.uid)
@@ -614,7 +614,7 @@ class StandaloneAndVdfTests(unittest.TestCase):
                 self.assertIn("exit code 0", run_log)
 
     def test_v090_gpu_profile_umu_gameid_winetricks_and_disk_space(self) -> None:
-        from deckinstall import extractor
+        from home2play import extractor
 
         # 1) resolve_umu_game_id
         self.assertEqual(standalone.resolve_umu_game_id(1293170), ("umu-1293170", "steam"))
@@ -722,7 +722,7 @@ def test_winetricks_runs_only_through_umu_run(tmp_path, monkeypatch) -> None:
 
 
 def test_launch_script_round_trips_quoted_arguments_and_merges_dll_overrides(tmp_path: Path) -> None:
-    from deckinstall import game_runner
+    from home2play import game_runner
 
     options = "DXVK_CONFIG='custom config' WINEDLLOVERRIDES='dxgi,d3d11=n,b' %command% 'some arg' ';'"
     game = standalone.StandaloneGame(
@@ -827,7 +827,7 @@ def test_game_runner_module_has_no_pyside6_import() -> None:
         [
             sys.executable,
             "-c",
-            "import sys; from deckinstall import game_runner; assert 'PySide6' not in sys.modules",
+            "import sys; from home2play import game_runner; assert 'PySide6' not in sys.modules",
         ],
         env=env,
         capture_output=True,
@@ -838,7 +838,7 @@ def test_game_runner_module_has_no_pyside6_import() -> None:
 
 
 def test_import_standalone_to_steam_drops_the_old_prime_variables(tmp_path: Path) -> None:
-    from deckinstall import steam_paths as sp
+    from home2play import steam_paths as sp
 
     gdir = tmp_path / "Games" / "G"
     pdir = tmp_path / "Prefixes" / "G"
@@ -886,7 +886,7 @@ def test_import_standalone_to_steam_drops_the_old_prime_variables(tmp_path: Path
 def test_list_standalone_games_does_not_reparse_library_json_per_game(tmp_path: Path) -> None:
     import json
 
-    from deckinstall import library as lib_mod
+    from home2play import library as lib_mod
 
     lib_root = tmp_path / "DeckInstall"
     games_dir = lib_root / "Games"
@@ -952,8 +952,8 @@ class TestStandaloneNewFeatures(unittest.TestCase):
             exe_path.write_bytes(b"MZ-exe")
 
             with (
-                patch("deckinstall.standalone.get_games_dir", return_value=games_dir),
-                patch("deckinstall.standalone.get_applications_dir", return_value=app_dir),
+                patch("home2play.standalone.get_games_dir", return_value=games_dir),
+                patch("home2play.standalone.get_applications_dir", return_value=app_dir),
             ):
                 game = install_standalone_game(
                     game_name="My Standalone",
@@ -979,7 +979,7 @@ class TestStandaloneNewFeatures(unittest.TestCase):
                 self.assertEqual([o.name for o in orphans], ["dead-game-cache"])
                 self.assertEqual(orphans[0].size_bytes, 6)
 
-                from deckinstall import cleanup
+                from home2play import cleanup
 
                 cands = [
                     c for c in cleanup.find_cleanup_candidates(home_dir=tmp_path)
@@ -1098,14 +1098,14 @@ class StandaloneDesktopWMClassTests(unittest.TestCase):
         exe_path.write_bytes(b"MZ")
 
         with (
-            patch("deckinstall.standalone.get_games_dir", return_value=games_dir),
-            patch("deckinstall.standalone.get_prefixes_dir", return_value=prefixes_dir),
-            patch("deckinstall.standalone.APPLICATIONS_DIR", apps_dir),
-            patch("deckinstall.standalone.get_desktop_dir", return_value=desktop_dir),
-            patch("deckinstall.scanner.detect_exe_kind", return_value="windows_pe"),
-            patch("deckinstall.standalone.resolve_game_icon", return_value=None),
-            patch("deckinstall.standalone.detect_steam_appid", return_value=steam_appid),
-            patch("deckinstall.standalone.check_disk_space", return_value=None),
+            patch("home2play.standalone.get_games_dir", return_value=games_dir),
+            patch("home2play.standalone.get_prefixes_dir", return_value=prefixes_dir),
+            patch("home2play.standalone.APPLICATIONS_DIR", apps_dir),
+            patch("home2play.standalone.get_desktop_dir", return_value=desktop_dir),
+            patch("home2play.scanner.detect_exe_kind", return_value="windows_pe"),
+            patch("home2play.standalone.resolve_game_icon", return_value=None),
+            patch("home2play.standalone.detect_steam_appid", return_value=steam_appid),
+            patch("home2play.standalone.check_disk_space", return_value=None),
         ):
             game = install_standalone_game(
                 game_name=app_name,
@@ -1203,8 +1203,8 @@ class TestStandaloneRegressions(unittest.TestCase):
 
             with (
                 mock.patch("pathlib.Path.home", return_value=fake_home),
-                mock.patch("deckinstall.standalone.get_games_dir", return_value=games_dir),
-                mock.patch("deckinstall.standalone.get_prefixes_dir", return_value=prefixes_dir),
+                mock.patch("home2play.standalone.get_games_dir", return_value=games_dir),
+                mock.patch("home2play.standalone.get_prefixes_dir", return_value=prefixes_dir),
             ):
                 with self.assertRaises(ValueError):
                     install_standalone_game("BadDesktop", desktop_exe, desktop_dir, keep_in_place=False)
@@ -1243,8 +1243,8 @@ class TestStandaloneRegressions(unittest.TestCase):
             )
 
             with (
-                mock.patch("deckinstall.standalone.APPLICATIONS_DIR", apps_dir),
-                mock.patch("deckinstall.standalone.get_desktop_dir", return_value=desktop_dir),
+                mock.patch("home2play.standalone.APPLICATIONS_DIR", apps_dir),
+                mock.patch("home2play.standalone.get_desktop_dir", return_value=desktop_dir),
             ):
                 remove_standalone_game(game, delete_files=False, delete_prefix=False)
 
@@ -1276,8 +1276,8 @@ class TestStandaloneRegressions(unittest.TestCase):
             )
 
             with (
-                mock.patch("deckinstall.runtime_manager.get_compat_tools_dir", return_value=compat),
-                mock.patch("deckinstall.standalone.find_steam_root", return_value=root),
+                mock.patch("home2play.runtime_manager.get_compat_tools_dir", return_value=compat),
+                mock.patch("home2play.standalone.find_steam_root", return_value=root),
             ):
                 self.assertEqual(resolve_standalone_proton_fallback(game), (None, None))
                 self.assertEqual(_resolve_proton_path(""), "UMU-Proton")
@@ -1286,8 +1286,8 @@ class TestStandaloneRegressions(unittest.TestCase):
                 self.assertEqual(resolve_standalone_proton_fallback(game), (umu, umu.name))
 
     def test_import_standalone_to_steam_passes_correct_resolve_icon_arg_order(self) -> None:
-        from deckinstall.standalone import StandaloneGame, import_standalone_to_steam
-        from deckinstall.steam_paths import SteamPaths
+        from home2play.standalone import StandaloneGame, import_standalone_to_steam
+        from home2play.steam_paths import SteamPaths
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1318,9 +1318,9 @@ class TestStandaloneRegressions(unittest.TestCase):
                 compatdata_dir=root / "compatdata",
             )
             with (
-                mock.patch("deckinstall.standalone.resolve_game_icon", return_value=None) as m_icon,
-                mock.patch("deckinstall.standalone.add_or_update_shortcut", return_value=999),
-                mock.patch("deckinstall.standalone.set_shortcut_proton"),
+                mock.patch("home2play.standalone.resolve_game_icon", return_value=None) as m_icon,
+                mock.patch("home2play.standalone.add_or_update_shortcut", return_value=999),
+                mock.patch("home2play.standalone.set_shortcut_proton"),
             ):
                 import_standalone_to_steam(paths, game)
             m_icon.assert_called_once_with(exe_path, game_dir, steam_appid=None)

@@ -14,14 +14,14 @@ import pytest
 from PySide6.QtCore import Qt, QThread
 from PySide6.QtWidgets import QApplication, QScrollArea
 
-from deckinstall import app_updater, fsutil, relocate, theme, ui, ui_flow_install, ui_flow_library, ui_flow_settings
-from deckinstall.i18n import tr
-from deckinstall.library import Library
-from deckinstall.standalone import StandaloneGame
-from deckinstall.ui_dialogs.remove_all_dialog import RemoveAllDialog
-from deckinstall.ui_dialogs.uninstall_dialog import UninstallDialog
-from deckinstall.ui_workers import StandaloneInstallWorker
-from deckinstall.uninstall import UninstallItem, UninstallPlan
+from home2play import app_updater, fsutil, relocate, theme, ui, ui_flow_install, ui_flow_library, ui_flow_settings
+from home2play.i18n import tr
+from home2play.library import Library
+from home2play.standalone import StandaloneGame
+from home2play.ui_dialogs.remove_all_dialog import RemoveAllDialog
+from home2play.ui_dialogs.uninstall_dialog import UninstallDialog
+from home2play.ui_workers import StandaloneInstallWorker
+from home2play.uninstall import UninstallItem, UninstallPlan
 
 
 def _app() -> QApplication:
@@ -197,11 +197,11 @@ def test_app_update_download_cancel_deletes_partial_tmp(tmp_path: Path, monkeypa
         current_version="1.0.0",
         latest_version="1.1.0",
         has_update=True,
-        download_url="https://github.com/murilogiatti/DeckInstall/releases/download/v1.1.0/DeckInstall-x86_64.AppImage",
+        download_url="https://github.com/murilogiatti/home2play/releases/download/v1.1.0/DeckInstall-x86_64.AppImage",
         asset_name="DeckInstall-x86_64.AppImage",
         expected_sha256="0" * 64,
         release_notes="",
-        html_url="https://github.com/murilogiatti/DeckInstall/releases/latest",
+        html_url="https://github.com/murilogiatti/home2play/releases/latest",
         is_appimage=True,
         appimage_path=target,
         can_self_update=True,
@@ -406,7 +406,7 @@ def test_quick_wins_ui_theme_dialogs_locales_and_3000_games() -> None:
                 assert win.status_label.text() == tr("status.ready")
 
             # 3. 3,000 games in _apply_shortcuts_data
-            from deckinstall.steam_vdf import ShortcutEntry
+            from home2play.steam_vdf import ShortcutEntry
 
             entries = [
                 ShortcutEntry(str(i), 2000000000 + i, f"Game {i}", f"/g/{i}/game.exe", f"/g/{i}", "", "")
@@ -467,7 +467,7 @@ def test_quick_wins_ui_theme_dialogs_locales_and_3000_games() -> None:
 
 
 def test_library_view_switch_and_shortcuts_focus() -> None:
-    from deckinstall import ui_library_grid
+    from home2play import ui_library_grid
 
     app = _app()
     with tempfile.TemporaryDirectory() as tmp:
@@ -506,8 +506,8 @@ def test_maint_uninstall_dialog_select_rows_and_cancel() -> None:
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QDialog, QTableWidget
 
-    from deckinstall import ui_maintenance
-    from deckinstall.runtime_uninstall import PROTON, RuntimeItem
+    from home2play import ui_maintenance
+    from home2play.runtime_uninstall import PROTON, RuntimeItem
 
     app = _app()
     with tempfile.TemporaryDirectory() as tmp:
@@ -530,7 +530,7 @@ def test_maint_uninstall_dialog_select_rows_and_cancel() -> None:
                         return
                 QTimer.singleShot(20, _inspect_and_close)
 
-            with mock.patch("deckinstall.runtime_uninstall.list_runtimes", return_value=items):
+            with mock.patch("home2play.runtime_uninstall.list_runtimes", return_value=items):
                 QTimer.singleShot(20, _inspect_and_close)
                 ui_maintenance.open_uninstall_runtimes_dialog(win)
                 assert ui._wait_for_workers(app, win, 5.0)
@@ -674,7 +674,7 @@ def test_proton_update_locks_library_and_ext_import_err_balances_busy() -> None:
             release.set()
 
             # 2. _external_import_saves failure restores busy scope cleanly
-            from deckinstall.launcher_scan import ExternalLauncherGame
+            from home2play.launcher_scan import ExternalLauncherGame
 
             ext_pfx = Path(tmp) / "ext_pfx"
             ext_pfx.mkdir()
@@ -717,8 +717,8 @@ def test_runtime_uninstall_cancel_keeps_dialog_open_with_remaining_selected() ->
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QDialog, QMessageBox, QPushButton, QTableWidget
 
-    from deckinstall import ui_maintenance
-    from deckinstall.runtime_uninstall import PROTON, RuntimeItem
+    from home2play import ui_maintenance
+    from home2play.runtime_uninstall import PROTON, RuntimeItem
 
     app = _app()
     with tempfile.TemporaryDirectory() as tmp:
@@ -758,8 +758,8 @@ def test_runtime_uninstall_cancel_keeps_dialog_open_with_remaining_selected() ->
                 QTimer.singleShot(20, _drive)
 
             with (
-                mock.patch("deckinstall.runtime_uninstall.list_runtimes", return_value=items),
-                mock.patch("deckinstall.runtime_uninstall.uninstall", side_effect=_uninstall_one),
+                mock.patch("home2play.runtime_uninstall.list_runtimes", return_value=items),
+                mock.patch("home2play.runtime_uninstall.uninstall", side_effect=_uninstall_one),
                 mock.patch.object(ui_maintenance, "ask_yes_no", return_value=True),
                 mock.patch.object(ui_maintenance, "offer_maintenance_review", return_value=False),
                 mock.patch.object(
@@ -838,7 +838,7 @@ def test_force_close_rechecks_workers_after_confirmation(tmp_path: Path, monkeyp
 
 
 def test_maintenance_delete_blocks_library_actions_while_scan_does_not(tmp_path: Path, monkeypatch) -> None:
-    from deckinstall import ui_maintenance
+    from home2play import ui_maintenance
 
     app = _app()
     win = _window(app, str(tmp_path))

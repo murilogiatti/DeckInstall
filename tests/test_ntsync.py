@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from deckinstall import doctor, system_changes
-from deckinstall import runtime_manager as runtime
-from deckinstall.launch_presets import apply_presets, parse_presets
-from deckinstall.remove_all import SYSTEM_CHANGES, execute, plan
-from deckinstall.standalone import _parse_launch_tokens
+from home2play import doctor, system_changes
+from home2play import runtime_manager as runtime
+from home2play.launch_presets import apply_presets, parse_presets
+from home2play.remove_all import SYSTEM_CHANGES, execute, plan
+from home2play.standalone import _parse_launch_tokens
 
 
 def test_ntsync_detection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

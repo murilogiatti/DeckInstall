@@ -11,9 +11,9 @@ from unittest import mock
 import pytest
 from launcher_fixtures import PE, fake_umu_run
 
-from deckinstall import cli, game_runner, standalone
-from deckinstall.launch_presets import apply_launch_presets
-from deckinstall.manifest import MANIFEST_V2
+from home2play import cli, game_runner, standalone
+from home2play.launch_presets import apply_launch_presets
+from home2play.manifest import MANIFEST_V2
 
 
 def _install(
@@ -112,7 +112,7 @@ def test_stub_appimage_quoting_fallback_and_missing_127(tmp_path: Path) -> None:
     appimage.chmod(0o755)
 
     script = tmp_path / "launch.sh"
-    with mock.patch("deckinstall.app_updater.get_running_appimage", return_value=appimage):
+    with mock.patch("home2play.app_updater.get_running_appimage", return_value=appimage):
         standalone._write_launch_script(
             script, tmp_path / "Game.exe", tmp_path / "pfx", "", "", "", uid="uid-123",
         )
@@ -166,12 +166,12 @@ def test_stub_appimage_quoting_fallback_and_missing_127(tmp_path: Path) -> None:
 
 def test_stub_non_appimage_uses_sys_executable(tmp_path: Path) -> None:
     script = tmp_path / "launch.sh"
-    with mock.patch("deckinstall.app_updater.get_running_appimage", return_value=None):
+    with mock.patch("home2play.app_updater.get_running_appimage", return_value=None):
         standalone._write_launch_script(
             script, tmp_path / "Game.exe", tmp_path / "pfx", "", "", "", uid="uid-xyz",
         )
     text = script.read_text(encoding="utf-8")
-    assert 'exec "$PY" -m deckinstall run uid-xyz "$@"' in text
+    assert 'exec "$PY" -m home2play run uid-xyz "$@"' in text
     assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
 
 
@@ -183,13 +183,13 @@ def test_cli_run_missing_uid_returns_2_without_importing_pyside6(
     assert exc.value.code == 2
     assert "nonexistent-uid-999" in capsys.readouterr().err
 
-    # Subprocess check: `python -m deckinstall run <missing>` exits 2 and never imports PySide6
+    # Subprocess check: `python -m home2play run <missing>` exits 2 and never imports PySide6
     src = str(Path(__file__).resolve().parent.parent / "src")
     proc = subprocess.run(
         [
             sys.executable,
             "-c",
-            "import sys; from deckinstall import cli\n"
+            "import sys; from home2play import cli\n"
             "try:\n"
             "    cli.run(['run', 'missing-uid'])\n"
             "except SystemExit as e:\n"
@@ -203,9 +203,9 @@ def test_cli_run_missing_uid_returns_2_without_importing_pyside6(
     )
     assert proc.returncode == 0, proc.stderr
 
-    # `python -m deckinstall run <missing>` via __main__.py
+    # `python -m home2play run <missing>` via __main__.py
     proc_mod = subprocess.run(
-        [sys.executable, "-m", "deckinstall", "run", "missing-uid"],
+        [sys.executable, "-m", "home2play", "run", "missing-uid"],
         env={**os.environ, "PYTHONPATH": src, "DECKINSTALL_LIBRARY_DIR": str(tmp_path / "DeckInstall")},
         capture_output=True,
         text=True,
@@ -229,7 +229,7 @@ def test_migration_and_repair_shortcuts_update_appimage_path(tmp_path: Path) -> 
     appimage_v1 = tmp_path / "DeckInstall-v1.AppImage"
     appimage_v1.write_text("#!/bin/sh\n", encoding="utf-8")
     appimage_v1.chmod(0o755)
-    with mock.patch("deckinstall.app_updater.get_running_appimage", return_value=appimage_v1):
+    with mock.patch("home2play.app_updater.get_running_appimage", return_value=appimage_v1):
         assert standalone.refresh_launcher_if_outdated(game) is True
     assert str(appimage_v1) in game.launch_script.read_text(encoding="utf-8")
     assert game.launch_script.with_name("launch.sh.prev").read_text(encoding="utf-8") == old_script
@@ -238,7 +238,7 @@ def test_migration_and_repair_shortcuts_update_appimage_path(tmp_path: Path) -> 
     appimage_v2 = tmp_path / "DeckInstall-v2.AppImage"
     appimage_v2.write_text("#!/bin/sh\n", encoding="utf-8")
     appimage_v2.chmod(0o755)
-    with mock.patch("deckinstall.app_updater.get_running_appimage", return_value=appimage_v2):
+    with mock.patch("home2play.app_updater.get_running_appimage", return_value=appimage_v2):
         standalone.refresh_integration_files(game)
     assert str(appimage_v2) in game.launch_script.read_text(encoding="utf-8")
     assert game.desktop_file is not None and str(game.launch_script) in game.desktop_file.read_text(encoding="utf-8")

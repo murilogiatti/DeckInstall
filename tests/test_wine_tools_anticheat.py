@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from unittest import mock
 
-from deckinstall import classify
-from deckinstall import runtime_manager as rm
+from home2play import classify
+from home2play import runtime_manager as rm
 
 
 def test_anticheat_found_by_folder_and_file(tmp_path: Path) -> None:

@@ -6,9 +6,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from deckinstall import app_updater, launch_presets
-from deckinstall import launch_presets as lp
-from deckinstall.launch_options import apply_launch_presets
+from home2play import app_updater, launch_presets
+from home2play import launch_presets as lp
+from home2play.launch_options import apply_launch_presets
 from tests import dialog_hosts
 
 FULL = (
@@ -61,8 +61,8 @@ def test_legacy_lsfg_tokens_are_left_alone() -> None:
 def test_install_form_has_one_presets_button_with_summary(tmp_path: Path) -> None:
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall import ui, ui_flow_install
-    from deckinstall.i18n import tr
+    from home2play import ui, ui_flow_install
+    from home2play.i18n import tr
 
     app = QApplication.instance() or QApplication([])
     with (
@@ -96,7 +96,7 @@ def test_install_form_has_one_presets_button_with_summary(tmp_path: Path) -> Non
 
 
 def test_toggle_presets_round_trip_and_keep_custom_values() -> None:
-    from deckinstall.launch_presets import TOGGLES, apply_presets, parse_presets
+    from home2play.launch_presets import TOGGLES, apply_presets, parse_presets
 
     every = {toggle.key: True for toggle in TOGGLES}
     opts = apply_presets("CUSTOM=1 %command% -dx11", every, winedlloverrides="")
@@ -111,8 +111,8 @@ def test_toggle_presets_round_trip_and_keep_custom_values() -> None:
 
 
 def test_presets_are_judged_for_the_game_gpu() -> None:
-    from deckinstall.hardware import Gpu, HardwareProfile
-    from deckinstall.launch_presets import HIDE, OFF, OK, availability, proton_kind
+    from home2play.hardware import Gpu, HardwareProfile
+    from home2play.launch_presets import HIDE, OFF, OK, availability, proton_kind
 
     vega = Gpu("amd", "amdgpu", "0000:06:00.0", "Vega", True, True, "gcn", 512)
     rtx = Gpu("nvidia", "nvidia", "0000:01:00.0", "RTX 3050", False, False, "rtx")
@@ -123,7 +123,7 @@ def test_presets_are_judged_for_the_game_gpu() -> None:
     assert availability("descriptor_heap", rtx, old_driver) == (OFF, "need_nvidia_595")
     assert availability("hide_nvidia_gpu", rtx, laptop) == (OK, "")
     assert availability("hide_nvidia_gpu", vega, laptop)[0] == HIDE
-    from deckinstall.launch_presets import FLAGS
+    from home2play.launch_presets import FLAGS
     for gone in ("nvapi", "no_esync", "hdr", "dlss_upgrade", "fsr4_upgrade", "wayland", "prefer_sdl"):
         assert gone not in FLAGS  # GE-Proton's and obsolete switches are gone for good
     deck = HardwareProfile("amd", "AMD Custom APU 0932", "Steam Deck", (vega,), "gamescope")
@@ -134,8 +134,8 @@ def test_presets_are_judged_for_the_game_gpu() -> None:
 
 
 def test_recommended_for_this_pc() -> None:
-    from deckinstall.hardware import Gpu
-    from deckinstall.launch_presets import recommended_upscaler
+    from home2play.hardware import Gpu
+    from home2play.launch_presets import recommended_upscaler
 
     rtx = Gpu("nvidia", "nvidia", "b", "RTX 3050", False, False, "rtx")
     deck_gpu = Gpu("amd", "amdgpu", "c", "Custom GPU 0405", True, True, "rdna2", 1024)
@@ -147,9 +147,9 @@ def test_presets_window_follows_the_gpu_the_game_runs_on() -> None:
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QToolButton, QWidget
 
-    from deckinstall.hardware import Gpu, HardwareProfile
-    from deckinstall.i18n import tr
-    from deckinstall.ui_dialogs import launch_presets_dialog as lpd
+    from home2play.hardware import Gpu, HardwareProfile
+    from home2play.i18n import tr
+    from home2play.ui_dialogs import launch_presets_dialog as lpd
 
     app = QApplication.instance() or QApplication([])
     vega = Gpu("amd", "amdgpu", "a", "Radeon Vega", True, True, "gcn", 512)
@@ -187,7 +187,7 @@ def test_presets_window_follows_the_gpu_the_game_runs_on() -> None:
 
 
 def test_dxvk_config_preserves_custom_entries_and_toggles() -> None:
-    from deckinstall.launch_presets import apply_presets, parse_presets
+    from home2play.launch_presets import apply_presets, parse_presets
 
     mine = "DXVK_CONFIG='dxgi.syncInterval=0' %command% -dx11"
     opts = apply_presets(mine, {}, winedlloverrides="", vendor_amd=True)
@@ -204,7 +204,7 @@ def test_dxvk_config_preserves_custom_entries_and_toggles() -> None:
 def test_load_last_launch_prefs_strips_removed_fps_and_gamemode() -> None:
     from types import SimpleNamespace
 
-    from deckinstall.ui import MainWindow
+    from home2play.ui import MainWindow
 
     saved = {
         "last_launch_opts/has_saved": True,
@@ -231,7 +231,7 @@ def test_launch_presets_exact_mangohud_preset_and_app_updater_closes_response(tm
     assert st3["mh_position"] == "top-left"
 
     fake_resp = mock.MagicMock()
-    fake_resp.json.return_value = {"tag_name": "v0.0.1", "assets": [], "body": "", "html_url": "https://github.com/murilogiatti/DeckInstall/releases"}
+    fake_resp.json.return_value = {"tag_name": "v0.0.1", "assets": [], "body": "", "html_url": "https://github.com/murilogiatti/home2play/releases"}
     with (
         mock.patch.object(app_updater, "_request_github_with_validated_redirects", return_value=fake_resp),
         mock.patch.object(app_updater, "get_running_appimage", return_value=None),
@@ -269,7 +269,7 @@ class TestLaunchPresetsRegressions(unittest.TestCase):
     def test_apply_launch_presets_keeps_lsfg_vk_before_command_and_preserves_winedlloverrides_when_none(
         self,
     ) -> None:
-        from deckinstall import launch_options
+        from home2play import launch_options
 
         res1 = launch_options.apply_launch_presets(
             "lsfg-vk --flag",

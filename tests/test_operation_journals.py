@@ -15,9 +15,9 @@ from unittest import mock
 import pytest
 from PySide6.QtWidgets import QApplication, QDialog, QPlainTextEdit, QPushButton, QWidget
 
-from deckinstall import cleanup, fsutil, i18n, library, operations, standalone, ui_maintenance
-from deckinstall.manifest import MANIFEST_V2
-from deckinstall.ui_cards import format_size_bytes
+from home2play import cleanup, fsutil, i18n, library, operations, standalone, ui_maintenance
+from home2play.manifest import MANIFEST_V2
+from home2play.ui_cards import format_size_bytes
 
 
 class PowerLoss(BaseException):
@@ -621,7 +621,7 @@ def test_recovery_skips_other_process_extracting_without_blocking(tmp_path: Path
     code = """
 import sys
 from pathlib import Path
-from deckinstall.operations import extraction_workspace
+from home2play.operations import extraction_workspace
 
 with extraction_workspace(Path(sys.argv[1]), ".deckinstall_stage_") as workspace:
     (workspace / "payload").write_text("active")

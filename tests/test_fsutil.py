@@ -11,9 +11,9 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import fsutil, library, standalone  # noqa: E402
-from deckinstall.fsutil import desktop_exec_quote, desktop_exec_tokens  # noqa: E402
-from deckinstall.steam_paths import read_library_paths, resolve_proton_dir  # noqa: E402
+from home2play import fsutil, library, standalone  # noqa: E402
+from home2play.fsutil import desktop_exec_quote, desktop_exec_tokens  # noqa: E402
+from home2play.steam_paths import read_library_paths, resolve_proton_dir  # noqa: E402
 
 
 def test_atomic_write_replaces_without_leftovers(tmp_path: Path) -> None:
@@ -246,7 +246,7 @@ def test_move_file_closes_temp_descriptor_when_source_open_fails(tmp_path: Path,
 
 
 def test_folder_key_follows_the_deepest_mount_and_survives_remount(tmp_path: Path) -> None:
-    from deckinstall.fsutil import folder_key
+    from home2play.fsutil import folder_key
 
     device = tmp_path / "device"
     device.touch()

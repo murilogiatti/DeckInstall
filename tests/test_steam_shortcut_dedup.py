@@ -14,7 +14,7 @@ from unittest import mock
 import pytest
 import vdf
 
-from deckinstall import (
+from home2play import (
     fsutil,
     game_root,
     launch_options,
@@ -25,14 +25,14 @@ from deckinstall import (
     steam_prefixes,
     steam_vdf,
 )
-from deckinstall import runtime_manager as rm
-from deckinstall import runtime_uninstall as ru
-from deckinstall.game_root import infer_game_root_from_exe
-from deckinstall.launch_options import _format_launch_token
-from deckinstall.steam_compat import bulk_migrate_compat_tool, orphan_shortcut_mappings
-from deckinstall.steam_paths import SteamPaths
-from deckinstall.steam_vdf import ShortcutEntry, compute_shortcut_appid, load_shortcuts, update_shortcut_paths
-from deckinstall.vdf_queue import QueuedVdfEdit, VdfEditQueue
+from home2play import runtime_manager as rm
+from home2play import runtime_uninstall as ru
+from home2play.game_root import infer_game_root_from_exe
+from home2play.launch_options import _format_launch_token
+from home2play.steam_compat import bulk_migrate_compat_tool, orphan_shortcut_mappings
+from home2play.steam_paths import SteamPaths
+from home2play.steam_vdf import ShortcutEntry, compute_shortcut_appid, load_shortcuts, update_shortcut_paths
+from home2play.vdf_queue import QueuedVdfEdit, VdfEditQueue
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 
@@ -225,7 +225,7 @@ def test_shortcut_appid_matches_known_values() -> None:
 
     Not computed with compute_shortcut_appid itself: the expected numbers are literals.
     """
-    from deckinstall.steam_vdf import compute_shortcut_appid
+    from home2play.steam_vdf import compute_shortcut_appid
 
     assert compute_shortcut_appid('"/x/Game.exe"', "Game") == (3957193948, -337773348)
     assert compute_shortcut_appid('"/home/deck/DeckInstall/Games/Game/launch.sh"', "My Game") == (
@@ -297,7 +297,7 @@ def test_legacy_shortcut_without_appid_does_not_touch_compatdata_zero(tmp_path: 
     new_exe = tmp_path / "DeckInstall" / "Games" / "Indie" / "game.exe"
     new_exe.parent.mkdir(parents=True)
     new_exe.write_bytes(b"MZ")
-    with mock.patch("deckinstall.steam_paths.find_default_proton_name", return_value="proton_11"):
+    with mock.patch("home2play.steam_paths.find_default_proton_name", return_value="proton_11"):
         new_appid = steam_vdf.add_or_update_shortcut(paths, "Indie", new_exe, enable_proton=False)
     assert new_appid >= 0x80000000
     assert (paths.compatdata_dir / "0" / "global.txt").read_text(encoding="utf-8") == "keep"
@@ -447,7 +447,7 @@ class TestSteamVdfRegressions(unittest.TestCase):
                 self.assertEqual(shlex.split(formatted), [tok])
 
     def test_steam_vdf_hardening_shortcuts_config_sd_card_and_quotes(self) -> None:
-        from deckinstall import game_root, launch_options, steam_compat, steam_vdf
+        from home2play import game_root, launch_options, steam_compat, steam_vdf
 
         self.assertEqual(launch_options._format_launch_token('--opt="a b"'), '--opt="a b"')
         self.assertEqual(launch_options._format_launch_token('FOO="bar\\"baz"'), 'FOO="bar\\"baz"')
@@ -476,7 +476,7 @@ class TestSteamVdfRegressions(unittest.TestCase):
             game_root.infer_game_root_from_exe(Path("/run/media/deck/SDCard/Game.exe"))
 
     def test_file_lock_rejects_symlinked_lockfile(self) -> None:
-        from deckinstall import steam_vdf
+        from home2play import steam_vdf
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

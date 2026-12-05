@@ -10,8 +10,8 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import library, standalone
-from deckinstall.manifest import MANIFEST_V2
+from home2play import library, standalone
+from home2play.manifest import MANIFEST_V2
 
 
 @pytest.fixture
@@ -154,7 +154,7 @@ def test_install_tab_lists_libraries_disks_and_absent_games(tmp_path: Path, medi
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall import ui, ui_flow_install
+    from home2play import ui, ui_flow_install
 
     lib = library.ensure_library(media / "SD" / "DeckInstall", label="SD")
     src = _source_game(tmp_path)

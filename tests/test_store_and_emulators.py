@@ -10,8 +10,8 @@ from unittest import mock
 import pytest
 from launcher_fixtures import run_plan_text
 
-from deckinstall import runtime_manager, scanner, standalone
-from deckinstall.manifest import MANIFEST_V2
+from home2play import runtime_manager, scanner, standalone
+from home2play.manifest import MANIFEST_V2
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 CSV = (

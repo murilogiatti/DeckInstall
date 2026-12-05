@@ -9,7 +9,7 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import extractor
+from home2play import extractor
 
 INNO = b"MZ" + b"\x00" * 64 + b"Inno Setup Setup Data (6.2.0)" + b"\x00" * 64
 

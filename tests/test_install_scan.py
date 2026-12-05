@@ -10,9 +10,9 @@ from conftest import pe_exe_bytes
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QDialog, QPushButton
 
-from deckinstall import scanner, ui
-from deckinstall.i18n import tr
-from deckinstall.ui_dialogs import configure_game_dialog
+from home2play import scanner, ui
+from home2play.i18n import tr
+from home2play.ui_dialogs import configure_game_dialog
 
 
 @pytest.fixture

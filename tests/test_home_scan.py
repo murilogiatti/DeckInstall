@@ -8,7 +8,7 @@ from unittest import mock
 
 from conftest import pe_exe_bytes
 
-from deckinstall import scanner
+from home2play import scanner
 
 
 def _exe(path: Path) -> None:
@@ -139,7 +139,7 @@ def _pe(path, subsystem: int = 2) -> None:
 def test_only_games_are_listed_other_programs_flagged(tmp_path, monkeypatch) -> None:
     """Window programs that draw (DirectX/Vulkan/OpenGL or a known engine) are games; terminal
     programs, programs that draw nothing and folders of loose .exe files are not."""
-    from deckinstall import scanner
+    from home2play import scanner
 
     tech = {"Game.exe": ("DirectX 11", "Other"), "Novel.exe": ("-", "Ren'Py 8")}
     monkeypatch.setattr(scanner, "detect_game_tech", lambda exe, _root, **_limits: tech.get(exe.name, ("-", "Other")))
@@ -170,7 +170,7 @@ def test_only_games_are_listed_other_programs_flagged(tmp_path, monkeypatch) -> 
 
 def test_java_programs_are_not_games_but_lwjgl_games_are(tmp_path) -> None:
     """A program bundled with its own JRE (e.g. a tax return program) is not a game; LWJGL games still are."""
-    from deckinstall import scanner
+    from home2play import scanner
 
     tax = tmp_path / "TaxTool"
     _pe(tax / "TaxTool.exe")
@@ -193,7 +193,7 @@ def test_java_game_with_its_library_inside_a_jar_is_a_game(tmp_path) -> None:
     """libGDX/LWJGL games bundled with packr keep the library inside their jar."""
     import zipfile
 
-    from deckinstall import scanner
+    from home2play import scanner
 
     game = tmp_path / "CardGame"
     _pe(game / "CardGame.exe")

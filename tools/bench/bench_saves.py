@@ -76,7 +76,7 @@ if phase == "make":
         (sub / f"chunk{j}.dat").write_bytes((f"slot {j} ".encode() * (per // 8 + 1))[:per])
     out["files"] = tree_digest(d)[1:]
 elif phase == "push":
-    from deckinstall import save_sync
+    from home2play import save_sync
 
     folder.mkdir(parents=True, exist_ok=True)
     try:
@@ -86,7 +86,7 @@ elif phase == "push":
     except Exception as exc:
         out["result"] = f"{type(exc).__name__}: {str(exc)[:160]}"
 elif phase == "pull":
-    from deckinstall import save_sync
+    from home2play import save_sync
 
     try:
         n, _snap = save_sync.pull_game_saves(GAME, prefix_b, folder)
@@ -96,7 +96,7 @@ elif phase == "pull":
     except Exception as exc:
         out["result"] = f"{type(exc).__name__}: {str(exc)[:160]}"
 elif phase == "lan":
-    from deckinstall import lan_sync
+    from home2play import lan_sync
 
     dest = case / "lan_dest"
     dest.mkdir(parents=True, exist_ok=True)

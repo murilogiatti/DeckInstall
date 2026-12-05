@@ -8,8 +8,8 @@ from unittest import mock
 
 from PySide6.QtWidgets import QApplication
 
-from deckinstall import ui, ui_flow_install, ui_workers_library
-from deckinstall.vdf_queue import QueuedVdfEdit
+from home2play import ui, ui_flow_install, ui_workers_library
+from home2play.vdf_queue import QueuedVdfEdit
 
 
 def _window(app: QApplication) -> ui.MainWindow:
@@ -145,7 +145,7 @@ def test_busy_counter_needs_every_end() -> None:
 
 
 def test_saved_queue_reloads_on_start_and_applies_when_steam_is_closed() -> None:
-    from deckinstall import vdf_queue
+    from home2play import vdf_queue
 
     vdf_queue.VdfEditQueue(vdf_queue.default_queue_file()).enqueue(_edit())  # saved in Gaming Mode last time
     app = QApplication.instance() or QApplication([])
@@ -188,7 +188,7 @@ def test_gaming_mode_queues_and_hides_apply_now() -> None:
             assert not win.vdf_queue_banner.isHidden()
             assert win.btn_vdf_apply.isHidden()
             assert "Modo Jogo" in win.lbl_vdf_queue.text() or "Gaming Mode" in win.lbl_vdf_queue.text()
-        from deckinstall import vdf_queue
+        from home2play import vdf_queue
 
         assert vdf_queue.VdfEditQueue(vdf_queue.default_queue_file()).pending_count() == 1  # persisted
         with mock.patch.object(ui, "is_gamescope_session", return_value=False):
@@ -269,7 +269,7 @@ def test_update_with_pending_edits_offers_apply_update_or_cancel() -> None:
 
 
 def test_enqueue_that_cannot_be_saved_warns_and_is_not_pending(tmp_path: Path) -> None:
-    from deckinstall.vdf_queue import VdfEditQueue, VdfQueueSaveError
+    from home2play.vdf_queue import VdfEditQueue, VdfQueueSaveError
 
     app = QApplication.instance() or QApplication([])
     win = _window(app)
@@ -290,7 +290,7 @@ def test_enqueue_that_cannot_be_saved_warns_and_is_not_pending(tmp_path: Path) -
 
 
 def test_bad_queue_file_is_reported_once(tmp_path: Path) -> None:
-    from deckinstall.vdf_queue import VdfEditQueue
+    from home2play.vdf_queue import VdfEditQueue
 
     store = tmp_path / "vdf_queue.json"
     store.write_text('{"version": 1, "edits": {"bad": 1}}', encoding="utf-8")

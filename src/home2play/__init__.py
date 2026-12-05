@@ -1,4 +1,4 @@
 """DeckInstall package."""
 
 __version__ = "0.51.0"
-__app_name__ = "DeckInstall"
+__app_name__ = "home2play"

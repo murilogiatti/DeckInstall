@@ -9,10 +9,10 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import ludusavi as lds
-from deckinstall import save_sync, save_sync_repo, steam_paths
-from deckinstall.i18n import tr
-from deckinstall.ui_dialogs import save_sync_dialog as ssd
+from home2play import ludusavi as lds
+from home2play import save_sync, save_sync_repo, steam_paths
+from home2play.i18n import tr
+from home2play.ui_dialogs import save_sync_dialog as ssd
 
 ALLOWED = ".local/share/Game/save.dat"
 BLOCKED = (

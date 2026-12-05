@@ -1,4 +1,4 @@
-"""Tests for deckinstall.vdf_queue."""
+"""Tests for home2play.vdf_queue."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ from unittest.mock import patch
 import pytest
 import vdf
 
-from deckinstall import steam_compat, steam_vdf, vdf_queue
-from deckinstall.steam_paths import SteamPaths
-from deckinstall.vdf_queue import QueuedVdfEdit, VdfEditQueue
+from home2play import steam_compat, steam_vdf, vdf_queue
+from home2play.steam_paths import SteamPaths
+from home2play.vdf_queue import QueuedVdfEdit, VdfEditQueue
 
 
 def _make_paths(tmp_path: Path) -> SteamPaths:
@@ -165,15 +165,15 @@ def test_apply_all_uses_single_lock_and_mocked_writers(tmp_path: Path) -> None:
         yield
 
     with (
-        patch("deckinstall.vdf_queue._steam_transaction_lock", side_effect=fake_lock),
-        patch("deckinstall.vdf_queue._backup_file", side_effect=lambda p: backups.append(p)),
-        patch("deckinstall.vdf_queue.set_shortcut_proton") as mock_set_proton,
+        patch("home2play.vdf_queue._steam_transaction_lock", side_effect=fake_lock),
+        patch("home2play.vdf_queue._backup_file", side_effect=lambda p: backups.append(p)),
+        patch("home2play.vdf_queue.set_shortcut_proton") as mock_set_proton,
         patch(
-            "deckinstall.vdf_queue.update_shortcut_launch_options", return_value=True
+            "home2play.vdf_queue.update_shortcut_launch_options", return_value=True
         ) as mock_update_launch,
-        patch("deckinstall.vdf_queue.bulk_migrate_compat_tool") as mock_bulk_migrate,
-        patch("deckinstall.vdf_queue.remove_orphan_shortcut_mappings") as mock_remove_compat,
-        patch("deckinstall.vdf_queue.remove_shortcut", return_value=True) as mock_remove_shortcut,
+        patch("home2play.vdf_queue.bulk_migrate_compat_tool") as mock_bulk_migrate,
+        patch("home2play.vdf_queue.remove_orphan_shortcut_mappings") as mock_remove_compat,
+        patch("home2play.vdf_queue.remove_shortcut", return_value=True) as mock_remove_shortcut,
     ):
         result = queue.apply_all(paths)
 
@@ -218,10 +218,10 @@ def test_apply_all_retains_failed_edits(tmp_path: Path) -> None:
         yield
 
     with (
-        patch("deckinstall.vdf_queue._steam_transaction_lock", side_effect=fake_lock),
-        patch("deckinstall.vdf_queue._backup_file"),
-        patch("deckinstall.vdf_queue.set_shortcut_proton"),
-        patch("deckinstall.vdf_queue.remove_shortcut", return_value=False),
+        patch("home2play.vdf_queue._steam_transaction_lock", side_effect=fake_lock),
+        patch("home2play.vdf_queue._backup_file"),
+        patch("home2play.vdf_queue.set_shortcut_proton"),
+        patch("home2play.vdf_queue.remove_shortcut", return_value=False),
     ):
         result = queue.apply_all(paths)
 
@@ -283,9 +283,9 @@ def test_apply_all_saves_only_failed_edits(tmp_path: Path) -> None:
         return appid == 1
 
     with (
-        patch("deckinstall.vdf_queue._steam_transaction_lock", _lock),
-        patch("deckinstall.vdf_queue._backup_file"),
-        patch("deckinstall.vdf_queue.update_shortcut_launch_options", _update),
+        patch("home2play.vdf_queue._steam_transaction_lock", _lock),
+        patch("home2play.vdf_queue._backup_file"),
+        patch("home2play.vdf_queue.update_shortcut_launch_options", _update),
     ):
         result = queue.apply_all(paths)
     assert result.applied == 1 and len(result.errors) == 1

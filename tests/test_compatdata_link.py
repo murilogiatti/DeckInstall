@@ -13,11 +13,11 @@ from unittest.mock import patch
 
 import pytest
 
-from deckinstall import save_sync, sdcard_compat, standalone, steam_prefixes, steam_vdf
-from deckinstall.cleanup import find_cleanup_candidates
-from deckinstall.manifest import MANIFEST_V2
-from deckinstall.sdcard_compat import migrate_compatdata_to_microsd, restore_compatdata_from_microsd
-from deckinstall.steam_paths import SteamPaths
+from home2play import save_sync, sdcard_compat, standalone, steam_prefixes, steam_vdf
+from home2play.cleanup import find_cleanup_candidates
+from home2play.manifest import MANIFEST_V2
+from home2play.sdcard_compat import migrate_compatdata_to_microsd, restore_compatdata_from_microsd
+from home2play.steam_paths import SteamPaths
 
 APPID = 3000000001
 
@@ -147,7 +147,7 @@ def test_restore_and_sync_work_with_pfx_dot_and_compatdata_symlink(tmp_path: Pat
     zpath = tmp_path / "saves-old.zip"
     with zipfile.ZipFile(zpath, "w") as zf:
         zf.writestr("3100000001/users/steamuser/Documents/save.dat", b"BEFORE")
-    with mock.patch("deckinstall.steam_prefixes.load_shortcuts", return_value=[entry]):
+    with mock.patch("home2play.steam_prefixes.load_shortcuts", return_value=[entry]):
         assert steam_prefixes.save_backup_matches_installed_games(paths, zpath)
         save_file.write_bytes(b"CHANGED")
         assert not steam_prefixes.save_backup_matches_installed_games(paths, zpath)
@@ -199,7 +199,7 @@ class TestCompatdataLinkNewFeatures(unittest.TestCase):
             microsd_compat = tmp_path / "microsd" / "compatdata"
             microsd_compat.mkdir(parents=True)
 
-            with patch("deckinstall.sdcard_compat._is_path_on_mounted_volume", return_value=True):
+            with patch("home2play.sdcard_compat._is_path_on_mounted_volume", return_value=True):
                 migrated = migrate_compatdata_to_microsd(
                     paths, appid, microsd_compat, verify_mounted=True
                 )

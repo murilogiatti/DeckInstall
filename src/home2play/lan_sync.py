@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 DEFAULT_PORT = 47842
 TRUSTED_PEERS_VERSION = 2
-PROTO_VERSION = "deckinstall-sync-v4"
+PROTO_VERSION = "home2play-sync-v4"
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 PEER_ID_RE = re.compile(r"^[a-f0-9]{16,64}$")
 CERT_FP_RE = re.compile(r"^[a-f0-9]{64}$")
@@ -1047,7 +1047,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
         return hashlib.sha256(cert).hexdigest() if cert else ""
 
     def _check_protocol(self) -> bool:
-        if self.headers.get("X-DeckInstall-Protocol") != PROTO_VERSION:
+        if self.headers.get("X-home2play-Protocol") != PROTO_VERSION:
             self.send_error(426)
             return False
         return True
@@ -1412,7 +1412,7 @@ class LanSyncServer:
         running_slugs: Callable[[], Sequence[str]] | None = None,
     ) -> None:
         self.repo_root = repo_root
-        self.device_name = (device_name or socket.gethostname())[:64] or "DeckInstall"
+        self.device_name = (device_name or socket.gethostname())[:64] or "home2play"
         self.trusted_path = trusted_path
         self.running_slugs = running_slugs
         self.device_id = get_self_device_id(trusted_path)
@@ -1538,7 +1538,7 @@ def _https_response(
         if expected_fp is not None and not hmac.compare_digest(peer_fp, expected_fp):
             raise LanSyncError(tr("lan_sync.err.tls_fp_mismatch"))
         tls_ver = sock.version() or ""
-        headers = {"X-DeckInstall-Protocol": PROTO_VERSION}
+        headers = {"X-home2play-Protocol": PROTO_VERSION}
         if peer_id:
             headers["X-Peer-Id"] = peer_id
         send_body = body if method in ("PUT", "POST") and upload is None else None

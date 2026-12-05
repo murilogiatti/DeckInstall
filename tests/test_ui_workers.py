@@ -1,4 +1,4 @@
-"""Tests for deckinstall.ui_workers."""
+"""Tests for home2play.ui_workers."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import library, proton_policy, standalone, ui_workers, ui_workers_maint
-from deckinstall import runtime_manager as rm
+from home2play import library, proton_policy, standalone, ui_workers, ui_workers_maint
+from home2play import runtime_manager as rm
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
 

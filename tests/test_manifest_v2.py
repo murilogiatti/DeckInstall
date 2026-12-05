@@ -11,15 +11,15 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import artwork, library, manifest, standalone, steam_paths
-from deckinstall.cleanup import find_cleanup_candidates
-from deckinstall.manifest import (
+from home2play import artwork, library, manifest, standalone, steam_paths
+from home2play.cleanup import find_cleanup_candidates
+from home2play.manifest import (
     MANIFEST_V2,
     decode_path,
     encode_path,
     read_manifest_fields,
 )
-from deckinstall.steam_paths import SteamPaths
+from home2play.steam_paths import SteamPaths
 
 
 @contextmanager

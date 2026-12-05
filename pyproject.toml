@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "deckinstall"
+name = "home2play"
 dynamic = ["version"]
 description = "Install, run and maintain games on desktop Linux and SteamOS: Steam or standalone mode, saves, runtimes and cleanup"
 readme = "README.md"
@@ -25,21 +25,21 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/murilogiatti/DeckInstall"
-Repository = "https://github.com/murilogiatti/DeckInstall"
-Issues = "https://github.com/murilogiatti/DeckInstall/issues"
+Homepage = "https://github.com/murilogiatti/home2play"
+Repository = "https://github.com/murilogiatti/home2play"
+Issues = "https://github.com/murilogiatti/home2play/issues"
 
 [project.scripts]
-deckinstall = "deckinstall.cli:run"
+home2play = "home2play.cli:run"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.dynamic]
-version = {attr = "deckinstall.__version__"}
+version = {attr = "home2play.__version__"}
 
 [tool.setuptools.package-data]
-deckinstall = ["locales/*.json", "locales/qt/*.qm", "assets/icon.png"]
+home2play = ["locales/*.json", "locales/qt/*.qm", "assets/icon.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

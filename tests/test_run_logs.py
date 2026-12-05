@@ -11,9 +11,9 @@ from unittest import mock
 import pytest
 from launcher_fixtures import PE, fake_umu_run
 
-from deckinstall import game_runner, standalone
-from deckinstall.i18n import tr
-from deckinstall.manifest import MANIFEST_V2, decode_path
+from home2play import game_runner, standalone
+from home2play.i18n import tr
+from home2play.manifest import MANIFEST_V2, decode_path
 
 
 def _install(
@@ -33,7 +33,7 @@ def _install(
 def test_windows_runs_are_logged_rotated_and_recorded(tmp_path: Path) -> None:
     game = _install(tmp_path, "Windows Game", 'echo "hello from $1"\necho oops >&2\nexit 3\n')
     script = game.launch_script.read_text(encoding="utf-8")
-    assert f"exec \"$PY\" -m deckinstall run {game.uid}" in script or f"exec \"$BIN\" run {game.uid}" in script
+    assert f"exec \"$PY\" -m home2play run {game.uid}" in script or f"exec \"$BIN\" run {game.uid}" in script
 
     with fake_umu_run(tmp_path, 'echo "hello from $1"\necho oops >&2\nexit 3\n'):
         for _ in range(7):
@@ -141,7 +141,7 @@ def test_launcher_runs_when_log_chmod_fails(tmp_path: Path, monkeypatch, failing
 
 
 def test_legacy_hooks_survive_rewrites_and_worker_notifies_once(tmp_path: Path) -> None:
-    from deckinstall.ui_workers_library import ShortcutsRefreshWorker
+    from home2play.ui_workers_library import ShortcutsRefreshWorker
 
     game = _install(tmp_path, "Legacy Hooks")
     manifest = game.game_dir / MANIFEST_V2

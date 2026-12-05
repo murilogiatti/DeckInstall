@@ -12,7 +12,7 @@ from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
-from deckinstall import theme, ui, ui_flow_install
+from home2play import theme, ui, ui_flow_install
 
 
 def _window(app: QApplication, tmp: str) -> ui.MainWindow:

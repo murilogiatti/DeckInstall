@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from deckinstall.fsutil import prune_empty_parents
+from home2play.fsutil import prune_empty_parents
 
 
 def test_prunes_empty_wrapper_but_keeps_root_and_siblings(tmp_path: Path) -> None:

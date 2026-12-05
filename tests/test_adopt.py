@@ -17,9 +17,9 @@ import pytest
 import vdf
 from conftest import pe_exe_bytes
 
-from deckinstall import adopt, launcher_scan, library, operations, standalone, steam_vdf
-from deckinstall.manifest import MANIFEST_V2, find_manifest
-from deckinstall.steam_paths import SteamPaths
+from home2play import adopt, launcher_scan, library, operations, standalone, steam_vdf
+from home2play.manifest import MANIFEST_V2, find_manifest
+from home2play.steam_paths import SteamPaths
 
 EXE = pe_exe_bytes(extra=b"\0" * 64)
 
@@ -501,7 +501,7 @@ def test_loose_folder_and_exfat_library(home: Path, monkeypatch: pytest.MonkeyPa
 
 
 def test_game_shipped_launch_sh_is_kept_and_restored_on_uninstall(home: Path) -> None:
-    from deckinstall import uninstall
+    from home2play import uninstall
 
     c, exe, _pfx = _heroic_candidate(home)
     own = b"#!/bin/sh\n# the game's own launcher\n./game.exe \"$@\"\n"

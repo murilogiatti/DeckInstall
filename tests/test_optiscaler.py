@@ -21,9 +21,9 @@ except ModuleNotFoundError:
 
 from unittest.mock import patch
 
-from deckinstall.extractor import extract_archive_to_dir
-from deckinstall.launch_options import apply_launch_presets, merge_winedlloverride, remove_winedlloverride
-from deckinstall.optiscaler import (
+from home2play.extractor import extract_archive_to_dir
+from home2play.launch_options import apply_launch_presets, merge_winedlloverride, remove_winedlloverride
+from home2play.optiscaler import (
     OPTISCALER_MANIFEST,
     OptiScalerConflictError,
     inspect_optiscaler_state,
@@ -31,7 +31,7 @@ from deckinstall.optiscaler import (
     patch_optiscaler_ini,
     uninstall_optiscaler_for_game,
 )
-from deckinstall.standalone import StandaloneGame, remove_standalone_game
+from home2play.standalone import StandaloneGame, remove_standalone_game
 
 
 def _make_fake_pe(path: Path) -> None:
@@ -308,8 +308,8 @@ class LaunchPresetsAndStandaloneGuardTests(unittest.TestCase):
                 desktop_file=desktop_file,
             )
             with (
-                patch("deckinstall.standalone.get_games_dir", return_value=protected_games_dir),
-                patch("deckinstall.standalone.APPLICATIONS_DIR", apps_dir),
+                patch("home2play.standalone.get_games_dir", return_value=protected_games_dir),
+                patch("home2play.standalone.APPLICATIONS_DIR", apps_dir),
             ):
                 remove_standalone_game(game, delete_files=True, delete_prefix=False)
 

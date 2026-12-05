@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from deckinstall.ui_cards import _is_wine_game_running
+from home2play.ui_cards import _is_wine_game_running
 
 
 def _fake_proc(root: Path, pid: int, argv: list[str], environ: str = "") -> None:

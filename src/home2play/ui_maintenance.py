@@ -244,7 +244,7 @@ def refresh_maintenance_health(win: MainWindow) -> None:
         )
         win.lbl_maint_disk.setVisible(True)
 
-    ui_mod = sys.modules.get("deckinstall.ui")
+    ui_mod = sys.modules.get("home2play.ui")
     find_steam_fn = getattr(ui_mod, "find_steam_root", None) if ui_mod is not None else None
     worker = MaintHealthWorker(
         req_id,

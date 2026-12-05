@@ -14,8 +14,8 @@ import pytest
 from PySide6.QtCore import QEventLoop, QObject, QTimer
 from PySide6.QtWidgets import QApplication
 
-from deckinstall import play_monitor
-from deckinstall import play_monitor as pm
+from home2play import play_monitor
+from home2play import play_monitor as pm
 
 
 @pytest.fixture(autouse=True)
@@ -181,9 +181,9 @@ def test_play_button_follows_selected_game_state(tmp_path: Path) -> None:
 
     from PySide6.QtCore import QSettings
 
-    from deckinstall import ui
-    from deckinstall.i18n import tr
-    from deckinstall.standalone import StandaloneGame
+    from home2play import ui
+    from home2play.i18n import tr
+    from home2play.standalone import StandaloneGame
 
     app = QApplication.instance() or QApplication([])
     with (
@@ -366,8 +366,8 @@ def test_low_memory_names_a_ram_tmp_only_when_it_helps() -> None:
 def test_play_asks_before_starting_with_low_memory() -> None:
     from PySide6.QtWidgets import QMessageBox
 
-    from deckinstall import ui, ui_flow_library
-    from deckinstall.i18n import tr
+    from home2play import ui, ui_flow_library
+    from home2play.i18n import tr
 
     QApplication.instance() or QApplication([])
     gib = 1024**3

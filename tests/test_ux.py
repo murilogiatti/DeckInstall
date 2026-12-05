@@ -10,8 +10,8 @@ from unittest import mock
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
-from deckinstall import theme, ui, ui_flow_install
-from deckinstall.i18n import LOCALES_DIR
+from home2play import theme, ui, ui_flow_install
+from home2play.i18n import LOCALES_DIR
 
 
 def _app() -> QApplication:
@@ -54,7 +54,7 @@ def test_library_empty_state_only_after_the_first_load() -> None:
 
 
 def test_runtime_cards_say_checking_before_the_health_check() -> None:
-    from deckinstall.i18n import tr
+    from home2play.i18n import tr
 
     app = _app()
     with tempfile.TemporaryDirectory() as tmp:
@@ -103,7 +103,7 @@ def test_reload_buttons_do_not_say_update_in_portuguese() -> None:
 
 
 def test_ui_scale_choice_resolution() -> None:
-    from deckinstall.ui_scale import resolve_scale
+    from home2play.ui_scale import resolve_scale
 
     assert resolve_scale("auto", gaming_mode=True, env={}) == "1.25"
     assert resolve_scale("auto", gaming_mode=False, env={}) is None
@@ -114,7 +114,7 @@ def test_ui_scale_choice_resolution() -> None:
 
 
 def test_ui_scale_env_is_set_only_around_the_qapplication() -> None:
-    from deckinstall.ui_scale import clear_scale_env, set_scale_env
+    from home2play.ui_scale import clear_scale_env, set_scale_env
 
     env: dict[str, str] = {}
     assert set_scale_env("1.25", env) and env == {"QT_SCALE_FACTOR": "1.25"}
@@ -195,7 +195,7 @@ def test_notify_uses_the_bar_and_a_box_only_over_our_open_dialog() -> None:
 
 
 def test_message_bar_actions_and_keys() -> None:
-    from deckinstall.ui_cards import MessageBar
+    from home2play.ui_cards import MessageBar
 
     _app()
     bar = MessageBar()
@@ -232,7 +232,7 @@ def test_library_cover_grid_mirrors_the_table(tmp_path: Path) -> None:
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QTableWidgetItem
 
-    from deckinstall import ui_library_grid
+    from home2play import ui_library_grid
 
     app = _app()
     grid_dir = tmp_path / "grid"
@@ -272,7 +272,7 @@ def test_library_cover_grid_mirrors_the_table(tmp_path: Path) -> None:
 
 
 def test_cover_tile_without_art_shows_initials() -> None:
-    from deckinstall import ui_library_grid
+    from home2play import ui_library_grid
 
     _app()
     pix = ui_library_grid._cover_pixmap(None, "★ Hollow Knight")
@@ -280,7 +280,7 @@ def test_cover_tile_without_art_shows_initials() -> None:
 
 
 def test_welcome_only_on_a_first_start(monkeypatch) -> None:
-    from deckinstall import ui_system
+    from home2play import ui_system
 
     app = _app()
     monkeypatch.delenv("DECKINSTALL_NO_WELCOME")
@@ -301,8 +301,8 @@ def test_welcome_only_on_a_first_start(monkeypatch) -> None:
 
 
 def test_closing_stops_the_game_scan_instead_of_waiting(tmp_path: Path) -> None:
-    from deckinstall import scanner
-    from deckinstall.ui_workers import ScanWorker
+    from home2play import scanner
+    from home2play.ui_workers import ScanWorker
 
     for i in range(3):
         game = tmp_path / "Games" / f"Game{i}"
@@ -321,7 +321,7 @@ def test_close_hides_at_once_when_only_read_only_work_runs() -> None:
 
     from PySide6.QtCore import QThread
 
-    from deckinstall.i18n import tr
+    from home2play.i18n import tr
 
     class _Busy(QThread):
         def __init__(self, read_only: bool) -> None:
@@ -433,8 +433,8 @@ def test_dialogs_use_theme_colors_not_fixed_ones() -> None:
 def test_install_remembers_the_last_choices() -> None:
     from PySide6.QtWidgets import QCheckBox
 
-    from deckinstall.launch_presets import parse_presets
-    from deckinstall.modes import STANDALONE
+    from home2play.launch_presets import parse_presets
+    from home2play.modes import STANDALONE
 
     app = _app()
     with tempfile.TemporaryDirectory() as tmp:
@@ -464,8 +464,8 @@ def test_install_remembers_the_last_choices() -> None:
 def test_updates_and_components_use_technical_names_and_stacked_status() -> None:
     from PySide6.QtWidgets import QVBoxLayout
 
-    from deckinstall import ui_updates
-    from deckinstall.i18n import tr
+    from home2play import ui_updates
+    from home2play.i18n import tr
 
     assert ui_updates._label("umu") == "umu-run"
     assert ui_updates._label("umu_proton") == "UMU-Proton"
@@ -489,7 +489,7 @@ def test_updates_and_components_use_technical_names_and_stacked_status() -> None
 def test_library_list_columns_fit_contents_without_truncation() -> None:
     from PySide6.QtWidgets import QHeaderView, QTableWidgetItem
 
-    from deckinstall.ui_pages import fit_library_columns
+    from home2play.ui_pages import fit_library_columns
 
     app = _app()
     with tempfile.TemporaryDirectory() as tmp:

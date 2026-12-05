@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import steamgriddb as sg
+from home2play import steamgriddb as sg
 
 
 class _Resp:

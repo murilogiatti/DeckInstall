@@ -7,8 +7,8 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from deckinstall import save_sources, save_sync
-from deckinstall.steam_paths import SteamPaths
+from home2play import save_sources, save_sync
+from home2play.steam_paths import SteamPaths
 
 USERS = Path("drive_c") / "users" / "steamuser"
 
@@ -156,7 +156,7 @@ def test_nexus_running_detection_reads_proc_comm(tmp_path: Path) -> None:
 
 
 def test_restore_refused_while_nexus_runs(tmp_path: Path) -> None:
-    from deckinstall.ui_dialogs import save_sync_dialog as ssd
+    from home2play.ui_dialogs import save_sync_dialog as ssd
 
     t = ssd.SaveTarget("N", tmp_path / "pfx", None, None, None, "nexus")
     entry = save_sync.SaveArchiveEntry(tmp_path / "s.zip", "save_snapshot", "", "n", 0.0, 0)
@@ -172,7 +172,7 @@ def test_restore_refused_while_nexus_runs(tmp_path: Path) -> None:
 
 
 def test_scan_external_targets_marks_origins(tmp_path: Path) -> None:
-    from deckinstall.ui_dialogs import save_sync_dialog as ssd
+    from home2play.ui_dialogs import save_sync_dialog as ssd
 
     paths = _steam(tmp_path)
     data = tmp_path / "home" / ".local" / "share" / "xodus-nexus"
@@ -189,8 +189,8 @@ def test_sources_scan_waits_for_the_backup_tab(tmp_path: Path) -> None:
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall import ui
-    from deckinstall.ui_dialogs import save_sync_dialog as ssd
+    from home2play import ui
+    from home2play.ui_dialogs import save_sync_dialog as ssd
 
     app = QApplication.instance() or QApplication([])
     with (

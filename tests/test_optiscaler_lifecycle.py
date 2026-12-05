@@ -13,11 +13,11 @@ from unittest.mock import Mock
 import pytest
 from launcher_fixtures import run_plan_text
 
-from deckinstall import optiscaler, standalone
-from deckinstall import optiscaler as opti
-from deckinstall.fsutil import atomic_copy_file
-from deckinstall.manifest import MANIFEST_V2
-from deckinstall.optiscaler import (
+from home2play import optiscaler, standalone
+from home2play import optiscaler as opti
+from home2play.fsutil import atomic_copy_file
+from home2play.manifest import MANIFEST_V2
+from home2play.optiscaler import (
     OPTISCALER_MANIFEST,
     inspect_optiscaler_state,
     install_optiscaler_for_game,
@@ -222,7 +222,7 @@ def test_bulk_install_and_remove(tmp_path: Path) -> None:
     (beta.game_dir / "dxgi.dll").write_bytes(b"RESHADE")
     payload = _payload(tmp_path)
 
-    from deckinstall.ui_dialogs.optiscaler_bulk_dialog import _install_files
+    from home2play.ui_dialogs.optiscaler_bulk_dialog import _install_files
 
     def _run(games: list[standalone.StandaloneGame], remove: bool) -> list[opti.BulkOutcome]:
         # The same path the bulk dialog uses: copy files, then save each game's DLL overrides.
@@ -256,7 +256,7 @@ def test_bulk_dialog_lists_compatibility(tmp_path: Path) -> None:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication, QDialog, QTableWidget
 
-    from deckinstall.ui_dialogs import optiscaler_bulk_dialog as bd
+    from home2play.ui_dialogs import optiscaler_bulk_dialog as bd
 
     app = QApplication.instance() or QApplication([])
     game = _installed_game(tmp_path, "Alpha")
@@ -303,7 +303,7 @@ def test_readme_is_not_installed_and_remove_leaves_no_empty_folders(tmp_path: Pa
 
 
 def test_proxy_override_follows_install_switch_and_removal() -> None:
-    from deckinstall.optiscaler import swap_proxy_override
+    from home2play.optiscaler import swap_proxy_override
 
     def overrides(s: str) -> dict[str, str]:  # Wine's "name=mode;name=mode" format
         return dict(item.split("=", 1) for item in s.split(";") if item)
@@ -365,7 +365,7 @@ def test_optiscaler_keeps_original_install_on_reinstall_failure(
     payload_dll = payload / "OptiScaler.dll"
     payload_dll.write_bytes(b"OptiScaler old")
     snapshot = Mock()
-    monkeypatch.setattr("deckinstall.save_sync.snapshot_prefix_state", snapshot)
+    monkeypatch.setattr("home2play.save_sync.snapshot_prefix_state", snapshot)
     with pytest.raises(optiscaler.OptiScalerConflictError):
         optiscaler.install_optiscaler_for_game(exe, payload_dir=payload)
     optiscaler.install_optiscaler_for_game(

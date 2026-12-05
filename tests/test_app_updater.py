@@ -1,4 +1,4 @@
-"""Unit tests for AppImage self-updating in deckinstall.app_updater."""
+"""Unit tests for AppImage self-updating in home2play.app_updater."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import app_updater
-from deckinstall.i18n import tr
+from home2play import app_updater
+from home2play.i18n import tr
 
 
 def _generate_signing_key_and_sign(tmp_dir: Path, payload: bytes) -> tuple[str, bytes]:
@@ -114,9 +114,9 @@ class AppUpdaterTests(unittest.TestCase):
             ],
         }
         with (
-            mock.patch("deckinstall.app_updater.__version__", "0.8.0"),
-            mock.patch("deckinstall.app_updater._request_github_with_validated_redirects", return_value=release_resp),
-            mock.patch("deckinstall.app_updater.platform.machine", return_value="x86_64"),
+            mock.patch("home2play.app_updater.__version__", "0.8.0"),
+            mock.patch("home2play.app_updater._request_github_with_validated_redirects", return_value=release_resp),
+            mock.patch("home2play.app_updater.platform.machine", return_value="x86_64"),
         ):
             with self.assertRaises(ValueError):
                 app_updater.check_app_update()
@@ -129,7 +129,7 @@ class AppUpdaterTests(unittest.TestCase):
                 current_version="0.8.0",
                 latest_version="0.9.0",
                 has_update=True,
-                download_url="https://github.com/murilogiatti/DeckInstall/releases/download/v0.9.0/DeckInstall-0.9.0-x86_64.AppImage",
+                download_url="https://github.com/murilogiatti/home2play/releases/download/v0.9.0/DeckInstall-0.9.0-x86_64.AppImage",
                 asset_name="DeckInstall-0.9.0-x86_64.AppImage",
                 expected_sha256="",
                 release_notes="",
@@ -139,7 +139,7 @@ class AppUpdaterTests(unittest.TestCase):
                 can_self_update=True,
                 cannot_update_reason="",
             )
-            with mock.patch("deckinstall.app_updater.requests.get") as mock_get:
+            with mock.patch("home2play.app_updater.requests.get") as mock_get:
                 with self.assertRaises(RuntimeError):
                     app_updater.download_and_replace_appimage(info)
             mock_get.assert_not_called()
@@ -169,7 +169,7 @@ class AppUpdaterTests(unittest.TestCase):
         with (
             mock.patch.dict(os.environ, {"APPDIR": "/tmp/.mount_Deck123", "PATH": "/tmp/.mount_Deck123/usr/bin:/usr/bin"}, clear=True),
             mock.patch.object(sys, "argv", ["DeckInstall.AppImage", "--minimized"]),
-            mock.patch("deckinstall.app_updater.subprocess.Popen") as mock_popen,
+            mock.patch("home2play.app_updater.subprocess.Popen") as mock_popen,
         ):
             app_updater.relaunch_appimage(target)
 
@@ -302,14 +302,14 @@ def test_signed_release_manifest_controls_appimage_replacement(
 
 class TestAppUpdaterRegressions(unittest.TestCase):
     def test_redirect_validation_blocks_non_github_host(self) -> None:
-        from deckinstall import app_updater, runtime_manager
+        from home2play import app_updater, runtime_manager
 
         redir_resp = mock.Mock()
         redir_resp.status_code = 302
         redir_resp.is_redirect = True
         redir_resp.headers = {"Location": "https://evil.example.com/payload.AppImage"}
 
-        with mock.patch("deckinstall.app_updater.requests.get", return_value=redir_resp):
+        with mock.patch("home2play.app_updater.requests.get", return_value=redir_resp):
             with self.assertRaises(ValueError):
                 app_updater._request_github_with_validated_redirects(
                     "https://github.com/owner/repo/releases/download/v1/app.AppImage",
@@ -317,7 +317,7 @@ class TestAppUpdaterRegressions(unittest.TestCase):
                     timeout=5,
                 )
 
-        with mock.patch("deckinstall.runtime_manager.requests.get", return_value=redir_resp):
+        with mock.patch("home2play.runtime_manager.requests.get", return_value=redir_resp):
             with self.assertRaises(ValueError):
                 runtime_manager._request_github_with_validated_redirects(
                     "https://github.com/owner/repo/releases/latest",

@@ -12,8 +12,8 @@ from requests import Response
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import HTTPError, SSLError
 
-from deckinstall import extractor, library
-from deckinstall.i18n import tr
+from home2play import extractor, library
+from home2play.i18n import tr
 
 INNO = b"MZ" + b"\x00" * 64 + b"Inno Setup Setup Data (6.2.0)" + b"\x00" * 64
 
@@ -302,7 +302,7 @@ def test_installer_prefix_never_on_exfat(tmp_path: Path) -> None:
 
 
 def test_worker_reports_unarc_without_md5(tmp_path: Path) -> None:
-    from deckinstall import ui_workers
+    from home2play import ui_workers
 
     setup = _repack(tmp_path)
     failures: list[str] = []

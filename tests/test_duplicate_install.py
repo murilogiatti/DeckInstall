@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from deckinstall.standalone import StandaloneGame, find_existing_installs, planned_game_dir
+from home2play.standalone import StandaloneGame, find_existing_installs, planned_game_dir
 
 
 def _game(tmp: Path, name: str, game_dir: Path, appid: int | None = None, origin: str = "") -> StandaloneGame:

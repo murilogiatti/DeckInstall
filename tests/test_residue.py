@@ -13,10 +13,10 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import library, mode_switch, operations, standalone
-from deckinstall import uninstall as un
-from deckinstall.steam_paths import SteamPaths
-from deckinstall.steam_vdf import load_shortcuts, remove_shortcut
+from home2play import library, mode_switch, operations, standalone
+from home2play import uninstall as un
+from home2play.steam_paths import SteamPaths
+from home2play.steam_vdf import load_shortcuts, remove_shortcut
 
 # Relative to the test base. Each entry: what stays on purpose after a full uninstall.
 INTENTIONAL_RESIDUE = (

@@ -35,7 +35,7 @@ Step-by-step pairing and save sync between a PC and a Steam Deck, with screensho
 
 ## Quick start (AppImage)
 
-1. Download `DeckInstall-<version>-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/DeckInstall/releases).
+1. Download `DeckInstall-<version>-x86_64.AppImage` from [GitHub Releases](https://github.com/murilogiatti/home2play/releases).
 2. Open a terminal in the download folder and run (set `VERSION` to the one you downloaded):
 
 ```bash
@@ -58,7 +58,7 @@ Releases include `SHA256SUMS`, its Ed25519 signature `SHA256SUMS.sig`, and Sigst
 echo "release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICzxaLnAqYnH2TJe2bgkF3G5f4dcXa/Vv1W4XvGGmIrF" > allowed_signers
 ssh-keygen -Y verify -f allowed_signers -I release -n deckinstall-release -s SHA256SUMS.sig < SHA256SUMS
 sha256sum -c SHA256SUMS
-gh attestation verify "DeckInstall-$VERSION-x86_64.AppImage" --repo murilogiatti/DeckInstall
+gh attestation verify "DeckInstall-$VERSION-x86_64.AppImage" --repo murilogiatti/home2play
 ```
 
 If the release includes `release.json`, verify it with the same public key and namespace.
@@ -148,7 +148,7 @@ When the system supports NTSync, **Settings > System** shows its status and offe
 
 English (`en`) is the main language. To add a translation:
 
-1. Copy [`src/deckinstall/locales/en.json`](src/deckinstall/locales/en.json) to `src/deckinstall/locales/<locale>.json`, for example `es.json`, `fr.json` or `de.json`.
+1. Copy [`src/home2play/locales/en.json`](src/home2play/locales/en.json) to `src/home2play/locales/<locale>.json`, for example `es.json`, `fr.json` or `de.json`.
 2. Translate the values. Keep every `{placeholder}` exactly as it is.
 3. Restart DeckInstall. It finds new `*.json` files in `locales/` and lists them in **Settings > Preferences > Language**.
 

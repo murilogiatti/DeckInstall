@@ -27,7 +27,7 @@ from . import __version__
 from .fsutil import clean_child_env, file_lock
 from .i18n import tr
 
-GITHUB_REPO = "murilogiatti/DeckInstall"
+GITHUB_REPO = "murilogiatti/home2play"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases"
 GITHUB_RELEASE_DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/download/"

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QApplication, QDialogButtonBox
 
-from deckinstall.ui import _install_qt_translator
+from home2play.ui import _install_qt_translator
 
 
 def test_pt_br_standard_buttons_translated() -> None:

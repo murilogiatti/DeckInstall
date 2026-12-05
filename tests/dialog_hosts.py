@@ -19,18 +19,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from deckinstall import __app_name__
-from deckinstall.i18n import tr
-from deckinstall.steam_vdf import ShortcutEntry
-from deckinstall.ui_cards import (
+from home2play import __app_name__
+from home2play.i18n import tr
+from home2play.steam_vdf import ShortcutEntry
+from home2play.ui_cards import (
     _BusyGuardedDialog,
     _dialog_parent,
     _resolve_game_exe_path,
     dialog_footer,
     section_card,
 )
-from deckinstall.ui_dialogs.launch_presets_dialog import LaunchOptions, build_launch_options
-from deckinstall.ui_dialogs.prefix_tools_dialogs import build_optiscaler_panel, optiscaler_exe
+from home2play.ui_dialogs.launch_presets_dialog import LaunchOptions, build_launch_options
+from home2play.ui_dialogs.prefix_tools_dialogs import build_optiscaler_panel, optiscaler_exe
 
 MainWindow = Any
 
@@ -49,7 +49,7 @@ def open_launch_presets_dialog(
     more: Callable[[QWidget, QVBoxLayout, LaunchOptions], None] | None = None,
 ) -> tuple[str, str] | None:
     """Edit the same launch controls before installing a game."""
-    from deckinstall.ui_cards import clamp_dialog_size
+    from home2play.ui_cards import clamp_dialog_size
 
     dlg = QDialog(parent if parent is not None else _dialog_parent(win))
     dlg.setWindowTitle(f"Launch options: {title}")

@@ -12,8 +12,8 @@ from unittest import mock
 import pytest
 import vdf
 
-from deckinstall import cleanup, launcher_scan, library, runtime_manager, standalone
-from deckinstall.cleanup import (
+from home2play import cleanup, launcher_scan, library, runtime_manager, standalone
+from home2play.cleanup import (
     GROUP_DEFAULT_CHECKED,
     GROUP_ORDER,
     RULES,
@@ -22,9 +22,9 @@ from deckinstall.cleanup import (
     find_cleanup_candidates,
     is_default_checked,
 )
-from deckinstall.fsutil import desktop_exec_quote
-from deckinstall.manifest import MANIFEST_V2
-from deckinstall.steam_paths import SteamPaths
+from home2play.fsutil import desktop_exec_quote
+from home2play.manifest import MANIFEST_V2
+from home2play.steam_paths import SteamPaths
 
 
 def _scan(home: Path, roots: list[Path] | None = None, deep: bool = True) -> list[CleanupCandidate]:
@@ -155,7 +155,7 @@ def test_unregistered_game_folders_require_proven_safe_paths(tmp_path: Path) -> 
 
 
 def test_runtime_cleanup_preserves_manual_and_current_builds(tmp_path: Path) -> None:
-    from deckinstall import steam_paths
+    from home2play import steam_paths
 
     tools = runtime_manager.get_compat_tools_dir()
     tools.mkdir()
@@ -176,7 +176,7 @@ def test_runtime_cleanup_preserves_manual_and_current_builds(tmp_path: Path) -> 
 def test_imported_backup_requires_every_save_and_rechecks_before_removal(tmp_path: Path) -> None:
     from zipfile import ZipFile
 
-    from deckinstall import standalone, steam_prefixes
+    from home2play import standalone, steam_prefixes
 
     source = tmp_path / "Game"
     source.mkdir()
@@ -237,7 +237,7 @@ def test_cleanup_removes_managed_runtime_workspaces_but_keeps_unreplaced_backups
 
 
 def test_restored_snapshot_can_be_removed_only_while_game_files_match() -> None:
-    from deckinstall import save_sync
+    from home2play import save_sync
 
     prefix = Path.home() / "prefix"
     live = prefix / "drive_c" / "users" / "steamuser" / "Documents" / "progress"
@@ -298,8 +298,8 @@ def test_cleanup_protects_active_external_prefixes_and_unmounted_steam_apps(tmp_
     (active_pfx / "drive_c" / "users" / "steamuser").mkdir(parents=True)
     ext = launcher_scan.ExternalLauncherGame("heroic", "ActiveGame", tmp_path / "g.exe", tmp_path, active_pfx, "wine")
     with (
-        mock.patch("deckinstall.launcher_scan.scan_external_launcher_games", return_value=[ext]),
-        mock.patch("deckinstall.adopt._scan_hydra", return_value=[]),
+        mock.patch("home2play.launcher_scan.scan_external_launcher_games", return_value=[ext]),
+        mock.patch("home2play.adopt._scan_hydra", return_value=[]),
         mock.patch.object(cleanup, "external_prefix_roots", return_value=[pfx_root]),
     ):
         cands = cleanup.find_cleanup_candidates(paths, extra_external_roots=[pfx_root], home_dir=home)
@@ -312,7 +312,7 @@ def test_cleanup_fails_closed_when_external_launcher_scan_raises(tmp_path: Path)
     ext_root = tmp_path / "ext_prefixes"
     pfx = ext_root / "my_active_game"
     (pfx / "drive_c" / "users" / "steamuser").mkdir(parents=True)
-    with mock.patch("deckinstall.adopt._scan_hydra", side_effect=RuntimeError("db locked")):
+    with mock.patch("home2play.adopt._scan_hydra", side_effect=RuntimeError("db locked")):
         ctx = cleanup._ScanContext(
             paths=None,
             home_dir=tmp_path,

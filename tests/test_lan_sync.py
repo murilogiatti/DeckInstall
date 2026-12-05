@@ -23,9 +23,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from deckinstall import lan_sync, play_monitor, save_sync
-from deckinstall.i18n import tr
-from deckinstall.ui_dialogs import lan_sync_dialog, save_sync_dialog
+from home2play import lan_sync, play_monitor, save_sync
+from home2play.i18n import tr
+from home2play.ui_dialogs import lan_sync_dialog, save_sync_dialog
 
 
 def _make_rev(repo_root: Path, game: str, rev_id: str, payload: bytes) -> Path:
@@ -494,7 +494,7 @@ def test_security_rejects_traversal_and_zipslip(tmp_path: Path) -> None:
 
 
 def test_prepare_lan_replica_publishes_new_local_saves_automatically(tmp_path: Path) -> None:
-    from deckinstall.save_sync import SyncGameTarget
+    from home2play.save_sync import SyncGameTarget
 
     pfx = tmp_path / "pfx"
     save_file = pfx / "drive_c" / "users" / "steamuser" / "Documents" / "MyGame" / "slot1.sav"
@@ -516,7 +516,7 @@ def test_prepare_lan_replica_publishes_new_local_saves_automatically(tmp_path: P
 
 
 def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: Path) -> None:
-    from deckinstall.steam_prefixes import restore_entry_blocked
+    from home2play.steam_prefixes import restore_entry_blocked
 
     # 1. Impersonation with same device_id but different TLS cert is rejected by pinned cert_fp
     repo_real = tmp_path / "real"
@@ -592,8 +592,8 @@ def test_server_tracks_live_activity_and_sync_complete(tmp_path: Path) -> None:
 
 
 def test_save_origin_shows_remote_device_and_ludusavi(tmp_path: Path) -> None:
-    from deckinstall.save_sync import SaveArchiveEntry
-    from deckinstall.ui_dialogs.save_sync_dialog import (
+    from home2play.save_sync import SaveArchiveEntry
+    from home2play.ui_dialogs.save_sync_dialog import (
         SaveTarget,
         _format_save_origin,
         build_save_rows,
@@ -771,7 +771,7 @@ def test_preauth_limit_preserves_paired_capacity(tmp_path: Path, monkeypatch: py
         method, body = ("POST", b"[]") if path == "/pair" else ("GET", b"")
         headers = (
             f"{method} {path} HTTP/1.0\r\nContent-Length: {len(body)}\r\n"
-            f"X-DeckInstall-Protocol: {lan_sync.PROTO_VERSION}\r\nX-Peer-Id: {peer_id}\r\n\r\n"
+            f"X-home2play-Protocol: {lan_sync.PROTO_VERSION}\r\nX-Peer-Id: {peer_id}\r\n\r\n"
         ).encode()
 
         def slow_stream():
@@ -873,7 +873,7 @@ def test_put_body_that_differs_from_declared_sha256_is_rejected(tmp_path: Path) 
         conn = http.client.HTTPSConnection("127.0.0.1", srv.port, context=context, timeout=15)
         try:
             conn.request("PUT", path, body=swapped, headers={
-                "X-DeckInstall-Protocol": lan_sync.PROTO_VERSION, "X-SHA256": declared, "X-Peer-Id": client_id,
+                "X-home2play-Protocol": lan_sync.PROTO_VERSION, "X-SHA256": declared, "X-Peer-Id": client_id,
                 "Content-Length": str(len(swapped)),
             })
             status = conn.getresponse().status
@@ -886,7 +886,7 @@ def test_put_body_that_differs_from_declared_sha256_is_rejected(tmp_path: Path) 
 def test_received_revision_is_flushed_before_and_after_it_appears(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from deckinstall import save_sync_repo
+    from home2play import save_sync_repo
 
     source = _make_rev(tmp_path / "source", "kiborg", "rev-1", b"save")
     data = source.read_bytes()
@@ -911,7 +911,7 @@ def test_received_revision_is_flushed_before_and_after_it_appears(
 
 
 def test_duplicate_revision_manifests_cannot_dodge_the_entry_budget(monkeypatch: pytest.MonkeyPatch) -> None:
-    from deckinstall import save_sync_repo
+    from home2play import save_sync_repo
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf, warnings.catch_warnings():
@@ -939,7 +939,7 @@ def _make_stored_rev(repo: Path, game: str, size: int) -> Path:
 
 
 def test_large_revisions_stream_both_ways_with_bounded_memory(tmp_path: Path) -> None:
-    from deckinstall.fsutil import file_sha256
+    from home2play.fsutil import file_sha256
 
     host, client = tmp_path / "host", tmp_path / "client"
     size = 300 * 1024 * 1024
@@ -1010,7 +1010,7 @@ def test_interrupted_put_discards_temporary_revision(tmp_path: Path) -> None:
         revs_dir = host / "game" / "revs"
         try:
             conn.request("PUT", path, body=data[:len(data) // 2], headers={
-                "X-DeckInstall-Protocol": lan_sync.PROTO_VERSION, "X-SHA256": digest, "X-Peer-Id": client_id,
+                "X-home2play-Protocol": lan_sync.PROTO_VERSION, "X-SHA256": digest, "X-Peer-Id": client_id,
                 "Content-Length": str(len(data)),
             })
             deadline = time.monotonic() + 5
@@ -1226,7 +1226,7 @@ def test_lan_startup_removes_only_stale_revision_temps(tmp_path: Path) -> None:
 def test_prepare_lan_replica_reports_push_failure_and_continues(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from deckinstall import save_sync
+    from home2play import save_sync
 
     targets = [save_sync.SyncGameTarget(name, tmp_path / name) for name in ("Broken Game", "Other Game")]
     for target in targets:
@@ -1365,7 +1365,7 @@ def test_revision_requests_resume_activity_and_keep_totals_from_all_peers(tmp_pa
     ids=["duplicate", "malformed-json", "oversize-manifest"],
 )
 def test_invalid_revision_manifest_is_rejected(manifests: tuple[bytes, ...]) -> None:
-    from deckinstall.save_sync_repo import REV_MANIFEST
+    from home2play.save_sync_repo import REV_MANIFEST
 
     source = io.BytesIO()
     with zipfile.ZipFile(source, "w") as zf, warnings.catch_warnings():
@@ -1381,7 +1381,7 @@ def test_invalid_revision_manifest_is_rejected(manifests: tuple[bytes, ...]) -> 
 def test_sync_complete_bounds_report_size_and_preserves_local_failures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from deckinstall.save_sync_repo import REV_MANIFEST
+    from home2play.save_sync_repo import REV_MANIFEST
 
     host, client = tmp_path / "host", tmp_path / "client"
     client_state = tmp_path / "client.json"
@@ -1456,7 +1456,7 @@ def test_manifest_survives_running_slugs_and_game_name_errors(
 def test_game_names_are_cached_per_revision_file_and_bounded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from deckinstall.save_sync_repo import REV_MANIFEST
+    from home2play.save_sync_repo import REV_MANIFEST
 
     def make(name: str) -> None:
         path = _make_rev(tmp_path, "game", "rev-1", b"save")
@@ -1565,7 +1565,7 @@ def test_upload_total_deadline_aborts_trickling_put_and_releases_quota(
         conn = http.client.HTTPSConnection("127.0.0.1", srv.port, context=context, timeout=5)
         try:
             conn.request("PUT", path, body=trickle(), headers={
-                "X-DeckInstall-Protocol": lan_sync.PROTO_VERSION, "X-SHA256": digest, "X-Peer-Id": client_id,
+                "X-home2play-Protocol": lan_sync.PROTO_VERSION, "X-SHA256": digest, "X-Peer-Id": client_id,
                 "Content-Length": str(len(data)),
             })
         except OSError:
@@ -1598,7 +1598,7 @@ def test_active_requests_count_open_transfers(tmp_path: Path) -> None:
         conn = http.client.HTTPSConnection("127.0.0.1", srv.port, context=context, timeout=5)
         try:
             conn.request("PUT", path, body=data[:1000], headers={
-                "X-DeckInstall-Protocol": lan_sync.PROTO_VERSION, "X-SHA256": digest, "X-Peer-Id": client_id,
+                "X-home2play-Protocol": lan_sync.PROTO_VERSION, "X-SHA256": digest, "X-Peer-Id": client_id,
                 "Content-Length": str(len(data)),
             })
             _wait_for(lambda: srv.activity.active_requests == 1)

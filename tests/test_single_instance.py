@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
-from deckinstall.single_instance import SingleInstanceGuard
+from home2play.single_instance import SingleInstanceGuard
 
 
 def test_single_instance_real_two_process_activation_and_idempotent_release(tmp_path: Path) -> None:
@@ -21,7 +21,7 @@ from pathlib import Path
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
-from deckinstall.single_instance import SingleInstanceGuard
+from home2play.single_instance import SingleInstanceGuard
 
 app = QApplication([])
 g = SingleInstanceGuard("di-test", runtime_dir=Path({str(tmp_path)!r}))
@@ -40,7 +40,7 @@ import os
 from pathlib import Path
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from PySide6.QtWidgets import QApplication
-from deckinstall.single_instance import SingleInstanceGuard
+from home2play.single_instance import SingleInstanceGuard
 
 app = QApplication([])
 g = SingleInstanceGuard("di-test", runtime_dir=Path({str(tmp_path)!r}))

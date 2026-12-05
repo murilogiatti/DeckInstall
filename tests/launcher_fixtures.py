@@ -26,8 +26,8 @@ def run_plan_text(game) -> str:  # type: ignore[no-untyped-def]
     as `export KEY=value` lines plus the command (the old launch.sh spelled it the same way)."""
     import shlex
 
-    from deckinstall import game_runner, standalone
-    from deckinstall.manifest import find_manifest
+    from home2play import game_runner, standalone
+    from home2play.manifest import find_manifest
 
     manifest = find_manifest(game.game_dir)
     assert manifest is not None

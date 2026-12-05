@@ -8,9 +8,9 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import proton_policy, runtime_manager, standalone
-from deckinstall import runtime_manager as rm
-from deckinstall.manifest import MANIFEST_V2
+from home2play import proton_policy, runtime_manager, standalone
+from home2play import runtime_manager as rm
+from home2play.manifest import MANIFEST_V2
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 
@@ -89,7 +89,7 @@ def test_batch_pin_unpin(tmp_path: Path) -> None:
 
 
 def test_runtime_update_moves_default_games_and_prunes(tmp_path: Path) -> None:
-    from deckinstall import ui_workers
+    from home2play import ui_workers
 
     for name in ("GE-Proton10-4", "GE-Proton10-25"):
         _proton(name)
@@ -108,7 +108,7 @@ def test_runtime_update_moves_default_games_and_prunes(tmp_path: Path) -> None:
 def test_runtime_update_retains_old_tools_for_review(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
-    from deckinstall import steam_compat, ui_workers
+    from home2play import steam_compat, ui_workers
 
     for name in ("GE-Proton9-27", "GE-Proton10-4", "GE-Proton10-25", "UMU-Proton-11.0-2"):
         _proton(name)
@@ -166,7 +166,7 @@ def test_umu_proton_download_checks_sha512_and_keeps_umu_runs_folder_name(
 def test_remove_lists_every_user_proton_with_its_users_and_rollbacks(tmp_path: Path) -> None:
     """A Proton installed by another program (no DeckInstall mark) is listed and can be removed;
     one kept as the "previous version" says which games lose it."""
-    from deckinstall import runtime_uninstall as ru
+    from home2play import runtime_uninstall as ru
 
     ge = _proton("GE-Proton11-14")
     game = _install(tmp_path, "Alpha", proton=ge.name)

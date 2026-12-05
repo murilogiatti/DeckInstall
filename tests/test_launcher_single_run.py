@@ -10,7 +10,7 @@ from unittest import mock
 import pytest
 from launcher_fixtures import PE, fake_umu_run
 
-from deckinstall import fsutil, game_runner, standalone
+from home2play import fsutil, game_runner, standalone
 
 # A fake systemd-inhibit for each case. "works" behaves like the real one: options, then runs the command.
 FAKE_INHIBIT = {
@@ -155,7 +155,7 @@ def test_launcher_with_post_hook_beyond_8kib_is_regenerated_and_prev_kept_0600(t
 
 
 def test_library_worker_refreshes_outdated_launchers_in_background(tmp_path: Path) -> None:
-    from deckinstall.ui_workers_library import ShortcutsRefreshWorker
+    from home2play.ui_workers_library import ShortcutsRefreshWorker
 
     game = _game(tmp_path)
     script = game.launch_script
@@ -207,7 +207,7 @@ def test_run_log_is_capped_without_blocking_the_game(tmp_path: Path, monkeypatch
 
 
 def test_uninstall_also_removes_the_kept_previous_launcher(tmp_path: Path) -> None:
-    from deckinstall import uninstall
+    from home2play import uninstall
 
     game = _game(tmp_path)
     prev = game.launch_script.with_name("launch.sh.prev")

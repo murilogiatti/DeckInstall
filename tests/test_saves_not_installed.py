@@ -10,9 +10,9 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import ludusavi as lds
-from deckinstall import save_sync
-from deckinstall.ui_dialogs import save_sync_dialog as ssd
+from home2play import ludusavi as lds
+from home2play import save_sync
+from home2play.ui_dialogs import save_sync_dialog as ssd
 
 SAVE_REL = "drive_c/users/steamuser/Documents/My Game/slot1.sav"
 
@@ -86,8 +86,8 @@ def test_page_imports_backup_of_games_not_installed(tmp_path: Path) -> None:
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall import ui
-    from deckinstall.i18n import tr
+    from home2play import ui
+    from home2play.i18n import tr
 
     app = QApplication.instance() or QApplication([])
     _backup(tmp_path, "Alpha")
@@ -317,7 +317,7 @@ def test_offer_existing_saves_restores_the_newest_when_accepted(tmp_path: Path) 
 
 
 def test_restore_offer_shows_origin_size_file_and_defaults_to_no(tmp_path: Path) -> None:
-    from deckinstall.i18n import tr
+    from home2play.i18n import tr
 
     game = mock.Mock(prefix_dir=tmp_path / "pfx", game_dir=tmp_path / "g", steam_appid=1245620)
     game.name = "Elden Ring"

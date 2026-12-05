@@ -10,9 +10,9 @@ from unittest.mock import Mock
 import pytest
 from PySide6.QtWidgets import QMessageBox
 
-from deckinstall.optiscaler import OptiScalerCompatibility, OptiScalerState
-from deckinstall.ui_dialogs import optiscaler_bulk_dialog as obd
-from deckinstall.ui_dialogs import proton_bulk_dialog as pbd
+from home2play.optiscaler import OptiScalerCompatibility, OptiScalerState
+from home2play.ui_dialogs import optiscaler_bulk_dialog as obd
+from home2play.ui_dialogs import proton_bulk_dialog as pbd
 
 
 class _Signal:

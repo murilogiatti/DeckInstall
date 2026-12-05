@@ -4,9 +4,9 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication, QMessageBox, QTableWidgetItem
 
-from deckinstall import library, steam_compat, ui, ui_flow_library
-from deckinstall import ui_workers_library as wl
-from deckinstall.steam_vdf import ShortcutEntry
+from home2play import library, steam_compat, ui, ui_flow_library
+from home2play import ui_workers_library as wl
+from home2play.steam_vdf import ShortcutEntry
 
 
 def _entry(exe: str, appid: int = 3_000_000_001) -> ShortcutEntry:
@@ -16,7 +16,7 @@ def _entry(exe: str, appid: int = 3_000_000_001) -> ShortcutEntry:
 def test_exe_problem_tells_a_gone_file_from_a_disconnected_disk(tmp_path: Path, monkeypatch) -> None:
     media = tmp_path / "run/media/player"
     media.mkdir(parents=True)
-    monkeypatch.setattr("deckinstall.library.default_mount_search_roots", lambda: [media, media.parent])
+    monkeypatch.setattr("home2play.library.default_mount_search_roots", lambda: [media, media.parent])
     game = tmp_path / "Games/Hollow Spire"
     game.mkdir(parents=True)
     exe = game / "game.exe"
@@ -29,17 +29,17 @@ def test_exe_problem_tells_a_gone_file_from_a_disconnected_disk(tmp_path: Path, 
 
 
 def test_only_a_missing_custom_tool_is_a_problem(monkeypatch) -> None:
-    monkeypatch.setattr("deckinstall.steam_paths.resolve_proton_dir", lambda name, root=None: None)
+    monkeypatch.setattr("home2play.steam_paths.resolve_proton_dir", lambda name, root=None: None)
     for valve in ("proton_9", "proton_experimental", "Proton_Hotfix", "steamlinuxruntime_sniper", ""):
         assert not steam_compat.compat_tool_problem(valve, None), valve  # Steam fetches these by itself
     assert steam_compat.compat_tool_problem("GE-Proton9-20", None)
-    monkeypatch.setattr("deckinstall.steam_paths.resolve_proton_dir", lambda name, root=None: Path("/x"))
+    monkeypatch.setattr("home2play.steam_paths.resolve_proton_dir", lambda name, root=None: Path("/x"))
     assert not steam_compat.compat_tool_problem("GE-Proton9-20", None)
 
 
 def test_runner_labels_mark_broken_rows(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(wl, "_add_tech_labels", lambda *a: None)
-    monkeypatch.setattr("deckinstall.steam_paths.resolve_proton_dir", lambda name, root=None: None)
+    monkeypatch.setattr("home2play.steam_paths.resolve_proton_dir", lambda name, root=None: None)
     good = tmp_path / "good/game.exe"
     good.parent.mkdir()
     good.write_bytes(b"MZ")

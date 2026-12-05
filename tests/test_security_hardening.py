@@ -8,9 +8,9 @@ from unittest import mock
 import pytest
 import vdf
 
-from deckinstall import extractor, optiscaler, steam_paths, steam_prefixes, steam_vdf, uninstall
-from deckinstall.standalone import StandaloneGame
-from deckinstall.vdf_queue import QueuedVdfEdit, VdfEditQueue
+from home2play import extractor, optiscaler, steam_paths, steam_prefixes, steam_vdf, uninstall
+from home2play.standalone import StandaloneGame
+from home2play.vdf_queue import QueuedVdfEdit, VdfEditQueue
 
 
 def test_gog_extract_does_not_overwrite_existing_non_empty_game_dir(tmp_path: Path) -> None:
@@ -254,7 +254,7 @@ def test_vdf_shortcut_rejects_control_chars_and_allows_unicode(tmp_path: Path) -
 
 
 def test_scan_all_games_skips_root_symlinks(tmp_path: Path) -> None:
-    from deckinstall import scanner
+    from home2play import scanner
 
     disk_root = tmp_path / "sdcard"
     disk_root.mkdir()

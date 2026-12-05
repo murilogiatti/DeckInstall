@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from deckinstall import save_sync
+from home2play import save_sync
 
 
 def test_newest_save_mtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

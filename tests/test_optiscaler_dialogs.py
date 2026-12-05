@@ -15,11 +15,11 @@ from unittest import mock
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QWidget
 
-from deckinstall import runtime_manager as rm
-from deckinstall.i18n import tr
-from deckinstall.optiscaler import OptiScalerState
-from deckinstall.standalone import StandaloneGame
-from deckinstall.ui_dialogs import prefix_tools_dialogs as tools
+from home2play import runtime_manager as rm
+from home2play.i18n import tr
+from home2play.optiscaler import OptiScalerState
+from home2play.standalone import StandaloneGame
+from home2play.ui_dialogs import prefix_tools_dialogs as tools
 from tests import dialog_hosts
 
 

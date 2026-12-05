@@ -10,8 +10,8 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from deckinstall import save_sync, sdcard_compat
-from deckinstall.steam_paths import SteamPaths
+from home2play import save_sync, sdcard_compat
+from home2play.steam_paths import SteamPaths
 
 
 def _steam_paths(root: Path) -> SteamPaths:

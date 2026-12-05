@@ -7,8 +7,8 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import hwnames
-from deckinstall.hwnames import shorten_cpu, shorten_gpu
+from home2play import hwnames
+from home2play.hwnames import shorten_cpu, shorten_gpu
 
 
 @pytest.mark.parametrize(
@@ -50,7 +50,7 @@ def _drm(tmp_path, nodes) -> str:
 
 
 def test_mangohud_gpus_follow_render_nodes_and_drivers(tmp_path) -> None:
-    from deckinstall import hwnames
+    from home2play import hwnames
 
     root = _drm(tmp_path, {
         "renderD129": ("0000:06:00.0", "amdgpu"),
@@ -61,7 +61,7 @@ def test_mangohud_gpus_follow_render_nodes_and_drivers(tmp_path) -> None:
 
 
 def test_gpu_text_names_every_gpu_in_mangohud_order(monkeypatch: pytest.MonkeyPatch) -> None:
-    from deckinstall import hwnames
+    from home2play import hwnames
 
     monkeypatch.setattr(hwnames, "_gpus", lambda: [
         ("0000:01:00.0", "GA107M [GeForce RTX 3050 Mobile]"),
@@ -78,7 +78,7 @@ def test_gpu_text_names_every_gpu_in_mangohud_order(monkeypatch: pytest.MonkeyPa
 
 
 def test_level_2_is_the_full_top_bar(monkeypatch: pytest.MonkeyPatch) -> None:
-    from deckinstall import hwnames, launch_options
+    from home2play import hwnames, launch_options
 
     monkeypatch.setattr(hwnames, "cpu_short_name", lambda: "R5-5600H")
     monkeypatch.setattr(hwnames, "mangohud_gpu_text", lambda: "RTX-3050+Radeon-Vega")

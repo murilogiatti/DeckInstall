@@ -26,7 +26,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QImage  # noqa: E402
 
 app = QGuiApplication([])
 
-from deckinstall import library, standalone  # noqa: E402
+from home2play import library, standalone  # noqa: E402
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + (0x8664).to_bytes(2, "little") + b"\x00" * 200
 WORDS = ["Shadow", "Legends", "Chronicles", "Of", "The", "Ancient", "Kingdom", "Remastered", "Definitive", "Edition"]

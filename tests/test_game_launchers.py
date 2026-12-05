@@ -6,8 +6,8 @@ import os
 from pathlib import Path
 from unittest import mock
 
-from deckinstall import standalone
-from deckinstall import uninstall as un
+from home2play import standalone
+from home2play import uninstall as un
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 
@@ -67,7 +67,7 @@ def test_configure_checkboxes_reflect_and_toggle(tmp_path: Path) -> None:
 
     from PySide6.QtWidgets import QApplication, QCheckBox, QDialog
 
-    from deckinstall.ui_dialogs import configure_game_dialog as cgd
+    from home2play.ui_dialogs import configure_game_dialog as cgd
 
     app = QApplication.instance() or QApplication([])
     desktop = tmp_path / "Desktop"

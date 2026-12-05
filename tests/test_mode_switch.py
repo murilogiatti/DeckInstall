@@ -8,13 +8,13 @@ from unittest import mock
 
 from PySide6.QtWidgets import QApplication, QDialog, QPushButton
 
-from deckinstall import mode_switch, standalone, ui_flow_library
-from deckinstall.i18n import tr
-from deckinstall.manifest import MANIFEST_V2
-from deckinstall.modes import STANDALONE, STEAM
-from deckinstall.steam_paths import SteamPaths
-from deckinstall.steam_vdf import load_shortcuts
-from deckinstall.ui_dialogs import configure_game_dialog as cgd
+from home2play import mode_switch, standalone, ui_flow_library
+from home2play.i18n import tr
+from home2play.manifest import MANIFEST_V2
+from home2play.modes import STANDALONE, STEAM
+from home2play.steam_paths import SteamPaths
+from home2play.steam_vdf import load_shortcuts
+from home2play.ui_dialogs import configure_game_dialog as cgd
 from tests.test_ui_lifecycle import _drain, _make_window, _steam_paths
 
 

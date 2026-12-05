@@ -9,7 +9,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 
-from deckinstall import ui  # noqa: E402
+from home2play import ui  # noqa: E402
 
 
 def test_exit_now_flushes_logs_and_skips_interpreter_shutdown() -> None:

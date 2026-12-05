@@ -1,4 +1,4 @@
-"""Tests for deckinstall.ui_workers_library."""
+"""Tests for home2play.ui_workers_library."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from unittest import mock
 
 import vdf
 
-from deckinstall import steam_vdf, ui_workers_library
-from deckinstall.steam_paths import SteamPaths
+from home2play import steam_vdf, ui_workers_library
+from home2play.steam_paths import SteamPaths
 
 
 def _steam_paths(tmp_path: Path) -> SteamPaths:
