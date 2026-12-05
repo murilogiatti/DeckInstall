@@ -73,5 +73,4 @@ When DeckInstall saves launch preferences, it remembers only the general setting
 - **Run `.exe` in Prefix…** starts an `.exe` or `.msi` inside the game's Wine prefix. Use it for patches, trainers, mod managers or redistributables.
 - In the Winetricks dialog, the Wine tools open `winecfg`, `regedit` or `taskmgr`, or change the Windows version the prefix reports (`win10`, `win11`, `win7` and others).
 - **Move Compatdata to microSD…** and **Restore Compatdata to Internal Storage…** move the `compatdata` folder of a Steam shortcut DeckInstall doesn't manage to or from a microSD card.
-- **Commands before/after the game…** runs your own shell commands before a Standalone game starts or after it closes. For example, you could switch display profiles or sync an external mod tool.
 - **View Last Execution Log…** opens the game's run log. Managed games keep their last 5 `run.log` files. Steam shortcuts show the older `<name>.log` if there is one.

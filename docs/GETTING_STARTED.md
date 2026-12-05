@@ -75,7 +75,7 @@ If you installed games with Heroic, Lutris, Bottles, Hydra, UMU, old Steam short
 - Press `Ctrl+F` to search by name. The filter buttons (`All`, `Steam`, `Standalone`, `External`, `★ Favorites`) narrow the list.
 - The **List** and **Covers** buttons at the top right switch between the sortable list and Steam-style covers.
 - **Play** and **Stop** work like Steam. Closing DeckInstall never stops a running game.
-- **Configure** opens with the game's **Mode** and **Executable** at the top. Below them you can change Proton, GPU/PRIME offload, shader cache, OptiScaler, Winetricks, helper `.exe` tools and before/after commands. **View Last Execution Log…** is there too.
+- **Configure** opens with the game's **Mode** and **Executable** at the top. Below them you can change Proton, GPU/PRIME offload, shader cache, OptiScaler, Winetricks and helper `.exe` tools. **View Last Execution Log…** is there too.
 - **Move to another disk…** sends a game, with its prefix and cache, to a microSD or USB library whenever you like.
 
 More in [Library and bulk actions](LIBRARY.md).

@@ -39,7 +39,6 @@ import tempfile
 import time
 import zipfile
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -345,8 +344,13 @@ def export_ludusavi(
     entries, left_out = _export_entries(prefix_dir, game_name, game_dir, steam_appid)
     if not entries:
         raise LudusaviError(f"No saves found for {game_name}")
-    if len(entries) > _RESTORE_MAX_ENTRIES:
-        raise LudusaviError(f"Too many save files ({len(entries)})")
+    export_items: list[tuple[str, int]] = []
+    for _orig, src in entries:
+        try:
+            export_items.append((src.name, src.lstat().st_size))
+        except OSError:
+            continue
+    save_sync.check_save_limits(export_items, error_cls=LudusaviError)
     target = dest_root / escape_folder_name(game_name)
     if target.is_symlink() or (
         target.exists() and ((target / MAPPING_FILE).is_symlink() or not (target / MAPPING_FILE).is_file())
@@ -557,18 +561,7 @@ def _target_for(
     lowered = [p.lower() for p in parts]
     if "drive_c" in lowered:
         return windows(parts[lowered.index("drive_c") + 1:])
-    home_parts = home.parts[1:]
-    if len(parts) > len(home_parts) and parts[: len(home_parts)] == home_parts:
-        rest = parts[len(home_parts):]
-    elif len(parts) >= 4 and parts[0] == "var" and parts[1] == "home":
-        rest = parts[3:]
-    elif len(parts) >= 3 and parts[0] == "home":
-        rest = parts[2:]
-    else:
-        return None
-    if any(p.lower() in _SNAPSHOT_SKIP_HOME_DIRS for p in rest[:-1]) or "drive_c" in [p.lower() for p in rest]:
-        return None
-    return ("home", rest) if save_sync.home_entry_allowed(rest) else None
+    return None
 
 
 class _Source(NamedTuple):
@@ -624,63 +617,43 @@ def _plan_sources(
     plan: list[tuple[_Source, str, tuple[str, ...]]] = []
     seen_targets: dict[tuple[str, tuple[str, ...]], int] = {}
     skipped = 0
-    archives: dict[Path, zipfile.ZipFile | None] = {}
-    with ExitStack() as stack:
-        for original, (backup, digest, size) in sorted(files.items()):
-            drive, parts = _split_drive(original)
-            if not parts:
-                raise LudusaviError(f"Unsafe path in backup: {original!r}")
-            dfolder = drives.get(drive) or ("drive-0" if drive == "" else f"drive-{drive[:1]}")
-            base = folder if backup == "." else folder / backup
-            if backup == ".":
-                zip_path = None
-            elif base.is_dir():
-                zip_path = None
-            elif base.is_file() and backup.lower().endswith(".zip"):
-                zip_path = base
-            else:
-                zip_path = folder / f"{backup}.zip"
-            member = "/".join((dfolder, *parts))
-            file_path = base.joinpath(dfolder, *parts)
-            if zip_path is None and (not is_within(file_path, folder, strict=True) or not file_path.is_file()):
-                raise LudusaviError(f"Missing in backup: {original}")
-            if zip_path is not None and (
-                zip_path.is_symlink() or not is_within(zip_path, folder, strict=True) or not zip_path.is_file()
-            ):
-                raise LudusaviError(f"Missing in backup: {original}")
-            target = mapper(drive, parts) if mapper is not None else _target_for(drive, parts, home)
-            src = _Source(original, zip_path, member, file_path, digest, size)
-            if target is None or (
-                target[0] == "home" and not save_sync.home_entry_allowed(target[1], _source_mode(src, stack, archives))
-            ):
-                skipped += 1
-                continue
-            kind, norm_parts = target
-            tkey = (kind, tuple(p.lower() for p in norm_parts) if kind == "prefix" else norm_parts)
-            if tkey in seen_targets:
-                plan[seen_targets[tkey]] = (src, kind, norm_parts)
-                skipped += 1
-                continue
-            seen_targets[tkey] = len(plan)
-            plan.append((src, kind, norm_parts))
+    for original, (backup, digest, size) in sorted(files.items()):
+        drive, parts = _split_drive(original)
+        if not parts:
+            raise LudusaviError(f"Unsafe path in backup: {original!r}")
+        dfolder = drives.get(drive) or ("drive-0" if drive == "" else f"drive-{drive[:1]}")
+        base = folder if backup == "." else folder / backup
+        if backup == ".":
+            zip_path = None
+        elif base.is_dir():
+            zip_path = None
+        elif base.is_file() and backup.lower().endswith(".zip"):
+            zip_path = base
+        else:
+            zip_path = folder / f"{backup}.zip"
+        member = "/".join((dfolder, *parts))
+        file_path = base.joinpath(dfolder, *parts)
+        if zip_path is None and (not is_within(file_path, folder, strict=True) or not file_path.is_file()):
+            raise LudusaviError(f"Missing in backup: {original}")
+        if zip_path is not None and (
+            zip_path.is_symlink() or not is_within(zip_path, folder, strict=True) or not zip_path.is_file()
+        ):
+            raise LudusaviError(f"Missing in backup: {original}")
+        target = mapper(drive, parts) if mapper is not None else _target_for(drive, parts, home)
+        src = _Source(original, zip_path, member, file_path, digest, size)
+        if target is None:
+            skipped += 1
+            continue
+        kind, norm_parts = target
+        tkey = (kind, tuple(p.lower() for p in norm_parts) if kind == "prefix" else norm_parts)
+        if tkey in seen_targets:
+            plan[seen_targets[tkey]] = (src, kind, norm_parts)
+            skipped += 1
+            continue
+        seen_targets[tkey] = len(plan)
+        plan.append((src, kind, norm_parts))
 
     return label, plan, skipped
-
-
-def _source_mode(src: _Source, stack: ExitStack, archives: dict[Path, zipfile.ZipFile | None]) -> int:
-    """Unix mode recorded for a zipped backup file (0 for plain files: exFAT/NTFS mark everything executable)."""
-    if src.zip_path is None:
-        return 0
-    if src.zip_path not in archives:
-        try:
-            archives[src.zip_path] = stack.enter_context(zipfile.ZipFile(src.zip_path))
-        except (OSError, zipfile.BadZipFile):
-            archives[src.zip_path] = None
-    archive = archives[src.zip_path]
-    try:
-        return archive.getinfo(src.member).external_attr >> 16 if archive is not None else 0
-    except KeyError:
-        return 0
 
 
 def _verified_chunks(src: _Source, zips: dict[Path, zipfile.ZipFile]) -> Iterator[bytes]:
@@ -720,15 +693,11 @@ def list_backup_games(root: Path) -> list[tuple[str, Path]]:
     return out
 
 
-_SNAPSHOT_SKIP_HOME_DIRS = frozenset({"shadercache", "cache", "logs", "compatdata", "proton", ".cache"})
-
-
 def _snapshot_target(drive: str, parts: tuple[str, ...]) -> tuple[str, tuple[str, ...]] | None:
     """Where a backed-up file goes inside a snapshot: (section, parts under it), or None.
 
-    Sections: "prefix" (parts start with users/ProgramData, any Windows user becomes steamuser),
-    "steamcloud" (Steam userdata/<uid>/<appid>/remote, the user id is dropped) and "home"
-    (a Unix path under /home/<user>/, the user name is dropped).
+    Sections: "prefix" (parts start with users/ProgramData, any Windows user becomes steamuser) and
+    "steamcloud" (Steam userdata/<uid>/<appid>/remote, the user id is dropped).
     """
     lowered = [p.lower() for p in parts]
     for i in range(len(parts) - 4):
@@ -747,18 +716,7 @@ def _snapshot_target(drive: str, parts: tuple[str, ...]) -> tuple[str, tuple[str
         if len(rest) >= 2 and rest[0].lower() == "programdata":
             return "prefix", ("ProgramData", *rest[1:])
         return None
-    if drive:
-        return None
-    if len(parts) >= 4 and parts[0] == "var" and parts[1] == "home":
-        home_sub = parts[2:]
-    elif len(parts) >= 3 and parts[0] == "home":
-        home_sub = parts[1:]
-    else:
-        return None
-    rest = home_sub[1:]
-    if any(p.lower() in _SNAPSHOT_SKIP_HOME_DIRS for p in rest[:-1]) or "drive_c" in [p.lower() for p in rest]:
-        return None
-    return ("home", rest) if save_sync.home_entry_allowed(rest) else None
+    return None
 
 
 def ludusavi_backup_path(home: Path | None = None) -> Path | None:
@@ -951,6 +909,7 @@ def import_ludusavi_to_snapshot(
             usable.append((src, (parts if kind == "prefix" else (kind, *parts))))
     if not usable:
         return None, 0, skipped, False
+    save_sync.check_save_limits(((src.original, src.size) for src, _parts in usable), error_cls=LudusaviError)
     snap_dir = save_sync.snapshot_dir_for(name, dest_root)
     fingerprint = _content_fingerprint([("snap/" + "/".join(p), src.digest, src.size) for src, p in usable])
     with save_sync._snapshot_dir_lock(snap_dir):
@@ -990,7 +949,6 @@ def import_ludusavi_to_snapshot(
         save_sync.remember_import_fingerprint(snap_dir, target.name, fingerprint)
         if appid:
             save_sync.remember_steamcloud_appid(snap_dir, target.name, appid)
-        save_sync.remember_home_files(snap_dir, ["/".join(p[1:]) for _, p in usable if p[0] == "home"])
         return target, len(usable), skipped, False
 
 
@@ -1014,6 +972,7 @@ def import_ludusavi(
         home,
         partial(_target_for, home=home, prefix_user=prefix_user),
     )
+    save_sync.check_save_limits(((src.original, src.size) for src, _, _ in plan), error_cls=LudusaviError)
     zips: dict[Path, zipfile.ZipFile] = {}
     staged_temps: list[Path] = []
     snapshot: Path | None = None

@@ -195,7 +195,6 @@ def saves_size(
     game_name: str = "",
     game_dir: Path | None = None,
     steam_appid: int | None = None,
-    home_files: tuple[str, ...] = (),
 ) -> tuple[int, int]:
     """(bytes, files) a snapshot would hold right now (caches and logs left out)."""
     total = files = 0
@@ -205,7 +204,6 @@ def saves_size(
         game_dir=game_dir,
         steam_appid=steam_appid,
         extra_dirs=extra_dirs,
-        home_files=home_files,
     ):
         try:
             total += src.stat().st_size

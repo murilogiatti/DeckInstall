@@ -22,7 +22,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from deckinstall import manifest, save_sources, save_sync, save_sync_repo
+from deckinstall import manifest, save_sync, save_sync_repo
 from deckinstall import save_sync_repo as repo
 from deckinstall.fsutil import file_sha256
 from deckinstall.save_sync import plan_sync_all, pull_game_saves, push_game_saves, snapshot_prefix_saves
@@ -910,23 +910,6 @@ def test_m31_b07_sync_reconciliation_symlink_saves_size_and_slug_collision(tmp_p
     assert save_sync.pull_game_saves("CrossUser", dst_pfx, sym_sync) == (0, None)
     assert (dst_pfx / "drive_c" / "users" / "murilo" / "Documents" / "s.sav").read_bytes() == b"remote-save"
 
-    # saves_size includes home_files when passed metadata (no game_dir manifest lookup).
-    game_dir = tmp_path / "game"
-    game_dir.mkdir()
-    (game_dir / "profile.dat").write_bytes(b"12345")
-    home = tmp_path / "home"
-    (home / ".config" / "SGame").mkdir(parents=True)
-    (home / ".config" / "SGame" / "cfg.sav").write_bytes(b"123")
-    with mock.patch.object(save_sync, "_home_root", return_value=home):
-        total, cnt = save_sources.saves_size(
-            tmp_path / "empty_pfx",
-            game_name="SGame",
-            game_dir=game_dir,
-            steam_appid=99,
-            home_files=(".config/SGame/cfg.sav",),
-        )
-    assert (total, cnt) == (3, 1)
-
     # collect_save_targets keeps distinct games colliding on slug ("DOOM" 1993 vs 2016) with distinct prefixes.
     pfx1 = tmp_path / "pfx1"
     pfx2 = tmp_path / "pfx2"
@@ -1041,5 +1024,55 @@ class TestSaveSyncRegressions(unittest.TestCase):
                 self.assertTrue(out_zip.is_file())
 
                 (save_dir / "s3.dat").write_bytes(b"THREE")
-                with self.assertRaisesRegex(RuntimeError, "maximum entry count"):
+                with (
+                    patch.object(
+                        save_sync.zipfile,
+                        "ZipFile",
+                        side_effect=AssertionError("should not compress"),
+                    ),
+                    self.assertRaisesRegex(RuntimeError, "maximum entry count"),
+                ):
                     save_sync.push_game_saves("MyGame", pfx, sync_root)
+
+
+def test_push_game_saves_rejects_total_over_limit_before_compression(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pfx = tmp_path / "pfx"
+    docs = pfx / "drive_c" / "users" / "steamuser" / "Documents" / "BigSave"
+    docs.mkdir(parents=True)
+    (docs / "part1.sav").write_bytes(b"a" * 60)
+    (docs / "part2.sav").write_bytes(b"b" * 60)
+    sync_root = tmp_path / "sync"
+    save_sync_repo.open_sync_root(sync_root, initialize=True)
+
+    monkeypatch.setattr(save_sync, "_RESTORE_MAX_TOTAL_BYTES", 100)
+    monkeypatch.setattr(
+        save_sync.zipfile,
+        "ZipFile",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should not compress")),
+    )
+    with pytest.raises(RuntimeError, match="120 B") as err:
+        save_sync.push_game_saves("BigGame", pfx, sync_root)
+    assert "100 B" in str(err.value)
+
+
+def test_push_game_saves_rejects_single_file_over_limit_with_filename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pfx = tmp_path / "pfx"
+    docs = pfx / "drive_c" / "users" / "steamuser" / "Documents" / "BigFile"
+    docs.mkdir(parents=True)
+    (docs / "world_3.sav").write_bytes(b"x" * 60)
+    sync_root = tmp_path / "sync"
+    save_sync_repo.open_sync_root(sync_root, initialize=True)
+
+    monkeypatch.setattr(save_sync, "_RESTORE_MAX_FILE_BYTES", 50)
+    monkeypatch.setattr(
+        save_sync.zipfile,
+        "ZipFile",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should not compress")),
+    )
+    with pytest.raises(RuntimeError, match="world_3\\.sav") as err:
+        save_sync.push_game_saves("BigFileGame", pfx, sync_root)
+    assert "50 B" in str(err.value)

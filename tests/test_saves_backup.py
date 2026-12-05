@@ -223,8 +223,8 @@ def test_ludusavi_fixture_with_differential_zip_child(tmp_path: Path) -> None:
     roaming = prefix / "drive_c" / "users" / "steamuser" / "AppData" / "Roaming" / "Fixture"
     assert (roaming / "a.sav").read_bytes() == new_a  # the differential child wins
     assert not (roaming / "b.sav").exists()  # removed in the child
-    assert (home / ".local" / "share" / "Fixture" / "config.ini").read_bytes() == b"ini"
-    assert (res.restored, res.skipped, res.backup) == (2, 1, "backup-20260102T000000Z")  # D: skipped
+    assert not (home / ".local" / "share" / "Fixture" / "config.ini").exists()
+    assert (res.restored, res.skipped, res.backup) == (1, 2, "backup-20260102T000000Z")  # D: and home skipped
 
 
 @pytest.mark.parametrize(
@@ -402,27 +402,6 @@ def test_backup_sync_page_lists_games_and_snapshots_now(tmp_path: Path) -> None:
             win.close()
             win.deleteLater()
             app.processEvents()
-
-
-def test_ludusavi_plans_multiple_home_files_with_one_zip_open(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    home = tmp_path / "home"
-    folder = tmp_path / "backup"
-    folder.mkdir()
-    files = {}
-    with zipfile.ZipFile(folder / "full.zip", "w") as archive:
-        for name in ("a.sav", "b.sav", "c.sav"):
-            original = str(home / ".local" / "share" / "game" / name)
-            files[original] = {"size": 1, "hash": "0" * 40}
-            archive.writestr(f"drive-0/{original.lstrip('/')}", b"x")
-    mapping = {"name": "Game", "backups": [{"name": "full.zip", "files": files}]}
-    opener = Mock(wraps=zipfile.ZipFile)
-    monkeypatch.setattr(ludusavi.zipfile, "ZipFile", opener)
-
-    _, plan, skipped = ludusavi._plan_sources(folder, home, mapping=mapping)
-    assert skipped == 0 and len(plan) == 3
-    opener.assert_called_once()
 
 
 def test_snapshot_collects_saves_once_and_matches_existing_digest(
@@ -720,16 +699,10 @@ def test_a38_non_proton_user_ci_file_var_home_and_windows_steamcloud(tmp_path: P
         pfx / "drive_c", ("users", "murilo", "Documents", "MyGame", "save.dat"), match_file=True
     )[-1] == "Save.dat"
 
-    # 3. _target_for supports cross-user /home/<u1> and /var/home/<u2>
+    # 3. _target_for ignores Unix paths under /home/<u1> and /var/home/<u2>
     local_home = Path("/var/home/murilo")
-    assert lds._target_for("", ("home", "deck", ".local", "share", "G", "s.sav"), local_home) == (
-        "home",
-        (".local", "share", "G", "s.sav"),
-    )
-    assert lds._target_for("", ("var", "home", "bazzite", ".config", "G", "s.sav"), local_home) == (
-        "home",
-        (".config", "G", "s.sav"),
-    )
+    assert lds._target_for("", ("home", "deck", ".local", "share", "G", "s.sav"), local_home) is None
+    assert lds._target_for("", ("var", "home", "bazzite", ".config", "G", "s.sav"), local_home) is None
 
     # 4. _snapshot_target captures Windows Steam userdata cloud files
     assert lds._snapshot_target(
