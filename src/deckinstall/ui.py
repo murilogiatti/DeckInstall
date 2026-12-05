@@ -2645,7 +2645,6 @@ class MainWindow(QMainWindow):
 
         self._filter_library_list()
         self._update_library_action_states()
-        self._retarget_stale_defaults(standalone_games)
         if rows:
             self._measure_library_sizes(entries, standalone_games, external_games, paths_snapshot)
         if self._initial_scan_pending:
@@ -2693,15 +2692,6 @@ class MainWindow(QMainWindow):
         worker.failed.connect(lambda _err: _finish({}))
         worker.start()
 
-
-    def _retarget_stale_defaults(self, standalone_games: list[StandaloneGame]) -> None:
-        """Point games whose default Proton is gone at the current default."""
-        try:
-            from .proton_policy import retarget_stale_default_games
-
-            retarget_stale_default_games(standalone_games)
-        except Exception:
-            logging.exception("Could not refresh launchers with a missing Proton")
 
     def _refresh_shortcuts(
         self, *, on_done: Callable[[], None] | None = None, refresh_libraries: bool = True,

@@ -359,8 +359,7 @@ def _resolve_proton_path(proton_name: str) -> str:
     """Resolve a Proton tool name to a filesystem path for PROTONPATH when possible."""
     name = proton_name.strip()
     if not name:
-        # "Default (newest)": bake the newest installed UMU-Proton into the launcher; updating
-        # UMU-Proton rewrites these launchers (proton_policy.retarget_default_games).
+        # "Default (newest)": the newest installed UMU-Proton, looked up on every run.
         from .runtime_manager import list_default_proton_dirs
 
         newest = list_default_proton_dirs()

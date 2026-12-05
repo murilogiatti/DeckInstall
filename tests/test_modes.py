@@ -138,21 +138,3 @@ def test_system_proton_and_runtime_handling(tmp_path: Path, monkeypatch: pytest.
     )
     cmd, _, _ = game_runner.build_run_plan(game)
     assert cmd[0] == str(sys_umu)
-
-
-def test_stale_default_launcher_is_retargeted(tmp_path: Path, monkeypatch) -> None:
-    from types import SimpleNamespace
-
-    from deckinstall import proton_policy
-
-    newest = tmp_path / "UMU-Proton-11.0-2"
-    newest.mkdir()
-    script = tmp_path / "launch.sh"
-    script.write_text(f"export PROTONPATH={tmp_path / 'GE-Proton11-14'}\n", encoding="utf-8")
-    game = SimpleNamespace(proton_name="", launch_script=script, name="G", meta={})
-    monkeypatch.setattr(proton_policy, "newest_default_proton", lambda: newest)
-    calls: list[object] = []
-    monkeypatch.setattr(proton_policy, "refresh_integration_files", calls.append)
-    assert proton_policy.retarget_stale_default_games([game]) == 1  # type: ignore[list-item]
-    script.write_text(f"export PROTONPATH={newest}\n", encoding="utf-8")
-    assert proton_policy.retarget_stale_default_games([game]) == 0  # type: ignore[list-item]

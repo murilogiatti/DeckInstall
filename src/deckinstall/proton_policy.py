@@ -1,7 +1,7 @@
 """Per-game Proton policy: "Default (newest)" or pinned, previous version, update and pruning.
 
-A game in "default" mode has an empty ``proton_name``: its launcher is written with the newest
-installed UMU-Proton, and updating UMU-Proton rewrites those launchers.  The version a game ran
+A game in "default" mode has an empty ``proton_name``: `deckinstall run` starts it with the newest
+installed UMU-Proton, so updating UMU-Proton needs no launcher rewrite.  The version a game ran
 before a change is kept in ``meta["proton_previous"]`` so "Use previous version" is one click.
 Only the current and the previous UMU-Proton are kept, unless a game is pinned to another one.
 """
@@ -9,8 +9,6 @@ Only the current and the previous UMU-Proton are kept, unless a game is pinned t
 from __future__ import annotations
 
 import logging
-import re
-import shlex
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -118,7 +116,8 @@ def set_games_proton(game_dirs: Iterable[Path], tool_name: str) -> tuple[int, li
 
 
 def retarget_default_games(previous_name: str, games: Iterable[StandaloneGame] | None = None) -> int:
-    """After the default Proton changes, rewrite the launchers of every "Default" game to match."""
+    """After the default Proton changes, remember the one "Default" games ran before (for "Use previous
+    version"). Their launchers need no rewrite: `deckinstall run` picks the newest UMU-Proton each time."""
     newest = newest_default_proton()
     moved = 0
     for game in games if games is not None else list_standalone_games():
@@ -128,7 +127,6 @@ def retarget_default_games(previous_name: str, games: Iterable[StandaloneGame] |
             game.meta["proton_previous"] = previous_name
         game.meta["proton_mode"] = DEFAULT
         try:
-            refresh_integration_files(game)
             _write_manifest(game)
             moved += 1
         except OSError as exc:
@@ -139,43 +137,3 @@ def retarget_default_games(previous_name: str, games: Iterable[StandaloneGame] |
                 exc,
             )
     return moved
-
-
-def retarget_stale_default_games(games: Iterable[StandaloneGame] | None = None) -> int:
-    """Rewrite "Default" launchers whose baked PROTONPATH no longer exists (e.g. a system package upgrade),
-    or that still bake a legacy compatibility tool once a UMU-Proton is installed (it is the default now).
-    The legacy one is kept as the game's previous version, so going back is one click."""
-    newest = newest_default_proton()
-    if newest is None:
-        return 0
-    moved = 0
-    for game in games if games is not None else list_standalone_games():
-        if not is_default(game) or game.meta.get("read_only_future"):
-            continue
-        try:
-            text = game.launch_script.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        match = re.search(r"^export PROTONPATH=(.+)$", text, re.MULTILINE)
-        if match is None:
-            continue
-        try:
-            baked = shlex.split(match.group(1))[0]
-        except (ValueError, IndexError):
-            continue
-        legacy = _rm._parse_umu_proton_version(Path(baked).name) is None
-        if baked == str(newest) or (Path(baked).is_dir() and not legacy):
-            continue
-        try:
-            # Match _apply: persist the launcher before committing the manifest.
-            refresh_integration_files(game)
-            if legacy and Path(baked).is_dir():
-                game.meta["proton_previous"] = Path(baked).name
-                game.meta["proton_mode"] = DEFAULT
-                _write_manifest(game)
-            moved += 1
-        except OSError as exc:
-            logging.warning("Could not retarget %s: %s", game.name, exc)
-    return moved
-
-
