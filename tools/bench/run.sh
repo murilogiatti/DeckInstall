@@ -6,7 +6,7 @@
 #   PYTHON    interpreter with PySide6, vdf and requests (e.g. .venv/bin/python)
 #   SRC_DIR   folder that contains the deckinstall package (e.g. src)
 #   DATA_ROOT on a real disk, not a RAM /tmp: needs ~10 GB free. Its path must contain "di-bench".
-#   LABEL     name in the results (e.g. g15, deck)
+#   LABEL     name in the results (e.g. laptop, deck)
 #
 # On the Steam Deck over SSH, run it as a user unit so it survives the SSH session:
 #   systemd-run --user --unit=di-bench --collect --working-directory=$PWD /bin/bash -c 'tools/bench/run.sh ... > out 2>&1'

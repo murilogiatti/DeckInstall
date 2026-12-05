@@ -21,10 +21,10 @@ MOUNTINFO = "\n".join(
         "26 22 0:30 / /run/user/1000 rw - tmpfs tmpfs rw",
         "27 22 0:31 / /mnt/ram rw - tmpfs tmpfs rw",
         "28 22 179:1 / /run/media/deck/SD rw,nosuid - ext4 /dev/mmcblk0p1 rw",
-        "29 22 8:17 / /media/murilo/HD rw - ntfs3 /dev/sdb1 rw",
+        "29 22 8:17 / /media/alex/HD rw - ntfs3 /dev/sdb1 rw",
         "30 22 8:33 /@jogos /mnt/jogos rw - btrfs /dev/sdc1 rw",
         "31 22 8:33 /@jogos /mnt/jogos-again rw - btrfs /dev/sdc1 rw",
-        "32 22 8:49 / /media/murilo/Meu\\040HD rw - exfat /dev/sdd1 rw",
+        "32 22 8:49 / /media/alex/Meu\\040HD rw - exfat /dev/sdd1 rw",
         "33 22 8:65 / /var/mnt/extra rw - xfs /dev/sde1 rw",
         "34 22 259:3 /deck /home/deck/HD rw - ext4 /dev/nvme0n1p3 rw",
     ]
@@ -39,8 +39,8 @@ def test_mounted_disks_reads_mountinfo_only() -> None:
         disks = scanner.mounted_disks(MOUNTINFO)
     assert disks == sorted(
         [
-            Path("/media/murilo/HD"),
-            Path("/media/murilo/Meu HD"),  # \040 decoded
+            Path("/media/alex/HD"),
+            Path("/media/alex/Meu HD"),  # \040 decoded
             Path("/mnt/jogos"),  # the same btrfs subvolume mounted twice counts once
             Path("/run/media/deck/SD"),
             Path("/var/mnt/extra"),

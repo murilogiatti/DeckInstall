@@ -51,7 +51,7 @@ def test_steam_deck(tmp_path: Path) -> None:
 
 
 def test_hybrid_laptop_amd_apu_and_rtx(tmp_path: Path) -> None:
-    _machine(tmp_path, "AuthenticAMD", "AMD Ryzen 5 5600H with Radeon Graphics", "Dell G15 5515")
+    _machine(tmp_path, "AuthenticAMD", "AMD Ryzen 5 5600H with Radeon Graphics", "ROG Strix G16")
     _gpu(tmp_path, 1, "0000:01:00.0", "0x10de", "nvidia", boot=False, nvidia_model="NVIDIA GeForce RTX 3050 Laptop GPU")
     _gpu(tmp_path, 2, "0000:06:00.0", "0x1002", "amdgpu", boot=True, vram=512, gc=(9, 3))
     (tmp_path / "sys/module/nvidia").mkdir(parents=True)

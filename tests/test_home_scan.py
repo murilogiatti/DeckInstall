@@ -162,7 +162,7 @@ def test_only_games_are_listed_other_programs_flagged(tmp_path, monkeypatch) -> 
 
 
 def test_java_programs_are_not_games_but_lwjgl_games_are(tmp_path) -> None:
-    """A program bundled with its own JRE (Brazil's IRPF/DCTF) is not a game; LWJGL games still are."""
+    """A program bundled with its own JRE (e.g. a tax return program) is not a game; LWJGL games still are."""
     from deckinstall import scanner
 
     tax = tmp_path / "irpf2023"

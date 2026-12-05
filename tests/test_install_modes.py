@@ -157,7 +157,7 @@ def test_card_remove_lists_only_its_component(tmp_path: Path) -> None:
 
 
 def test_remove_runtimes_table_shows_full_names_and_wraps_games(tmp_path: Path) -> None:
-    # A real G15: "UMU-Proton-11.0-2e-..." was cut and the 11 games using it ended in "...".
+    # A long runtime name was cut and the games using it ended in "...".
     import os
 
     from PySide6.QtWidgets import QDialog, QTableWidget

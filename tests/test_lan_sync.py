@@ -213,7 +213,7 @@ def test_trusted_peer_pairing_token_reconnect_and_revocation(tmp_path: Path) -> 
 
     # 2b. Reverse direction: original host (SteamDeck) connects to original client (PC) with blank code!
     _make_rev(repo_host, "stella", "rev-3", b"v3-from-deck")
-    with lan_sync.LanSyncServer(repo_cli, "Dell", bind_host="127.0.0.1", broadcast=False, trusted_path=t_cli) as srv_rev:
+    with lan_sync.LanSyncServer(repo_cli, "Laptop", bind_host="127.0.0.1", broadcast=False, trusted_path=t_cli) as srv_rev:
         peer_rev = lan_sync.probe_peer("127.0.0.1", srv_rev.port)
         res_rev = lan_sync.sync_with_peer(peer_rev, "", repo_host, trusted_path=t_host)
         assert res_rev.pushed == 1 and res_rev.pulled == 0 and res_rev.paired is True
@@ -564,7 +564,7 @@ def test_server_tracks_live_activity_and_sync_complete(tmp_path: Path) -> None:
     _make_rev(repo_host, "kiborg", "rev-host-1", b"host-save")
     _make_rev(repo_cli, "stellar-blade", "rev-deck-1", b"deck-save")
 
-    with lan_sync.LanSyncServer(repo_host, "Dell", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv:
+    with lan_sync.LanSyncServer(repo_host, "Laptop", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv:
         assert srv.activity.state == "waiting"
         peer = lan_sync.probe_peer("127.0.0.1", srv.port)
         res = lan_sync.sync_with_peer(
@@ -614,12 +614,12 @@ def test_save_origin_shows_remote_device_and_ludusavi(tmp_path: Path) -> None:
     ]
     rows = {r.slug: r for r in build_save_rows([t_deck, t_ludu, t_local, t_steam], archives)}
     sync_origins = {"stellar-blade": "Valve Galileo"}
-    local_dev = "Dell G15 5515"
+    local_dev = "ROG Strix G16"
 
     assert _format_save_origin(rows["stellar-blade"], sync_origins, local_dev)[0] == "Valve Galileo"
     assert _format_save_origin(rows["hollow-knight"], sync_origins, local_dev)[0] == "Ludusavi"
     assert _format_save_origin(rows["old-game"], sync_origins, local_dev)[0] == "Ludusavi"
-    assert _format_save_origin(rows["kiborg"], sync_origins, local_dev)[0] == "Dell G15 5515"
+    assert _format_save_origin(rows["kiborg"], sync_origins, local_dev)[0] == "ROG Strix G16"
     assert _format_save_origin(rows["returnal"], sync_origins, local_dev)[0] == "Steam"
 
 

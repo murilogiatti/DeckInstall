@@ -179,10 +179,10 @@ def test_ludusavi_fixture_with_differential_zip_child(tmp_path: Path) -> None:
   when: "2026-01-01T00:00:00Z"
   os: windows
   files:
-    C:/Users/Murilo/AppData/Roaming/Fixture/a.sav:
+    C:/Users/Alex/AppData/Roaming/Fixture/a.sav:
       hash: {_sha1(base_a)}
       size: {len(base_a)}
-    "C:/Users/Murilo/AppData/Roaming/Fixture/b.sav":
+    "C:/Users/Alex/AppData/Roaming/Fixture/b.sav":
       hash: {_sha1(base_b)}
       size: {len(base_b)}
     "D:/Games/Fixture/local.sav":
@@ -197,14 +197,14 @@ def test_ludusavi_fixture_with_differential_zip_child(tmp_path: Path) -> None:
   - name: backup-20260102T000000Z
     when: "2026-01-02T00:00:00Z"
     files:
-      C:/Users/Murilo/AppData/Roaming/Fixture/a.sav:
+      C:/Users/Alex/AppData/Roaming/Fixture/a.sav:
         hash: {_sha1(new_a)}
         size: {len(new_a)}
-      C:/Users/Murilo/AppData/Roaming/Fixture/b.sav: ~
+      C:/Users/Alex/AppData/Roaming/Fixture/b.sav: ~
 """
 
     def extra(game: Path) -> None:
-        roaming = game / "drive-C" / "Users" / "Murilo" / "AppData" / "Roaming" / "Fixture"
+        roaming = game / "drive-C" / "Users" / "Alex" / "AppData" / "Roaming" / "Fixture"
         roaming.mkdir(parents=True)
         (roaming / "a.sav").write_bytes(base_a)
         (roaming / "b.sav").write_bytes(base_b)
@@ -214,7 +214,7 @@ def test_ludusavi_fixture_with_differential_zip_child(tmp_path: Path) -> None:
         cfg.parent.mkdir(parents=True)
         cfg.write_bytes(b"ini")
         with zipfile.ZipFile(game / "backup-20260102T000000Z.zip", "w") as zf:
-            zf.writestr("drive-C/Users/Murilo/AppData/Roaming/Fixture/a.sav", new_a)
+            zf.writestr("drive-C/Users/Alex/AppData/Roaming/Fixture/a.sav", new_a)
 
     game = _fixture(tmp_path, yaml, extra)
     prefix = tmp_path / "pfx"
@@ -230,8 +230,8 @@ def test_ludusavi_fixture_with_differential_zip_child(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "bad_path",
     [
-        "C:/Users/Murilo/../../../../etc/evil.sav",
-        "C:/Users/Murilo/./x.sav",
+        "C:/Users/Alex/../../../../etc/evil.sav",
+        "C:/Users/Alex/./x.sav",
         "relative/evil.sav",
     ],
 )
@@ -676,9 +676,9 @@ def test_a36_concurrent_snapshot_and_index_updates_create_distinct_zips(tmp_path
 
 
 def test_a38_non_proton_user_ci_file_var_home_and_windows_steamcloud(tmp_path: Path) -> None:
-    # 1. Non-Proton prefix (users/murilo) + case-preserving overwrite on Save.dat
+    # 1. Non-Proton prefix (users/alex) + case-preserving overwrite on Save.dat
     pfx = tmp_path / "lutris_pfx"
-    target_save = pfx / "drive_c" / "users" / "murilo" / "Documents" / "MyGame" / "Save.dat"
+    target_save = pfx / "drive_c" / "users" / "alex" / "Documents" / "MyGame" / "Save.dat"
     target_save.parent.mkdir(parents=True)
     target_save.write_bytes(b"old")
 
@@ -696,11 +696,11 @@ def test_a38_non_proton_user_ci_file_var_home_and_windows_steamcloud(tmp_path: P
     (home / ".config" / "G" / "Config.ini").write_bytes(b"upper")
     assert save_sync._ci_path(home, (".config", "G", "config.ini"), match_file=False) == (".config", "G", "config.ini")
     assert save_sync._ci_path(
-        pfx / "drive_c", ("users", "murilo", "Documents", "MyGame", "save.dat"), match_file=True
+        pfx / "drive_c", ("users", "alex", "Documents", "MyGame", "save.dat"), match_file=True
     )[-1] == "Save.dat"
 
     # 3. _target_for ignores Unix paths under /home/<u1> and /var/home/<u2>
-    local_home = Path("/var/home/murilo")
+    local_home = Path("/var/home/alex")
     assert lds._target_for("", ("home", "deck", ".local", "share", "G", "s.sav"), local_home) is None
     assert lds._target_for("", ("var", "home", "bazzite", ".config", "G", "s.sav"), local_home) is None
 

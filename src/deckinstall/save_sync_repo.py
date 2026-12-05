@@ -151,7 +151,7 @@ def device_id() -> str:
 
 
 def device_label() -> str:
-    """The machine model (e.g. "Jupiter", "Dell G15 5515"): shown in conflicts, never a user name."""
+    """The machine model (e.g. "Jupiter", "ROG Strix G16"): shown in conflicts, never a user name."""
     try:
         vendor = Path("/sys/class/dmi/id/sys_vendor").read_text(encoding="utf-8").strip()
         product = Path("/sys/class/dmi/id/product_name").read_text(encoding="utf-8").strip()

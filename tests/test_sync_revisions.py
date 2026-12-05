@@ -891,24 +891,24 @@ def test_m31_b07_sync_reconciliation_symlink_saves_size_and_slug_collision(tmp_p
     (src_pfx / "drive_c" / "users" / "steamuser" / "Documents" / "s.sav").write_bytes(b"remote-save")
     save_sync.push_game_saves("CrossUser", src_pfx, sync_root)
 
-    # Pull into a non-Proton Wine prefix (users/murilo) must immediately report IN_SYNC!
+    # Pull into a non-Proton Wine prefix (users/alex) must immediately report IN_SYNC!
     dst_pfx = tmp_path / "dst_pfx"
-    (dst_pfx / "drive_c" / "users" / "murilo" / "Documents").mkdir(parents=True)
+    (dst_pfx / "drive_c" / "users" / "alex" / "Documents").mkdir(parents=True)
     pulled, _ = save_sync.pull_game_saves("CrossUser", dst_pfx, sync_root, snapshots_root=tmp_path / "s")
     assert pulled == 1
-    assert (dst_pfx / "drive_c" / "users" / "murilo" / "Documents" / "s.sav").read_bytes() == b"remote-save"
+    assert (dst_pfx / "drive_c" / "users" / "alex" / "Documents" / "s.sav").read_bytes() == b"remote-save"
     plan = save_sync.plan_sync_all([("CrossUser", dst_pfx)], sync_root)
     assert plan[0].action == "IN_SYNC"
 
     # Symlinked latest.zip must be ignored by pull_game_saves & plan_sync_all.
     evil_zip = tmp_path / "evil.zip"
     with zipfile.ZipFile(evil_zip, "w") as zf:
-        zf.writestr("save/users/murilo/Documents/s.sav", b"evil")
+        zf.writestr("save/users/alex/Documents/s.sav", b"evil")
     sym_sync = tmp_path / "sym_sync"
     (sym_sync / "crossuser").mkdir(parents=True)
     (sym_sync / "crossuser" / "latest.zip").symlink_to(evil_zip)
     assert save_sync.pull_game_saves("CrossUser", dst_pfx, sym_sync) == (0, None)
-    assert (dst_pfx / "drive_c" / "users" / "murilo" / "Documents" / "s.sav").read_bytes() == b"remote-save"
+    assert (dst_pfx / "drive_c" / "users" / "alex" / "Documents" / "s.sav").read_bytes() == b"remote-save"
 
     # collect_save_targets keeps distinct games colliding on slug ("DOOM" 1993 vs 2016) with distinct prefixes.
     pfx1 = tmp_path / "pfx1"
