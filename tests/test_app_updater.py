@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import stat
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 from unittest.mock import Mock
@@ -17,6 +19,7 @@ from unittest.mock import Mock
 import pytest
 
 from deckinstall import app_updater
+from deckinstall.i18n import tr
 
 
 def _make_streaming_response(chunks: list[bytes], total_size: int | None = None) -> mock.MagicMock:
@@ -356,6 +359,7 @@ class AppUpdaterTests(unittest.TestCase):
         self.assertEqual(info.expected_sha256, "")
         self.assertEqual(info.cannot_update_reason, "bad_signature")
 
+    @mock.patch.object(app_updater, "__version__", "0.47.1")
     def test_download_and_replace_appimage_sha256_verify_and_mismatch(self) -> None:
         old_bytes = b"old-appimage-bytes"
         new_chunks = [b"new-appimage-", b"payload-bytes"]
@@ -428,6 +432,7 @@ class AppUpdaterTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), old_bytes)
             self.assertFalse(any(p.name.endswith(".tmp") for p in tmp_dir.iterdir()))
 
+    @mock.patch.object(app_updater, "__version__", "0.47.1")
     def test_download_and_replace_appimage_fails_closed_when_sha256_empty(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "DeckInstall.AppImage"
@@ -494,9 +499,10 @@ def test_appimage_resolves_checksum_only_for_selected_release_asset(
 ) -> None:
     target = tmp_path / "DeckInstall.AppImage"
     target.touch()
+    monkeypatch.setattr(app_updater, "__version__", "0.47.1")
     monkeypatch.setattr(app_updater, "get_running_appimage", lambda: target)
     monkeypatch.setattr(app_updater, "_normalize_arch", lambda *_: "x86_64")
-    monkeypatch.setattr(app_updater, "_verify_sha256sums_signature", lambda *_: "")
+    monkeypatch.setattr(app_updater, "_verify_release_signature", lambda *_: "")
     name = "DeckInstall-99.0.0-x86_64.AppImage"
     base_url = f"https://github.com/{app_updater.GITHUB_REPO}/releases/download/99.0.0/"
     release = Mock()
@@ -523,6 +529,123 @@ def test_appimage_resolves_checksum_only_for_selected_release_asset(
     assert info.can_self_update == valid
     assert info.expected_sha256 == ("b" * 64 if valid else "")
     assert info.cannot_update_reason == ("" if valid else "no_checksum")
+
+
+@pytest.mark.parametrize(
+    ("tag", "has_update"),
+    [
+        ("v0.49.0", True), ("0.49.0", True), ("v0.49.0-rc1", False),
+        ("v0.49.0+x", False), ("vv0.49.0", False), ("V0.49.0", False),
+        (" v0.49.0", False), ("v0.49.0\n", False), ("0.49", False), ("0.49.0.1", False),
+    ],
+)
+def test_update_check_requires_a_three_part_release_tag(
+    monkeypatch: pytest.MonkeyPatch, tag: str, has_update: bool,
+) -> None:
+    monkeypatch.setattr(app_updater, "__version__", "0.48.0")
+    assert app_updater.check_app_update(fetch_json=lambda _: {"tag_name": tag}).has_update is has_update
+
+
+@pytest.mark.parametrize(
+    ("case", "error_key"),
+    [
+        ("valid", ""),
+        ("retagged_older_version", "updates.release_version_mismatch"),
+        ("installed_is_newer", "updates.release_version_mismatch"),
+        ("wrong_architecture", "updates.release_arch_mismatch"),
+        ("wrong_hash", "updates.release_hash_mismatch"),
+        ("invalid_signature", "updates.reason_bad_signature"),
+        ("missing_signature", ""),
+        ("missing_manifest", ""),
+        ("legacy_release", ""),
+        ("legacy_release_rejected", ""),
+        ("manifest_prerelease", "updates.release_version_mismatch"),
+        ("manifest_build", "updates.release_version_mismatch"),
+        ("manifest_with_v", "updates.release_version_mismatch"),
+    ],
+)
+def test_signed_release_manifest_controls_appimage_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, error_key: str,
+) -> None:
+    target = tmp_path / "DeckInstall.AppImage"
+    target.write_bytes(b"installed AppImage")
+    data = b"downloaded AppImage"
+    digest = hashlib.sha256(data).hexdigest()
+    latest = "0.48.0" if case == "legacy_release" else "0.49.0"
+    manifest_version = {
+        "retagged_older_version": "0.46.0",
+        "manifest_prerelease": f"{latest}-rc1",
+        "manifest_build": f"{latest}+x",
+        "manifest_with_v": f"v{latest}",
+    }.get(case, latest)
+    name = f"DeckInstall-{latest}-x86_64.AppImage"
+    sums = f"{digest}  {name}\n".encode()
+    signing_dir = tmp_path / "signing"
+    signing_dir.mkdir()
+    public_key, signature = _generate_signing_key_and_sign(signing_dir, sums)
+    manifest = json.dumps({
+        "version": manifest_version,
+        "files": [{
+            "name": name,
+            "arch": "aarch64" if case == "wrong_architecture" else "x86_64",
+            "sha256": "0" * 64 if case == "wrong_hash" else digest,
+        }],
+    }).encode()
+    manifest_path = signing_dir / "release.json"
+    manifest_path.write_bytes(manifest)
+    subprocess.run(
+        ["ssh-keygen", "-q", "-Y", "sign", "-f", str(signing_dir / "test_release_key"),
+         "-n", "deckinstall-release", str(manifest_path)],
+        check=True,
+    )
+    assets = {name: data, "SHA256SUMS": sums, "SHA256SUMS.sig": signature}
+    legacy = case in ("legacy_release", "legacy_release_rejected")
+    if not legacy and case != "missing_manifest":
+        assets["release.json"] = manifest + b"\n" if case == "invalid_signature" else manifest
+    if not legacy and case != "missing_signature":
+        assets["release.json.sig"] = manifest_path.with_suffix(".json.sig").read_bytes()
+
+    base_url = f"{app_updater.GITHUB_RELEASE_DOWNLOAD_PREFIX}v{latest}/"
+    request = mock.Mock(side_effect=lambda url, **_: _make_raw_response(assets[url.removeprefix(base_url)]))
+    monkeypatch.setattr(app_updater, "__version__", "0.48.0" if case == "legacy_release_rejected" else "0.47.1")
+    monkeypatch.setattr(app_updater, "RELEASE_SIGNING_PUBLIC_KEY", public_key)
+    monkeypatch.setattr(app_updater, "get_running_appimage", lambda: target)
+    monkeypatch.setattr(app_updater.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(app_updater, "_request_github_with_validated_redirects", request)
+    translate = mock.Mock(wraps=tr)
+    monkeypatch.setattr(app_updater, "tr", translate)
+    info = app_updater.check_app_update(fetch_json=lambda _: {
+        "tag_name": f"v{latest}",
+        "assets": [{"name": asset_name, "browser_download_url": base_url + asset_name} for asset_name in assets],
+    })
+
+    if case in ("missing_signature", "missing_manifest", "legacy_release_rejected"):
+        assert not info.can_self_update
+        assert info.cannot_update_reason == "no_release_manifest"
+        if case == "legacy_release_rejected":
+            request.assert_not_called()
+    else:
+        assert info.can_self_update
+        if case == "installed_is_newer":
+            monkeypatch.setattr(app_updater, "__version__", "0.50.0")
+        if case.startswith("manifest_"):
+            # Bypass the independent tag filter to exercise manifest validation at replacement time.
+            info = replace(info, latest_version=manifest_version)
+        if error_key:
+            with pytest.raises(RuntimeError) as exc_info:
+                app_updater.download_and_replace_appimage(info)
+            translate.assert_called_once_with(error_key)
+            assert str(exc_info.value) != error_key
+        else:
+            if case == "legacy_release":
+                with mock.patch.object(app_updater, "__version__", "0.48.0"):
+                    with pytest.raises(RuntimeError) as exc_info:
+                        app_updater.download_and_replace_appimage(info)
+                assert str(exc_info.value) == tr("updates.reason_no_release_manifest")
+            assert app_updater.download_and_replace_appimage(info) == target
+
+    assert target.read_bytes() == (data if case in ("valid", "legacy_release") else b"installed AppImage")
+    assert not list(tmp_path.glob("*.AppImage.tmp"))
 
 
 class TestAppUpdaterRegressions(unittest.TestCase):

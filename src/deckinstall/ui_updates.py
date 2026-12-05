@@ -106,6 +106,7 @@ def _reason_text(entry: dict[str, Any]) -> str:
         "no_asset": tr("updates.reason_no_asset"),
         "no_checksum": tr("updates.reason_no_checksum"),
         "no_signature": tr("updates.reason_no_signature"),
+        "no_release_manifest": tr("updates.reason_no_release_manifest"),
         "bad_signature": tr("updates.reason_bad_signature"),
         "no_verifier": tr("updates.reason_no_verifier"),
     }.get(str(entry["reason"]), "")

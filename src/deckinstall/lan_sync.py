@@ -78,6 +78,7 @@ LAN_TEMP_RE = re.compile(r"\.(?:lan-[a-z0-9_]{8}|[A-Za-z0-9._-]{1,128}\.[a-f0-9]
 MAX_AUTH_FAILURES = 5
 MAX_CONCURRENT_CONNS = 16
 MAX_CONNS_PER_IP = 4
+MAX_PREAUTH_CONNS = 8
 HEADER_DEADLINE_SECS = 30.0
 MIN_FREE_DISK_BYTES = 1 * 1024 * 1024 * 1024  # 1 GiB minimum free space after PUT
 MAX_PEER_SESSION_BYTES = 8 * 1024 * 1024 * 1024
@@ -707,6 +708,7 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         self.completed_pair: _PendingPair | None = None
         self.pairing_closed = False
         self.conn_sem = threading.BoundedSemaphore(MAX_CONCURRENT_CONNS)
+        self.preauth_sem = threading.BoundedSemaphore(MAX_PREAUTH_CONNS)
         self.active_ip_conns: dict[str, int] = {}
         self.peer_bytes_uploaded: dict[str, int] = {}
         super().__init__(addr, _SyncRequestHandler)
@@ -907,7 +909,22 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
     def handle_one_request(self) -> None:
         if isinstance(self.rfile, _DeadlineReader):
             self.rfile.set_deadline(time.monotonic() + HEADER_DEADLINE_SECS)
-        super().handle_one_request()
+        self._preauth_slot = False
+        try:
+            super().handle_one_request()
+        finally:
+            if self._preauth_slot:
+                self.server.preauth_sem.release()
+
+    def parse_request(self) -> bool:
+        if not super().parse_request():
+            return False
+        if self.path == "/info" or self.path.startswith("/pair/"):
+            self._preauth_slot = self.server.preauth_sem.acquire(blocking=False)
+            if not self._preauth_slot:
+                self.send_error(503)
+                return False
+        return True
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return

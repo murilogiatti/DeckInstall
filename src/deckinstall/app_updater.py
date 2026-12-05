@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import platform
 import re
@@ -21,6 +22,7 @@ import requests
 
 from . import __version__
 from .fsutil import clean_child_env, file_lock
+from .i18n import tr
 
 GITHUB_REPO = "murilogiatti/DeckInstall"
 GITHUB_RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -30,12 +32,14 @@ GITHUB_RELEASE_DOWNLOAD_PREFIX = f"https://github.com/{GITHUB_REPO}/releases/dow
 RELEASE_SIGNING_PUBLIC_KEY = (
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICzxaLnAqYnH2TJe2bgkF3G5f4dcXa/Vv1W4XvGGmIrF deckinstall-release"
 )
+MANIFEST_REQUIRED_SINCE = (0, 48, 0)
 _SIGNER_IDENTITY = "release"
 _SIGNER_NAMESPACE = "deckinstall-release"
 _VERIFY_TIMEOUT_SECONDS = 15
 
 _CHUNK_SIZE = 65536
 _MAX_CHECKSUM_BYTES = 512 * 1024
+_MAX_RELEASE_MANIFEST_BYTES = 512 * 1024
 _MAX_SIGNATURE_BYTES = 64 * 1024
 _MAX_APPIMAGE_BYTES = 512 * 1024 * 1024  # 512 MiB hard cap on downloaded AppImage stream
 _ALLOWED_URL_HOSTS = frozenset(
@@ -48,6 +52,7 @@ _ALLOWED_URL_HOSTS = frozenset(
     }
 )
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_RELEASE_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
 
 def _validate_github_url(url: str) -> str:
@@ -109,8 +114,8 @@ class AppUpdateInfo:
     is_appimage: bool
     appimage_path: Path | None
     can_self_update: bool
-    # "", "not_appimage", "not_writable", "no_asset", "no_checksum", "no_signature", "bad_signature", "no_verifier"
     cannot_update_reason: str
+    release_manifest: tuple[bytes, bytes] | None = None
 
 
 def parse_semver(version_str: str) -> tuple[int, ...]:
@@ -201,13 +206,13 @@ def _download_small_asset(
     timeout: float,
     max_bytes: int,
 ) -> bytes | None:
-    """Download a small release metadata asset (SHA256SUMS or .sig) within max_bytes."""
+    """Download a small release metadata asset within max_bytes."""
     url = next((str(a.get("browser_download_url") or "") for a in assets if a.get("name") == asset_name), "")
     if not url:
         return None
-    url = _validate_release_asset_url(url)
     data = bytearray()
     try:
+        url = _validate_release_asset_url(url)
         with _request_github_with_validated_redirects(url, headers=headers, timeout=timeout, stream=True) as response:
             response.raise_for_status()
             for chunk in response.iter_content(chunk_size=_CHUNK_SIZE):
@@ -228,8 +233,8 @@ def _write_private_file(path: Path, data: bytes) -> None:
         os.close(fd)
 
 
-def _verify_sha256sums_signature(sums_bytes: bytes, sig_bytes: bytes) -> str:
-    """Verify SHA256SUMS against SHA256SUMS.sig using ssh-keygen -Y verify.
+def _verify_release_signature(payload: bytes, sig_bytes: bytes) -> str:
+    """Verify signed release metadata using ssh-keygen -Y verify.
 
     Returns "" on success, or a cannot_update_reason ("no_verifier" or "bad_signature").
     """
@@ -240,7 +245,7 @@ def _verify_sha256sums_signature(sums_bytes: bytes, sig_bytes: bytes) -> str:
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_path = Path(tmp_dir)
         allowed_path = tmp_path / "allowed_signers"
-        sig_path = tmp_path / "SHA256SUMS.sig"
+        sig_path = tmp_path / "release.sig"
         _write_private_file(
             allowed_path,
             f"{_SIGNER_IDENTITY} {RELEASE_SIGNING_PUBLIC_KEY}\n".encode(),
@@ -261,7 +266,7 @@ def _verify_sha256sums_signature(sums_bytes: bytes, sig_bytes: bytes) -> str:
                     "-s",
                     str(sig_path),
                 ],
-                input=sums_bytes,
+                input=payload,
                 capture_output=True,
                 timeout=_VERIFY_TIMEOUT_SECONDS,
                 check=False,
@@ -298,13 +303,49 @@ def _resolve_signed_checksum(
     sig_bytes = _download_small_asset(assets, "SHA256SUMS.sig", headers, timeout, _MAX_SIGNATURE_BYTES)
     if sig_bytes is None:
         return "", "no_signature"
-    verify_err = _verify_sha256sums_signature(sums_bytes, sig_bytes)
+    verify_err = _verify_release_signature(sums_bytes, sig_bytes)
     if verify_err:
         return "", verify_err
     sha256 = _parse_sha256sums(sums_bytes, name)
     if not sha256:
         return "", "no_checksum"
     return sha256, ""
+
+
+def _verify_release_manifest(info: AppUpdateInfo, payload: bytes, signature: bytes, actual_sha256: str) -> None:
+    verify_err = _verify_release_signature(payload, signature)
+    if verify_err == "no_verifier":
+        raise RuntimeError(tr("updates.reason_no_verifier"))
+    if verify_err:
+        raise RuntimeError(tr("updates.reason_bad_signature"))
+    try:
+        manifest = json.loads(payload)
+    except (ValueError, RecursionError) as exc:
+        raise RuntimeError(tr("updates.invalid_release_manifest")) from exc
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), list):
+        raise RuntimeError(tr("updates.invalid_release_manifest"))
+    version = manifest.get("version")
+    if (
+        not isinstance(version, str)
+        or not _RELEASE_VERSION_RE.fullmatch(version)
+        or version != info.latest_version
+        or parse_semver(version) <= parse_semver(__version__)
+    ):
+        raise RuntimeError(tr("updates.release_version_mismatch"))
+
+    entries = [entry for entry in manifest["files"] if isinstance(entry, dict) and entry.get("name") == info.asset_name]
+    if len(entries) != 1:
+        raise RuntimeError(tr("updates.invalid_release_manifest"))
+    entry = entries[0]
+    if entry.get("arch") != _normalize_arch():
+        raise RuntimeError(tr("updates.release_arch_mismatch"))
+    digest = entry.get("sha256")
+    if (
+        not isinstance(digest, str)
+        or digest.lower() != actual_sha256
+        or (info.expected_sha256 and info.expected_sha256.lower() != actual_sha256)
+    ):
+        raise RuntimeError(tr("updates.release_hash_mismatch"))
 
 
 def check_app_update(
@@ -334,17 +375,19 @@ def check_app_update(
             if hasattr(response, "close"):
                 response.close()
 
-    tag_name = str(data.get("tag_name") or "").strip()
-    latest_version = tag_name.lstrip("vV")
-    has_update = parse_semver(latest_version) > parse_semver(current_version)
+    tag_name = str(data.get("tag_name") or "")
+    latest_version = tag_name.removeprefix("v")
+    current_semver = parse_semver(current_version)
+    has_update = bool(_RELEASE_VERSION_RE.fullmatch(latest_version)) and parse_semver(latest_version) > current_semver
 
     assets = data.get("assets") or []
     asset = _select_appimage_asset(assets, _normalize_arch())
     download_url = str(asset.get("browser_download_url") or "") if asset else ""
-    if download_url:
+    if has_update and download_url:
         download_url = _validate_release_asset_url(download_url)
     asset_name = str(asset.get("name") or "") if asset else ""
     expected_sha256 = ""
+    release_manifest = None
 
     release_notes = str(data.get("body") or "")
     raw_html_url = str(data.get("html_url") or GITHUB_RELEASES_URL)
@@ -363,6 +406,22 @@ def check_app_update(
     elif has_update and not download_url:
         can_self_update = False
         cannot_update_reason = "no_asset"
+    elif has_update and (
+        current_semver >= MANIFEST_REQUIRED_SINCE
+        or any(a.get("name") in ("release.json", "release.json.sig") for a in assets)
+    ):
+        payload = _download_small_asset(assets, "release.json", headers, timeout, _MAX_RELEASE_MANIFEST_BYTES)
+        signature = _download_small_asset(assets, "release.json.sig", headers, timeout, _MAX_SIGNATURE_BYTES)
+        cannot_update_reason = "no_release_manifest"
+        if payload and signature and asset is not None:
+            try:
+                expected_sha256 = _extract_sha256(asset)
+            except ValueError:
+                cannot_update_reason = "bad_signature"
+            else:
+                release_manifest = (payload, signature)
+                cannot_update_reason = ""
+        can_self_update = release_manifest is not None
     elif has_update:
         expected_sha256, cannot_update_reason = _resolve_signed_checksum(assets, asset_name, headers, timeout)
         if expected_sha256 and asset is not None:
@@ -393,6 +452,7 @@ def check_app_update(
         appimage_path=appimage_path,
         can_self_update=can_self_update,
         cannot_update_reason=cannot_update_reason,
+        release_manifest=release_manifest,
     )
 
 
@@ -408,9 +468,12 @@ def download_and_replace_appimage(
     """Download the new AppImage, verify its SHA-256, and atomically replace the current one."""
     if not info.can_self_update or not info.download_url or info.appimage_path is None:
         raise ValueError("Self-update is not available for the provided AppUpdateInfo.")
-    if not info.expected_sha256:
-        raise RuntimeError("Missing expected SHA-256 digest")
-    if not _SHA256_HEX_RE.match(info.expected_sha256):
+    if info.release_manifest is None:
+        if parse_semver(__version__) >= MANIFEST_REQUIRED_SINCE:
+            raise RuntimeError(tr("updates.reason_no_release_manifest"))
+        if not info.expected_sha256:
+            raise RuntimeError("Missing expected SHA-256 digest")
+    if info.expected_sha256 and not _SHA256_HEX_RE.match(info.expected_sha256):
         raise RuntimeError("Invalid expected SHA-256 digest")
     download_url = _validate_release_asset_url(info.download_url)
 
@@ -478,8 +541,11 @@ def _replace_appimage(
             progress_cb(100)
 
         actual_sha256 = hasher.hexdigest()
-        if actual_sha256.lower() != info.expected_sha256.lower():
+        if info.release_manifest is None and actual_sha256 != info.expected_sha256.lower():
             raise RuntimeError("SHA256 mismatch")
+
+        if info.release_manifest is not None:
+            _verify_release_manifest(info, *info.release_manifest, actual_sha256)
 
         current = target_path.lstat()
         if (
