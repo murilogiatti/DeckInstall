@@ -1163,6 +1163,8 @@
   "lan_sync.failure_disk_full": "There is not enough free space on the receiving device.",
   "lan_sync.failure_quota": "Transfer quota for this session reached.",
   "lan_sync.failure_peer_limit": "Transfer limit on the other device. Update DeckInstall on that device.",
+  "lan_sync.failure_legacy_size": "The other device runs an old version of DeckInstall and does not receive saves above 128 MiB; update it.",
+  "lan_sync.interrupted": "The sync was interrupted by the other device: {recv} received. You can review what arrived.",
   "lan_sync.failure_prepare": "Could not prepare the local save for sharing.",
   "lan_sync.failure_transfer": "Revision transfer failed.",
   "save_sync.conflict_title": "Resolve save conflict",

@@ -67,6 +67,13 @@ LEGACY_MAX_EXPANDED_BYTES = 1024 * 1024 * 1024
 TRANSFER_CHUNK_BYTES = 1024 * 1024
 TLS_RECORD_BYTES = 16 * 1024
 TRANSFER_IDLE_SECS = 60.0
+# Total upload deadline: fixed allowance plus the time at a slow-but-acceptable rate.
+TRANSFER_BASE_SECS = 120.0
+TRANSFER_MIN_BYTES_PER_SEC = 256 * 1024
+MAX_GAME_NAMES = 5000
+MAX_GAME_NAME_CHARS = 200
+REVISION_CACHE_ENTRIES = 512
+NAME_CACHE_ENTRIES = MAX_GAME_NAMES
 # Hashing before GET headers and validating after PUT can take minutes on removable media.
 REVISION_WORK_BYTES_PER_SEC = 2 * 1024 * 1024
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
@@ -187,6 +194,7 @@ class LanSyncActivity:
     pending_pair_accepted: bool = False
     failures: tuple[tuple[str, str], ...] = ()
     game_names: tuple[tuple[str, str], ...] = ()
+    active_requests: int = 0
 
 
 @dataclass
@@ -447,30 +455,76 @@ def list_repo_revisions(repo_root: Path) -> dict[str, list[str]]:
     return out
 
 
+def _clean_game_name(name: str) -> str:
+    return "".join(c for c in name[:MAX_GAME_NAME_CHARS] if c.isprintable())
+
+
+# Revisions are immutable, so (path, size, mtime_ns) identifies the name inside the ZIP.
+_name_cache: dict[tuple[str, int, int], str] = {}
+_name_cache_lock = threading.Lock()
+
+
 def _game_names(repo_root: Path, revisions: dict[str, list[str]]) -> dict[str, str]:
     names: dict[str, str] = {}
     for game, revs in revisions.items():
         if not revs:
             continue
+        if len(names) >= MAX_GAME_NAMES:
+            break
         try:
             path = _revision_path(repo_root, game, revs[-1])
-            with os.fdopen(open_regular_fd(path), "rb") as source, _open_revision_zip(source) as zf:
-                name = save_sync_repo._read_manifest(zf).get("game_name")
+            stat = path.stat()
+            key = (str(path), stat.st_size, stat.st_mtime_ns)
+            with _name_cache_lock:
+                cached = _name_cache.get(key)
+            if cached is None:
+                with os.fdopen(open_regular_fd(path), "rb") as source, _open_revision_zip(source) as zf:
+                    name = save_sync_repo._read_manifest(zf).get("game_name")
+                cached = _clean_game_name(name) if isinstance(name, str) else ""
+                with _name_cache_lock:
+                    if len(_name_cache) >= NAME_CACHE_ENTRIES:
+                        del _name_cache[next(iter(_name_cache))]
+                    _name_cache[key] = cached
         except (_RevisionError, OSError, EOFError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error):
             continue
-        if isinstance(name, str) and name:
-            names[game] = "".join(c for c in name[:256] if c.isprintable())
+        if cached:
+            names[game] = cached
     return names
 
 
 def _read_game_names(raw: object) -> dict[str, str]:
     if not isinstance(raw, dict):
         return {}
-    return {
-        game: "".join(c for c in name[:256] if c.isprintable())
-        for game, name in raw.items()
-        if isinstance(game, str) and is_safe_id(game) and isinstance(name, str)
-    }
+    names: dict[str, str] = {}
+    for game, name in raw.items():
+        if len(names) >= MAX_GAME_NAMES:
+            break
+        if isinstance(game, str) and is_safe_id(game) and isinstance(name, str):
+            names[game] = _clean_game_name(name)
+    return names
+
+
+def _split_oversize_revisions(
+    repo_root: Path, revisions: dict[str, list[str]], limit: int,
+) -> tuple[dict[str, list[str]], list[str]]:
+    """Drop revisions whose ZIP exceeds *limit*; also return the games that lost any."""
+    kept: dict[str, list[str]] = {}
+    skipped: list[str] = []
+    for game, revs in revisions.items():
+        fits: list[str] = []
+        for rev_id in revs:
+            try:
+                size = _revision_path(repo_root, game, rev_id).stat().st_size
+            except (_RevisionError, OSError):
+                size = 0  # Let the revision request report the real problem.
+            if size > limit:
+                if game not in skipped:
+                    skipped.append(game)
+            else:
+                fits.append(rev_id)
+        if fits:
+            kept[game] = fits
+    return kept, skipped
 
 
 def _revision_path(repo_root: Path, game: str, rev_id: str) -> Path:
@@ -552,20 +606,34 @@ def _receive_revision(
 
 
 def _clean_revision_temps(repo_root: Path) -> None:
-    if repo_root.is_symlink() or not repo_root.is_dir():
+    try:
+        if repo_root.is_symlink() or not repo_root.is_dir():
+            return
+    except OSError:
+        logging.warning("Unable to check %s for LAN temporary files", repo_root, exc_info=True)
         return
     cutoff = time.time() - ORPHAN_TEMP_AGE_SECS
-    for game_dir in repo_root.iterdir():
+    try:
+        game_dirs = list(repo_root.iterdir())
+    except OSError:
+        logging.warning("Unable to scan %s for LAN temporary files", repo_root, exc_info=True)
+        return
+    for game_dir in game_dirs:
         revs_dir = game_dir / "revs"
-        if game_dir.is_symlink() or revs_dir.is_symlink() or not revs_dir.is_dir():
+        try:
+            if game_dir.is_symlink() or revs_dir.is_symlink() or not revs_dir.is_dir():
+                continue
+            temps = list(revs_dir.glob(".*.tmp"))
+        except OSError:
+            logging.warning("Unable to scan %s for LAN temporary files", revs_dir, exc_info=True)
             continue
-        for path in revs_dir.glob(".*.tmp"):
+        for path in temps:
             if LAN_TEMP_RE.fullmatch(path.name):
                 try:
                     if not path.is_symlink() and path.stat().st_mtime < cutoff:
                         path.unlink(missing_ok=True)
                 except OSError:
-                    logging.debug("Unable to remove LAN temporary file %s", path, exc_info=True)
+                    logging.warning("Unable to remove LAN temporary file %s", path, exc_info=True)
 
 
 def _revision_hash(source: BinaryIO) -> tuple[int, str]:
@@ -703,6 +771,8 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         self.games_received: set[str] = set()
         self.games_sent: set[str] = set()
         self.activity_updated_at = 0.0
+        self.active_requests = 0
+        self.revision_hashes: dict[tuple[str, int, int, int, int], str] = {}
         self.lock = threading.Lock()
         self.pending_pair: _PendingPair | None = None
         self.completed_pair: _PendingPair | None = None
@@ -736,7 +806,9 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
                 if failures:
                     self.activity_failures.setdefault(peer_id, set()).update(failures)
             if game_names is not None:
-                self.activity_game_names.update(game_names)
+                for game, name in game_names.items():
+                    if game in self.activity_game_names or len(self.activity_game_names) < MAX_GAME_NAMES:
+                        self.activity_game_names[game] = name[:MAX_GAME_NAME_CHARS]
             if sent_game:
                 self.pulled_by_peers += 1
                 self.games_sent.add(sent_game)
@@ -768,7 +840,19 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
                     failure for peer_failures in self.activity_failures.values() for failure in peer_failures
                 })),
                 game_names=tuple(self.activity_game_names.items()),
+                active_requests=self.active_requests,
             )
+
+    def request_started(self) -> None:
+        with self.lock:
+            self.active_requests += 1
+
+    def request_finished(self, authenticated: bool) -> None:
+        with self.lock:
+            self.active_requests -= 1
+            # Only the syncing peer's own requests count as activity: /info polls must not keep it "syncing".
+            if authenticated and self.activity_state == "syncing":
+                self.activity_updated_at = time.monotonic()
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         # Perform TLS handshake in the worker thread with a strict timeout so an idle TCP
@@ -834,8 +918,8 @@ class _DeadlineReader:
     def set_deadline(self, deadline: float) -> None:
         self._deadline = deadline
 
-    def set_transfer_timeout(self) -> None:
-        self._deadline = float("inf")
+    def set_transfer_timeout(self, length: int) -> None:
+        self._deadline = time.monotonic() + TRANSFER_BASE_SECS + length / TRANSFER_MIN_BYTES_PER_SEC
         self._io_timeout = TRANSFER_IDLE_SECS
 
     def read1(self, size: int) -> bytes:
@@ -910,9 +994,13 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
         if isinstance(self.rfile, _DeadlineReader):
             self.rfile.set_deadline(time.monotonic() + HEADER_DEADLINE_SECS)
         self._preauth_slot = False
+        self._request_counted = False
+        self._authenticated = False
         try:
             super().handle_one_request()
         finally:
+            if self._request_counted:
+                self.server.request_finished(self._authenticated)
             if self._preauth_slot:
                 self.server.preauth_sem.release()
 
@@ -924,6 +1012,8 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             if not self._preauth_slot:
                 self.send_error(503)
                 return False
+        self._request_counted = True
+        self.server.request_started()
         return True
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
@@ -984,6 +1074,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             self.server.seen_nonces.add(nonce)
         self._peer_name = peer_label or client_ip
         self._peer_quota_key = peer_id if using_token else client_ip
+        self._authenticated = True
         return 200, auth_key, nonce
 
     def _send_signed(
@@ -1004,6 +1095,30 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             _send_revision(revision[2], length, self.connection)
         elif body:
             self.wfile.write(body)
+
+    def _client_sends_rev_limit(self) -> bool:
+        try:
+            return int(self.headers.get("X-Max-Rev-Bytes") or 0) > 0
+        except (TypeError, ValueError):
+            return False
+
+    def _revision_hash(self, target: Path, source: BinaryIO) -> tuple[int, str]:
+        stat = os.fstat(source.fileno())
+        # Inode and ctime change when a file is replaced, even with the same size and preserved mtime.
+        key = (str(target), stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns)
+        with self.server.lock:
+            digest = self.server.revision_hashes.get(key)
+        if digest is not None and 0 < stat.st_size <= MAX_REV_BYTES:
+            source.seek(0)
+            return stat.st_size, digest
+        length, digest = _revision_hash(source)
+        with self.server.lock:
+            cache = self.server.revision_hashes
+            cache.pop(key, None)
+            while len(cache) >= REVISION_CACHE_ENTRIES:
+                del cache[next(iter(cache))]
+            cache[key] = digest
+        return length, digest
 
     def _parse_rev_path(self) -> tuple[str, str] | None:
         raw = urllib.parse.unquote(self.path)
@@ -1042,8 +1157,21 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
 
         if self.path == "/manifest":
             revs = list_repo_revisions(self.server.repo_root)
-            names = _game_names(self.server.repo_root, revs)
-            running = self.server.running_slugs() if self.server.running_slugs is not None else ()
+            try:
+                names = _game_names(self.server.repo_root, revs)
+            except Exception:
+                logging.exception("Could not read LAN game names")
+                names = {}
+            running: Sequence[str] = ()
+            if self.server.running_slugs is not None:
+                try:
+                    running = self.server.running_slugs()
+                except Exception:
+                    logging.exception("Could not list running games for LAN manifest")
+            skipped: list[str] = []
+            if not self._client_sends_rev_limit():
+                # A pre-0.48 client aborts the whole sync on a revision above 128 MiB.
+                revs, skipped = _split_oversize_revisions(self.server.repo_root, revs, LEGACY_MAX_REV_BYTES)
             payload = json.dumps({
                 **revs,
                 "_running": {"slugs": [s for s in running if is_safe_id(s)]},
@@ -1052,6 +1180,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             self.server.record_activity(
                 state="syncing", peer_device=self._peer_name, peer_id=self._peer_quota_key,
                 reset_failures=True, game_names=names,
+                failures=tuple((game, "legacy_size") for game in skipped),
             )
             self._send_signed(200, payload, "application/json", auth_key, nonce)
             return
@@ -1068,7 +1197,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             if not target.is_file():
                 raise _RevisionError("missing")
             with os.fdopen(open_regular_fd(target), "rb") as source:
-                length, digest = _revision_hash(source)
+                length, digest = self._revision_hash(target, source)
                 self.connection.settimeout(TRANSFER_IDLE_SECS)
                 sending = True
                 self._send_signed(
@@ -1126,7 +1255,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
         try:
             target = _revision_path(self.server.repo_root, game, rev_id)
             if isinstance(self.rfile, _DeadlineReader):
-                self.rfile.set_transfer_timeout()
+                self.rfile.set_transfer_timeout(length)
             ready = self._continue_upload if self.headers.get("Expect") == "100-continue" else None
             created = _receive_revision(target, length, declared_sha, self.rfile.read1, ready=ready)
         except (_RevisionError, OSError) as exc:
@@ -1563,6 +1692,9 @@ def _https_response(
         headers: dict[str, str] = {}
         nonce = ""
         if key is not None:
+            if method == "GET" and path == "/manifest":
+                # Lets the host know it may list revisions above the legacy 128 MiB limit.
+                headers["X-Max-Rev-Bytes"] = str(MAX_REV_BYTES)
             nonce = secrets.token_hex(16)
             body_sha = upload[1] if upload is not None else hashlib.sha256(body).hexdigest()
             headers["X-Nonce"] = nonce

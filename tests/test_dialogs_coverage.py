@@ -350,6 +350,50 @@ def test_lan_auto_share_skips_open_games_without_prompt_and_connect_checks_in_wo
     assert exchange.call_count == int(approve)
 
 
+@pytest.mark.parametrize("active_requests", [0, 1], ids=["idle-interrupted", "request-in-flight"])
+def test_lan_host_treats_idle_client_as_interrupted_only_without_active_requests(
+    window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, active_requests: int,
+) -> None:
+    monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _: [
+        save_sync_dialog.SaveTarget("Idle Game", tmp_path / "idle", None, None, None),
+    ])
+    monkeypatch.setattr(lan_sync_dialog, "running_game_prefixes", lambda prefixes: set())
+    monkeypatch.setattr(lan_sync_dialog, "LAN_REPLICA_DIR", tmp_path / "replica")
+    monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", Mock(return_value=(0, ())))
+    activity = lan_sync.LanSyncActivity(
+        state="syncing", peer_device="Other PC", recv=2, updated_at=monotonic() - lan_sync_dialog.SYNC_IDLE_SECS - 1,
+        active_requests=active_requests,
+    )
+    server = Mock(activity=activity, stats=(0, 0), formatted_code="123-456", short_fp="ABC", port=1234)
+    monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
+    monkeypatch.setattr(lan_sync_dialog, "get_local_ips", lambda: ["127.0.0.1"])
+    monkeypatch.setattr(lan_sync_dialog, "discover_peers", lambda **_: [])
+    review = Mock()
+    monkeypatch.setattr(save_sync_dialog, "open_save_sync_dialog", review)
+    syncing = tr("lan_sync.share_syncing", device="Other PC", sent=0, recv=2)
+    interrupted = tr("lan_sync.interrupted", recv=2)
+    seen_at: list[float] = []
+
+    def watch(dialog: QDialog) -> bool:
+        texts = {label.text() for label in dialog.findChildren(QLabel)}
+        if active_requests == 0:
+            return interrupted in texts
+        assert interrupted not in texts
+        if syncing in texts:
+            seen_at.append(monotonic())
+        if seen_at and monotonic() - seen_at[0] > 1.0:
+            return _escape(dialog)
+        return False
+
+    _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [watch])
+
+    if active_requests == 0:
+        review.assert_called_once()
+        assert review.call_args.kwargs["folder_override"] == tmp_path / "replica"
+    else:
+        review.assert_not_called()
+
+
 def test_winetricks_busy_escape_and_explicit_cancel(
     window: ui.MainWindow, game: StandaloneGame, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

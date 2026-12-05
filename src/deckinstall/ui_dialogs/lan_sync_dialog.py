@@ -12,6 +12,7 @@ One screen, two cards:
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -35,6 +36,7 @@ from ..i18n import tr
 from ..lan_sync import (
     PAIR_TIMEOUT_SECS,
     DiscoveredPeer,
+    LanSyncActivity,
     LanSyncResult,
     LanSyncServer,
     discover_peers,
@@ -56,6 +58,8 @@ if TYPE_CHECKING:
     from ..ui import MainWindow
 
 LAN_REPLICA_DIR = DEFAULT_SAVES_DIR / "lan_sync_replica"
+# Between requests the other device may hash a 2 GiB save (well over a minute on slow storage).
+SYNC_IDLE_SECS = 120.0
 
 
 def _running_target_slugs(targets: list[SyncGameTarget], replica_root: Path) -> list[str]:
@@ -220,6 +224,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             "disk_full": tr("lan_sync.failure_disk_full"),
             "quota": tr("lan_sync.failure_quota"),
             "peer_limit": tr("lan_sync.failure_peer_limit"),
+            "legacy_size": tr("lan_sync.failure_legacy_size"),
             "prepare": tr("lan_sync.failure_prepare"),
             "transfer": tr("lan_sync.failure_transfer"),
         }
@@ -398,11 +403,21 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     btn_apply_received.clicked.connect(_open_received_review)
     btn_review_partial.clicked.connect(_open_received_review)
 
+    def _interrupted(act: LanSyncActivity) -> bool:
+        # The client never sent /sync-complete. Only call it abandoned when no request is in
+        # flight (long transfers keep one open) and the server has been quiet for a while.
+        return (
+            act.state == "syncing" and act.active_requests == 0
+            and time.monotonic() - act.updated_at >= SYNC_IDLE_SECS
+        )
+
     def _auto_review_received() -> None:
         srv = server_box[0]
         if srv is not None and not share_prep_failures and not state["preparing"]:
             activity = srv.activity
-            if activity.state == "completed" and not activity.failures:
+            if (
+                activity.state == "completed" and not activity.failures
+            ) or (_interrupted(activity) and activity.recv > 0):
                 _open_received_review()
                 return
         state["auto_review_scheduled"] = False
@@ -446,6 +461,14 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                 lbl_share_stats.setText(
                     tr("lan_sync.share_completed_sent", device=peer, sent=act.sent)
                 )
+        elif _interrupted(act):
+            lbl_share_stats.setText(tr("lan_sync.interrupted", recv=act.recv))
+            if (
+                act.recv > 0 and not state["auto_review_scheduled"] and not state["preparing"]
+                and not act.pending_pair_id
+            ):
+                state["auto_review_scheduled"] = True
+                QTimer.singleShot(450, dlg, _auto_review_received)
         elif act.state == "syncing":
             lbl_share_stats.setText(
                 tr("lan_sync.share_syncing", device=peer, sent=act.sent, recv=act.recv)

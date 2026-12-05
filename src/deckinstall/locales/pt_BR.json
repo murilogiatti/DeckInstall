@@ -1163,6 +1163,8 @@
   "lan_sync.failure_disk_full": "O aparelho que recebe a revisão está sem espaço livre suficiente.",
   "lan_sync.failure_quota": "A cota de transferência da sessão foi atingida.",
   "lan_sync.failure_peer_limit": "Limite de transferência no outro aparelho. Atualize o DeckInstall nesse aparelho.",
+  "lan_sync.failure_legacy_size": "O outro aparelho usa uma versão antiga do DeckInstall e não recebe saves acima de 128 MiB; atualize-o.",
+  "lan_sync.interrupted": "A sincronização foi interrompida pelo outro aparelho: {recv} recebidos. Você pode revisar o que chegou.",
   "lan_sync.failure_prepare": "Não foi possível preparar o save local para o compartilhamento.",
   "lan_sync.failure_transfer": "Falha na transferência da revisão.",
   "save_sync.conflict_title": "Resolver conflito de saves",
