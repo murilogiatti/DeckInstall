@@ -107,21 +107,19 @@ class SaveIntegrityTests(unittest.TestCase):
             self.assertTrue((source / "pfx" / "drive_c" / "link").is_symlink())
             self.assertFalse(target.exists())
 
-    def test_prune_all_snapshots_spans_current_and_legacy_and_skips_protected_and_symlinks(self) -> None:
+    def test_prune_all_snapshots_skips_old_root_protected_and_symlinks(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             saves_dir = root / "saves"
-            legacy_dir = root / "legacy"
-            cur_game = saves_dir / "snapshots" / "kiborg"
-            leg_game = legacy_dir / "snapshots" / "kiborg"
+            legacy_dir = root / "Backups" / "DeckInstall"
+            cur_game = saves_dir / "snapshots" / "game"
+            leg_game = legacy_dir / "snapshots" / "game"
             cur_game.mkdir(parents=True)
             leg_game.mkdir(parents=True)
 
-            # 2 newer snapshots in current root + 3 older snapshots in legacy root = 5 normal snapshots
+            # The backup folder has a snapshot of its own.
             files = [
-                (leg_game / "20261116-100001-optiscaler-install.zip", 100),
-                (leg_game / "20261116-100002-optiscaler-install.zip", 200),
-                (leg_game / "20261116-100003-optiscaler-install.zip", 300),
+                (leg_game / "20261116-100001-install.zip", 100),
                 (cur_game / "20261117-100004-migration.zip", 400),
                 (cur_game / "20261122-100005-remove-game.zip", 500),
             ]
@@ -130,21 +128,22 @@ class SaveIntegrityTests(unittest.TestCase):
                 os.utime(path, (ts, ts))
 
             # Protected snapshot and symlinked target must never be deleted
-            protected = leg_game / "20261115-090000-pre-restore.zip"
+            protected = cur_game / "20261115-090000-pre-restore.zip"
             protected.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
             os.utime(protected, (50, 50))
             outside = root / "outside.zip"
             outside.write_bytes(b"keep-me")
-            symlink_zip = leg_game / "20261114-080000-symlink.zip"
+            symlink_zip = cur_game / "20261114-080000-symlink.zip"
             symlink_zip.symlink_to(outside)
 
-            removed = save_sync.prune_all_snapshots(3, saves_dir=saves_dir, legacy_backups_dir=legacy_dir)
-            self.assertEqual(removed, 2)
-            self.assertFalse(files[0][0].exists())
+            with mock.patch.object(Path, "home", return_value=root):
+                removed = save_sync.prune_all_snapshots(1, saves_dir=saves_dir)
+                listed = save_sync.list_save_archives(saves_dir=saves_dir)
+            self.assertNotIn(files[0][0], {entry.path for entry in listed})
+            self.assertEqual(removed, 1)
+            self.assertTrue(files[0][0].exists())
             self.assertFalse(files[1][0].exists())
             self.assertTrue(files[2][0].exists())
-            self.assertTrue(files[3][0].exists())
-            self.assertTrue(files[4][0].exists())
             self.assertTrue(protected.exists())
             self.assertTrue(symlink_zip.is_symlink())
             self.assertTrue(outside.exists())

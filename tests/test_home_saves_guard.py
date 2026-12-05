@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import zipfile
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
-from deckinstall import fsutil, save_sync, steam_paths
 from deckinstall import ludusavi as lds
+from deckinstall import save_sync, save_sync_repo, steam_paths
 from deckinstall.i18n import tr
 from deckinstall.ui_dialogs import save_sync_dialog as ssd
 
@@ -95,7 +94,7 @@ def test_restore_skips_legacy_home_entries_and_lists_them(tmp_path: Path, home: 
     assert list(home.rglob("*")) == []
 
 
-def test_restore_and_pull_reject_home_only_archives_without_recording_sync_base(tmp_path: Path, home: Path) -> None:
+def test_restore_rejects_home_only_snapshots(tmp_path: Path, home: Path) -> None:
     snap = tmp_path / "snaps" / "game" / "home-only.zip"
     snap.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(snap, "w") as zf:
@@ -107,36 +106,35 @@ def test_restore_and_pull_reject_home_only_archives_without_recording_sync_base(
         save_sync.restore_snapshot_safely(snap, tmp_path / "pfx", "Game", dest_root=tmp_path / "snaps")
     assert list(home.rglob("*")) == []
 
+@pytest.mark.parametrize("include_prefix_save", [False, True])
+def test_pull_skips_legacy_home_entries(tmp_path: Path, home: Path, include_prefix_save: bool) -> None:
     sync_root = tmp_path / "sync"
-    latest = _zip(sync_root / "game" / "latest.zip", {"home/.config/Game/config.lua": b"legacy"})
-    (sync_root / "game" / "meta.json").write_text(json.dumps({"sha256": fsutil.file_sha256(latest)}))
-    pfx = tmp_path / "pfx"
-    (pfx / "drive_c").mkdir(parents=True)
-    with pytest.raises(RuntimeError, match="legacy home-folder"):
-        save_sync.pull_game_saves("Game", pfx, sync_root, snapshots_root=tmp_path / "snaps", allow_unverified=True)
-    assert list(home.rglob("*")) == []
-    assert not (pfx / ".deckinstall_sync_base.json").exists()
-    assert not (pfx / ".deckinstall_sync_link.json").exists()
-
-
-def test_mixed_pull_reports_skipped_home_entries(tmp_path: Path, home: Path) -> None:
-    sync_root = tmp_path / "sync"
-    latest = _zip(
-        sync_root / "game" / "latest.zip",
-        {
-            "users/steamuser/Documents/save.dat": b"pfx-save",
-            f"home/{ALLOWED}": b"legacy-home",
-        },
-    )
-    (sync_root / "game" / "meta.json").write_text(json.dumps({"sha256": fsutil.file_sha256(latest)}))
-    pfx = tmp_path / "pfx"
-    (pfx / "drive_c").mkdir(parents=True)
+    save_sync_repo.open_sync_root(sync_root)
+    rev_id = save_sync_repo.new_rev_id()
+    entries = {f"save/home/{ALLOWED}": b"legacy-home"}
+    if include_prefix_save:
+        entries["save/users/player/Documents/save.dat"] = b"prefix-save"
+    archive = _zip(sync_root / "game" / "revs" / f"{rev_id}.zip", entries)
+    with zipfile.ZipFile(archive, "a") as zf:
+        digest, count, size = save_sync_repo.save_entries_digest(zf)
+        zf.writestr(
+            save_sync_repo.REV_MANIFEST,
+            save_sync_repo.revision_manifest(rev_id, (), "a" * 32, digest, count, size, "Game"),
+        )
+    prefix = tmp_path / "prefix"
+    (prefix / "drive_c").mkdir(parents=True)
     skipped: list[str] = []
-    restored, _ = save_sync.pull_game_saves(
-        "Game", pfx, sync_root, snapshots_root=tmp_path / "snaps", allow_unverified=True, skipped=skipped
-    )
-    assert restored == 1
-    assert skipped == [ALLOWED]
+    if include_prefix_save:
+        restored, _ = save_sync.pull_game_saves(
+            "Game", prefix, sync_root, snapshots_root=tmp_path / "snaps", skipped=skipped,
+        )
+        assert restored == 1
+        assert skipped == [ALLOWED]
+    else:
+        with pytest.raises(RuntimeError, match="legacy home-folder"):
+            save_sync.pull_game_saves("Game", prefix, sync_root, snapshots_root=tmp_path / "snaps")
+        assert not (prefix / ".deckinstall_sync_base.json").exists()
+        assert not (prefix / ".deckinstall_sync_link.json").exists()
     assert list(home.rglob("*")) == []
 
 

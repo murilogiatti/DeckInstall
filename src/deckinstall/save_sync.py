@@ -81,7 +81,6 @@ SYNC_REASON_CODES: tuple[str, ...] = (
     "both_changed",
     "no_base",
     "none",
-    "unverified",
     "arriving",
     "diverged",
     "multi_heads",
@@ -442,47 +441,20 @@ _PROTECTED_SNAPSHOT_RE = re.compile(
 )
 
 
-def _legacy_snapshot_dir_for(snap_dir: Path, legacy_backups_dir: Path | None = None) -> Path | None:
-    """Return the legacy ~/Backups/DeckInstall/snapshots/<slug> folder matching snap_dir, if present."""
-    name = snap_dir.name
-    if not name or name == "state" or name.startswith(".") or "/" in name or "\\" in name or ".." in name:
-        return None
-    legacy_root = (legacy_backups_dir or (Path.home() / "Backups" / "DeckInstall")) / "snapshots"
-    if legacy_root.is_symlink() or not legacy_root.is_dir():
-        return None
-    candidate = legacy_root / name
-    if candidate.is_symlink() or not candidate.is_dir():
-        return None
-    try:
-        if candidate.resolve() == snap_dir.resolve():
-            return None
-    except OSError:
-        return None
-    return candidate
-
-
-def _rotate_snapshots(snap_dir: Path, max_keep: int, *, extra_dirs: tuple[Path, ...] = ()) -> int:
-    """Keep at most max_keep newest normal .zip snapshots across snap_dir + extra_dirs (safety/imports preserved)."""
+def _rotate_snapshots(snap_dir: Path, max_keep: int) -> int:
+    """Keep at most max_keep newest normal .zip snapshots in snap_dir (safety/imports preserved)."""
     if max_keep <= 0:
         return 0
-    dirs = [d for d in (snap_dir, *extra_dirs) if not d.is_symlink() and d.is_dir()]
-    if not dirs:
+    if snap_dir.is_symlink() or not snap_dir.is_dir():
         return 0
     zips: list[tuple[float, str, Path]] = []
-    seen: set[Path] = set()
-    for folder in dirs:
-        for p in folder.glob("*.zip"):
-            if p.is_symlink() or not p.is_file() or _PROTECTED_SNAPSHOT_RE.search(p.name):
-                continue
-            try:
-                resolved = p.resolve()
-                if resolved in seen:
-                    continue
-                seen.add(resolved)
-                st = p.stat()
-            except OSError:
-                continue
-            zips.append((st.st_mtime, p.name, p))
+    for path in snap_dir.glob("*.zip"):
+        if path.is_symlink() or not path.is_file() or _PROTECTED_SNAPSHOT_RE.search(path.name):
+            continue
+        try:
+            zips.append((path.stat().st_mtime, path.name, path))
+        except OSError:
+            continue
     zips.sort(key=lambda item: (item[0], item[1]), reverse=True)
     removed = 0
     for _, _, old_zip in zips[max_keep:]:
@@ -498,31 +470,17 @@ def prune_all_snapshots(
     max_keep: int,
     *,
     saves_dir: Path | None = None,
-    legacy_backups_dir: Path | None = None,
 ) -> int:
-    """Enforce max_keep newest normal snapshots per game across current and legacy snapshot folders."""
-    if max_keep <= 0:
+    """Enforce max_keep newest normal snapshots per game."""
+    root = (saves_dir or DEFAULT_SAVES_DIR) / "snapshots"
+    if max_keep <= 0 or root.is_symlink() or not root.is_dir():
         return 0
-    current_root = (saves_dir or DEFAULT_SAVES_DIR) / "snapshots"
-    legacy_root = (legacy_backups_dir or (Path.home() / "Backups" / "DeckInstall")) / "snapshots"
-    slugs: set[str] = set()
-    for root in (current_root, legacy_root):
-        if not root.is_symlink() and root.is_dir():
-            for child in root.iterdir():
-                if child.is_dir() and not child.is_symlink() and not child.name.startswith("."):
-                    slugs.add(child.name)
     removed = 0
-    for slug in sorted(slugs):
-        cur = current_root / slug
-        leg = legacy_root / slug
-        has_cur = not cur.is_symlink() and cur.is_dir()
-        has_leg = not leg.is_symlink() and leg.is_dir()
-        if not has_cur and not has_leg:
+    for folder in sorted(root.iterdir()):
+        if folder.is_symlink() or not folder.is_dir() or folder.name.startswith("."):
             continue
-        primary = cur if has_cur else leg
-        extras = (leg,) if (has_cur and has_leg) else ()
-        with _snapshot_dir_lock(primary):
-            removed += _rotate_snapshots(primary, max_keep, extra_dirs=extras)
+        with _snapshot_dir_lock(folder):
+            removed += _rotate_snapshots(folder, max_keep)
     return removed
 
 
@@ -870,8 +828,7 @@ def snapshot_prefix_saves(
             index.update(digest=digest, zip=target_zip.name)
         index["name"] = game_name
         _write_snapshot_index(snap_dir, index)
-        legacy_dir = _legacy_snapshot_dir_for(snap_dir) if dest_root is None else None
-        _rotate_snapshots(snap_dir, max_keep, extra_dirs=(legacy_dir,) if legacy_dir is not None else ())
+        _rotate_snapshots(snap_dir, max_keep)
         return target_zip
 
 
@@ -1804,7 +1761,6 @@ def pull_game_saves(
     prefix_dir: Path,
     sync_root: Path,
     snapshots_root: Path | None = None,
-    allow_unverified: bool = False,
     game_dir: Path | None = None,
     steam_appid: int | None = None,
     *,
@@ -1829,56 +1785,37 @@ def pull_game_saves(
         _check_expected_heads(state, expected_heads)
         distinct = state.distinct_heads()
         if not distinct:
-            legacy = game_sync_dir / repo.LEGACY_ZIP
-            if state.waiting and not state.legacy_unverified:
+            if state.waiting:
                 raise RuntimeError(
                     f"Sync archive checksum mismatch for {game_name}: the shared version is incomplete "
                     "or damaged (still being copied?); nothing was restored"
                 )
-            if state.legacy_unverified and not allow_unverified:
-                raise RuntimeError(f"Missing sync metadata or checksum for {game_name}")
-            if not (state.legacy_unverified and legacy.is_file() and not legacy.is_symlink()):
-                return 0, None
-            source = repo.Revision(
-                rev_id="", path=legacy, parents=(), save_id="", content_digest="", file_count=0,
-                uncompressed_bytes=0, created_at=0.0, legacy=True,
-            )
-            staging = repo.local_staging_dir()
-            staging.mkdir(parents=True, exist_ok=True)
-            fd, copy_name = tempfile.mkstemp(prefix="unverified-", suffix=".zip", dir=str(staging))
-            os.close(fd)
-            copy = Path(copy_name)
-            try:
-                shutil_copy(legacy, copy)
-            except BaseException:
-                copy.unlink(missing_ok=True)
-                raise
+            return 0, None
+        if rev_id:
+            source_opt = state.revisions.get(rev_id)
+            if source_opt is None or source_opt.rev_id not in {h.rev_id for h in state.heads()}:
+                raise repo.SyncRemoteChanged("The chosen shared version is no longer current; check again")
+            source = source_opt
+        elif len(distinct) == 1:
+            problem = _identity_problem(state.heads(), linked_save_id, steam_appid)
+            if problem:
+                raise repo.SyncRemoteChanged(problem)
+            source = distinct[0]
         else:
-            if rev_id:
-                source_opt = state.revisions.get(rev_id)
-                if source_opt is None or source_opt.rev_id not in {h.rev_id for h in state.heads()}:
-                    raise repo.SyncRemoteChanged("The chosen shared version is no longer current; check again")
-                source = source_opt
-            elif len(distinct) == 1:
-                problem = _identity_problem(state.heads(), linked_save_id, steam_appid)
-                if problem:
-                    raise repo.SyncRemoteChanged(problem)
-                source = distinct[0]
-            else:
-                raise repo.SyncRemoteChanged("There are several shared versions of these saves; choose one")
-            try:
-                copy = repo.verified_local_copy(
-                    source,
-                    repo.local_staging_dir(),
-                    max_entries=_RESTORE_MAX_ENTRIES,
-                    max_file_bytes=_RESTORE_MAX_FILE_BYTES,
-                    max_total_bytes=_RESTORE_MAX_TOTAL_BYTES,
-                )
-            except repo.RevisionInvalid as exc:
-                raise RuntimeError(
-                    f"Sync archive checksum mismatch for {game_name}: the shared version is incomplete "
-                    f"or damaged ({exc}); it was not restored"
-                ) from exc
+            raise repo.SyncRemoteChanged("There are several shared versions of these saves; choose one")
+        try:
+            copy = repo.verified_local_copy(
+                source,
+                repo.local_staging_dir(),
+                max_entries=_RESTORE_MAX_ENTRIES,
+                max_file_bytes=_RESTORE_MAX_FILE_BYTES,
+                max_total_bytes=_RESTORE_MAX_TOTAL_BYTES,
+            )
+        except repo.RevisionInvalid as exc:
+            raise RuntimeError(
+                f"Sync archive checksum mismatch for {game_name}: the shared version is incomplete "
+                f"or damaged ({exc}); it was not restored"
+            ) from exc
         try:
             _validate_restore_archive(copy, game_name=game_name, steam_appid=steam_appid)
             snap_path = snapshot_prefix_saves(
@@ -2346,7 +2283,7 @@ def _ancestry_still_arriving(state: repo.RepoState, ids: Iterable[str]) -> bool:
     A legacy parent (an old latest.zip that an older DeckInstall has since rewritten) never
     comes back, so it is not "arriving".
     """
-    return any(i not in state.revisions and not i.startswith(repo.LEGACY_PREFIX) for i in ids)
+    return any(i not in state.revisions and not i.startswith(repo.LEGACY_PARENT_PREFIX) for i in ids)
 
 
 def _plan_action_detailed(
@@ -2360,13 +2297,6 @@ def _plan_action_detailed(
 ) -> tuple[str, str, str, tuple[tuple[str, str], ...]]:
     """Three-way decision: (action, english_reason, reason_code, reason_params)."""
     if not distinct:
-        if state.legacy_unverified:
-            return (
-                "CONFLICT",
-                "Remote metadata missing or unreadable (the old archive could not be verified)",
-                "unverified",
-                (),
-            )
         if has_local:
             return "PUSH", "Local saves present; no remote sync archive yet", "local_only", ()
         return "NO_SAVES", "No local or remote saves found", "none", ()
@@ -2387,7 +2317,7 @@ def _plan_action_detailed(
         )
     head = distinct[0]
     if not has_local:
-        if not head.legacy and head.file_count == 0:
+        if head.file_count == 0:
             return "NO_SAVES", "No local or remote saves found", "none", ()
         return "PULL", "Remote sync archive available; no local saves", "remote_only", ()
     assert local_fp is not None
@@ -2503,8 +2433,8 @@ def preview_sync_operation(
             total_bytes += fsize
     elif effective_action == "PULL":
         preview_heads = repo.scan_game_folder(preview_dir).distinct_heads() if preview_dir.is_dir() else []
-        latest_zip = preview_heads[-1].path if preview_heads else preview_dir / "latest.zip"
-        if latest_zip.is_file() and not latest_zip.is_symlink():
+        latest_zip = preview_heads[-1].path if preview_heads else None
+        if latest_zip is not None and latest_zip.is_file() and not latest_zip.is_symlink():
             with zipfile.ZipFile(latest_zip, "r") as zf:
                 infos = [i for i in zf.infolist() if i.filename != repo.REV_MANIFEST]
                 if len(infos) > _RESTORE_MAX_ENTRIES:
@@ -2599,28 +2529,25 @@ def list_save_archives(
             continue
 
     snapshots_root = base_saves / "snapshots" if saves_dir is not None else DEFAULT_SNAPSHOTS_DIR
-    for sroot in (snapshots_root, legacy_base / "snapshots"):
-        if not sroot.is_dir() or sroot.is_symlink():
+    try:
+        game_dirs = list(snapshots_root.iterdir()) if not snapshots_root.is_symlink() else []
+    except OSError:
+        game_dirs = []
+    for gdir in game_dirs:
+        if gdir.is_symlink() or not gdir.is_dir():
             continue
+        slug = gdir.name
         try:
-            game_dirs = list(sroot.iterdir())
+            for child in gdir.iterdir():
+                if child.is_symlink():
+                    continue
+                if child.is_file():
+                    _add_entry(child, "save_snapshot", f"{slug} — {child.stem}", slug)
+                elif child.is_dir() and child.name == "state":
+                    for st_zip in child.iterdir():
+                        _add_entry(st_zip, "state_snapshot", f"{slug} — {st_zip.stem}", slug)
         except OSError:
             continue
-        for gdir in game_dirs:
-            if gdir.is_symlink() or not gdir.is_dir():
-                continue
-            slug = gdir.name
-            try:
-                for child in gdir.iterdir():
-                    if child.is_symlink():
-                        continue
-                    if child.is_file():
-                        _add_entry(child, "save_snapshot", f"{slug} — {child.stem}", slug)
-                    elif child.is_dir() and child.name == "state":
-                        for st_zip in child.iterdir():
-                            _add_entry(st_zip, "state_snapshot", f"{slug} — {st_zip.stem}", slug)
-            except OSError:
-                continue
 
     entries.sort(key=lambda e: e.mtime, reverse=True)
     return entries

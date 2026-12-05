@@ -5,7 +5,6 @@ Layout (inside the folder the user picked, replicated by Syncthing, rclone, rsyn
     <root>/.deckinstall-sync.json         {"format": 2}: tells a real sync folder from a missing disk
     <root>/<game>/revs/<rev_id>.zip       one revision, never rewritten
     <root>/<game>/.staging/               half-written revisions of this device (ignored by readers)
-    <root>/<game>/latest.zip + meta.json  legacy layout (read only, never changed)
 
 Every revision ZIP carries ``deckinstall-revision.json`` with its id, the ids of the revisions
 it replaces (``parents``), the save history id, the device that made it, the digest of its save
@@ -36,7 +35,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .fsutil import atomic_write_bytes, file_lock, file_sha256
+from .fsutil import atomic_write_bytes, file_lock
 
 FORMAT = 2
 ROOT_MARKER = ".deckinstall-sync.json"
@@ -47,9 +46,8 @@ _MANIFEST_MAX = 64 * 1024
 _DEFAULT_MAX_ENTRIES = 20_000
 _DEFAULT_MAX_FILE_BYTES = 512 * 1024 * 1024
 _DEFAULT_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
-LEGACY_ZIP = "latest.zip"
-LEGACY_META = "meta.json"
-LEGACY_PREFIX = "legacy-"
+# Some current revisions still reference synthetic parents from older releases.
+LEGACY_PARENT_PREFIX = "legacy-"
 
 
 class SyncFolderUnavailable(RuntimeError):
@@ -82,7 +80,6 @@ class Revision:
     device_label: str = ""
     game_name: str = ""
     app_version: str = ""
-    legacy: bool = False
     stored_bytes: int = 0
     pruned: bool = False  # only its manifest is left (the saves were cleaned up to free space)
     steam_appid: int | None = None  # a hint of which game these saves belong to
@@ -94,7 +91,6 @@ class RepoState:
 
     revisions: dict[str, Revision] = field(default_factory=dict)
     waiting: list[Path] = field(default_factory=list)  # incomplete or invalid revision files
-    legacy_unverified: bool = False
 
     def heads(self) -> list[Revision]:
         replaced = {p for rev in self.revisions.values() for p in rev.parents}
@@ -290,9 +286,9 @@ def _revision_from_manifest(raw: dict[str, object], path: Path) -> Revision:
     parents = raw.get("parents")
     if raw.get("format") != FORMAT:
         raise RevisionInvalid(f"unsupported revision format {raw.get('format')!r}")
-    if not isinstance(rev_id, str) or path.stem != rev_id or not _valid_rev_id(rev_id):
+    if not isinstance(rev_id, str) or path.stem != rev_id or not _is_hex(rev_id, 32):
         raise RevisionInvalid("revision id does not match its file name")
-    if not isinstance(parents, list) or not all(isinstance(p, str) and _valid_rev_id(p) for p in parents):
+    if not isinstance(parents, list) or not all(isinstance(p, str) and _valid_parent_id(p) for p in parents):
         raise RevisionInvalid("bad parents")
     if not _is_hex(raw.get("content_digest"), 64):
         raise RevisionInvalid("bad content digest")
@@ -317,9 +313,9 @@ def _appid_or_none(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 < value <= 0xFFFFFFFF else None
 
 
-def _valid_rev_id(rev_id: str) -> bool:
-    if rev_id.startswith(LEGACY_PREFIX):
-        return _is_hex(rev_id[len(LEGACY_PREFIX):], 32)
+def _valid_parent_id(rev_id: str) -> bool:
+    if rev_id.startswith(LEGACY_PARENT_PREFIX):
+        return _is_hex(rev_id[len(LEGACY_PARENT_PREFIX):], 32)
     return _is_hex(rev_id, 32)
 
 
@@ -332,40 +328,6 @@ def read_revision(path: Path) -> Revision:
             return _revision_from_manifest(_read_manifest(zf), path)
     except (zipfile.BadZipFile, zlib.error, OSError, EOFError) as exc:
         raise RevisionInvalid(f"not a complete ZIP yet: {exc}") from exc
-
-
-def _legacy_revision(game_dir: Path) -> tuple[Revision | None, bool]:
-    """The legacy latest.zip as a read-only revision when meta.json vouches for it."""
-    zpath, mpath = game_dir / LEGACY_ZIP, game_dir / LEGACY_META
-    if zpath.is_symlink() or not zpath.is_file():
-        return None, False
-    try:
-        meta = json.loads(mpath.read_text(encoding="utf-8")) if mpath.is_file() and not mpath.is_symlink() else None
-    except (OSError, ValueError):
-        meta = None
-    sha = str(meta.get("sha256") or "").strip().lower() if isinstance(meta, dict) else ""
-    digest = str(meta.get("fingerprint_digest") or "") if isinstance(meta, dict) else ""
-    if not _is_hex(sha, 64):
-        return None, True
-    try:
-        if file_sha256(zpath).lower() != sha:
-            return None, True  # e.g. an old client was writing it, or it was damaged
-        stored = zpath.stat().st_size
-        if not _is_hex(digest, 64):  # very old meta.json: no save fingerprint recorded
-            with zipfile.ZipFile(zpath) as zf:
-                digest = save_entries_digest(zf)[0] or sha
-    except (OSError, zipfile.BadZipFile, zlib.error):
-        return None, True
-    assert isinstance(meta, dict)
-    raw_ts = meta.get("updated_at")
-    created = float(raw_ts) if isinstance(raw_ts, (int, float)) and not isinstance(raw_ts, bool) else 0.0
-    raw_count = meta.get("file_count")
-    return Revision(
-        rev_id=LEGACY_PREFIX + sha[:32], path=zpath, parents=(), save_id="", content_digest=digest,
-        file_count=raw_count if isinstance(raw_count, int) else 0, uncompressed_bytes=0, created_at=created,
-        device_label="DeckInstall ≤ 0.35", game_name=str(meta.get("game_name") or ""), legacy=True,
-        stored_bytes=stored,
-    ), False
 
 
 def _ignored_name(name: str) -> bool:
@@ -383,10 +345,6 @@ def scan_game_folder(game_dir: Path) -> RepoState:
     state = RepoState()
     if game_dir.is_symlink():
         return state
-    legacy, unverified = _legacy_revision(game_dir)
-    state.legacy_unverified = unverified
-    if legacy is not None:
-        state.revisions[legacy.rev_id] = legacy
     revs = game_dir / REVS_DIR
     if revs.is_symlink():
         return state
@@ -436,12 +394,12 @@ class CleanupPlan:
     remove: tuple[Revision, ...]
     kept: int
     freed_bytes: int
-    used_bytes: int = 0  # every stored (non-legacy) revision, measured in the same scan
+    used_bytes: int = 0  # every stored revision, measured in the same scan
 
 
 def plan_cleanup(game_dir: Path, keep_ancestors: int = KEEP_ANCESTORS) -> CleanupPlan:
     """Old revisions whose saves can go: never a head, never one of the last keep_ancestors
-    versions before each head, never a legacy archive and never a file not verified as complete."""
+    versions before each head, never a file not verified as complete."""
     state = scan_game_folder(game_dir)
     keep: set[str] = set()
     frontier = [h.rev_id for h in state.heads()]
@@ -457,10 +415,10 @@ def plan_cleanup(game_dir: Path, keep_ancestors: int = KEEP_ANCESTORS) -> Cleanu
         frontier = nxt
     remove = tuple(
         r for r in state.revisions.values()
-        if r.rev_id not in keep and not r.legacy and not r.pruned and r.path.is_file()
+        if r.rev_id not in keep and not r.pruned and r.path.is_file()
     )
-    full = [r for r in state.revisions.values() if not r.pruned and not r.legacy]
-    used = sum(r.stored_bytes for r in state.revisions.values() if not r.legacy)
+    full = [r for r in state.revisions.values() if not r.pruned]
+    used = sum(r.stored_bytes for r in state.revisions.values())
     return CleanupPlan(game_dir, remove, len(full) - len(remove), sum(r.stored_bytes for r in remove), used)
 
 
@@ -575,20 +533,6 @@ def verified_local_copy(
     copy = Path(name)
     try:
         shutil.copyfile(rev.path, copy)
-        if rev.legacy:
-            # the legacy archive is verified by the meta.json checksum (already matched once)
-            if LEGACY_PREFIX + file_sha256(copy).lower()[:32] != rev.rev_id:
-                raise RevisionInvalid("legacy archive changed while it was copied")
-            with zipfile.ZipFile(copy) as zf:
-                _check_zip_limits(
-                    zf,
-                    max_entries=max_entries,
-                    max_file_bytes=max_file_bytes,
-                    max_total_bytes=max_total_bytes,
-                )
-                if zf.testzip() is not None:
-                    raise RevisionInvalid("damaged legacy archive")
-            return copy
         with zipfile.ZipFile(copy) as zf:
             _check_zip_limits(
                 zf,

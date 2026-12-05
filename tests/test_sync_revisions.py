@@ -24,7 +24,6 @@ import pytest
 
 from deckinstall import manifest, save_sync, save_sync_repo
 from deckinstall import save_sync_repo as repo
-from deckinstall.fsutil import file_sha256
 from deckinstall.save_sync import plan_sync_all, pull_game_saves, push_game_saves, snapshot_prefix_saves
 from deckinstall.ui_dialogs import save_sync_dialog as ssd
 
@@ -276,70 +275,9 @@ def test_transport_leftovers_are_ignored(two: dict[str, Path]) -> None:
     assert list(state.revisions) == [pushed.stem] and state.waiting == []
 
 
-def test_legacy_layout_is_read_imported_without_changes_and_old_client_writes_become_a_branch(
-    tmp_path: Path,
-) -> None:
-    root = tmp_path / "sync"
-    root.mkdir()
-    old = tmp_path / "old_client"
-    _save(old, b"legacy-v1")
-    # what v0.35 wrote: <slug>/latest.zip + meta.json
-    with mock.patch.object(repo, "open_sync_root"), mock.patch.object(save_sync, "_push_parents",
-                                                                         return_value=([], None)):
-        pushed = push_game_saves(GAME, old, root)
-    assert pushed is not None
-    game_dir = pushed.parent.parent
-    shutil.move(pushed, game_dir / "latest.zip")
-    shutil.rmtree(game_dir / "revs")
-    fp = save_sync.compute_prefix_saves_fingerprint(old, game_name=GAME)
-    meta = {"game_name": GAME, "updated_at": 1_700_000_000.0, "file_count": 1, "fingerprint_digest": fp.digest,
-            "sha256": hashlib.sha256((game_dir / "latest.zip").read_bytes()).hexdigest()}
-    (game_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
-    legacy_bytes = (game_dir / "latest.zip").read_bytes()
-
-    new = tmp_path / "new_client"
-    new.mkdir()
-    assert _action(new, root).action == "PULL"
-    pull_game_saves(GAME, new, root, snapshots_root=tmp_path / "snaps")
-    assert (new / REL).read_bytes() == b"legacy-v1"
-    _save(new, b"new-v2")
-    assert _action(new, root).action == "PUSH"
-    push_game_saves(GAME, new, root)
-    head = repo.scan_game_folder(game_dir).heads()
-    assert len(head) == 1 and head[0].parents[0].startswith(repo.LEGACY_PREFIX)
-    assert (game_dir / "latest.zip").read_bytes() == legacy_bytes  # originals kept
-
-    # an old client still writes latest.zip: it becomes an independent version, not an overwrite
-    data = bytearray(legacy_bytes)
-    (game_dir / "latest.zip").write_bytes(bytes(data) + b"")  # same bytes: nothing new
-    assert _action(new, root).action == "IN_SYNC"
-    with zipfile.ZipFile(game_dir / "latest.zip", "w") as zf:
-        zf.writestr("save/users/steamuser/Documents/HollowTest/save.dat", b"old-client-v3")
-    meta["sha256"] = hashlib.sha256((game_dir / "latest.zip").read_bytes()).hexdigest()
-    meta["fingerprint_digest"] = "f" * 64
-    (game_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
-    item = _action(new, root)
-    assert item.action == "CONFLICT" and len(item.heads) == 2
-
-
-def test_legacy_archive_that_does_not_match_its_meta_is_not_trusted(tmp_path: Path) -> None:
-    game_dir = tmp_path / "sync" / "hollow-test"
-    game_dir.mkdir(parents=True)
-    with zipfile.ZipFile(game_dir / "latest.zip", "w") as zf:
-        zf.writestr("save/users/steamuser/Documents/HollowTest/save.dat", b"half")
-    (game_dir / "meta.json").write_text(json.dumps({"sha256": "0" * 64}), encoding="utf-8")
-    prefix = tmp_path / "pfx"
-    _save(prefix, b"mine")
-    item = _action(prefix, tmp_path / "sync")
-    assert item.action == "CONFLICT" and "could not be verified" in item.reason
-    with pytest.raises(RuntimeError):
-        pull_game_saves(GAME, prefix, tmp_path / "sync")
-    assert (prefix / REL).read_bytes() == b"mine"
-
-
 def test_a_lost_legacy_parent_is_not_reported_as_still_arriving(tmp_path: Path) -> None:
     state = repo.RepoState()
-    rev = repo.Revision(rev_id="a" * 32, path=tmp_path / "x.zip", parents=(repo.LEGACY_PREFIX + "b" * 32,),
+    rev = repo.Revision(rev_id="a" * 32, path=tmp_path / "x.zip", parents=(repo.LEGACY_PARENT_PREFIX + "b" * 32,),
                         save_id="s", content_digest="c" * 64, file_count=1, uncompressed_bytes=1, created_at=1.0)
     other = repo.Revision(rev_id="d" * 32, path=tmp_path / "y.zip", parents=(), save_id="s",
                           content_digest="e" * 64, file_count=1, uncompressed_bytes=1, created_at=2.0)
@@ -889,7 +827,8 @@ def test_m31_b07_sync_reconciliation_symlink_saves_size_and_slug_collision(tmp_p
     src_pfx = tmp_path / "src_pfx"
     (src_pfx / "drive_c" / "users" / "steamuser" / "Documents").mkdir(parents=True)
     (src_pfx / "drive_c" / "users" / "steamuser" / "Documents" / "s.sav").write_bytes(b"remote-save")
-    save_sync.push_game_saves("CrossUser", src_pfx, sync_root)
+    pushed = save_sync.push_game_saves("CrossUser", src_pfx, sync_root)
+    assert pushed is not None
 
     # Pull into a non-Proton Wine prefix (users/alex) must immediately report IN_SYNC!
     dst_pfx = tmp_path / "dst_pfx"
@@ -900,14 +839,15 @@ def test_m31_b07_sync_reconciliation_symlink_saves_size_and_slug_collision(tmp_p
     plan = save_sync.plan_sync_all([("CrossUser", dst_pfx)], sync_root)
     assert plan[0].action == "IN_SYNC"
 
-    # Symlinked latest.zip must be ignored by pull_game_saves & plan_sync_all.
+    # Refuse to restore symlinked revision ZIPs.
     evil_zip = tmp_path / "evil.zip"
     with zipfile.ZipFile(evil_zip, "w") as zf:
         zf.writestr("save/users/alex/Documents/s.sav", b"evil")
     sym_sync = tmp_path / "sym_sync"
-    (sym_sync / "crossuser").mkdir(parents=True)
-    (sym_sync / "crossuser" / "latest.zip").symlink_to(evil_zip)
-    assert save_sync.pull_game_saves("CrossUser", dst_pfx, sym_sync) == (0, None)
+    (sym_sync / "crossuser" / "revs").mkdir(parents=True)
+    (sym_sync / "crossuser" / "revs" / pushed.name).symlink_to(evil_zip)
+    with pytest.raises(RuntimeError, match="checksum mismatch"):
+        save_sync.pull_game_saves("CrossUser", dst_pfx, sym_sync)
     assert (dst_pfx / "drive_c" / "users" / "alex" / "Documents" / "s.sav").read_bytes() == b"remote-save"
 
     # collect_save_targets keeps distinct games colliding on slug ("DOOM" 1993 vs 2016) with distinct prefixes.
@@ -974,35 +914,22 @@ class TestSaveSyncRegressions(unittest.TestCase):
             self.assertIn("checksum mismatch", str(ctx.exception))
             self.assertEqual(dst_save.read_bytes(), b"LOCAL_SAFE")
 
-    def test_pull_game_saves_restores_mtime_and_requires_metadata(self) -> None:
-        import json
-        import zipfile
-
-        from deckinstall import save_sync
-
+    def test_pull_game_saves_restores_revision_time(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            pfx = root / "pfx"
+            source = root / "source"
+            prefix = root / "target"
             sync_root = root / "sync"
-            game_sync = sync_root / "mygame"
-            game_sync.mkdir(parents=True)
-            zpath = game_sync / "latest.zip"
-            with zipfile.ZipFile(zpath, "w") as zf:
-                zf.writestr("users/steamuser/AppData/Local/MyGame/save.dat", b"SAVE1")
+            saved = _make_prefix_with_save(source, content=b"SAVE")
+            revision = push_game_saves("Game", source, sync_root)
+            assert revision is not None
+            created_at = repo.read_revision(revision).created_at
 
-            with self.assertRaises(RuntimeError):
-                save_sync.pull_game_saves("MyGame", pfx, sync_root, snapshots_root=root / "snaps")
+            count, _ = pull_game_saves("Game", prefix, sync_root, snapshots_root=root / "snaps")
 
-            sha = file_sha256(zpath)
-            target_ts = 1700000123.0
-            (game_sync / "meta.json").write_text(
-                json.dumps({"sha256": sha, "updated_at": target_ts}),
-                encoding="utf-8",
-            )
-            count, _ = save_sync.pull_game_saves("MyGame", pfx, sync_root, snapshots_root=root / "snaps")
             self.assertEqual(count, 1)
-            restored = pfx / "drive_c" / "users" / "steamuser" / "AppData" / "Local" / "MyGame" / "save.dat"
-            self.assertAlmostEqual(restored.stat().st_mtime, target_ts, delta=1.0)
+            rel = saved.relative_to(source)
+            self.assertAlmostEqual((prefix / rel).stat().st_mtime, created_at, delta=1.0)
 
     def test_push_game_saves_allows_exact_max_entries_and_rejects_excess(self) -> None:
         from unittest.mock import patch

@@ -1204,7 +1204,6 @@ _SYNC_REASON_TRANSLATORS: dict[str, Callable[[dict[str, str]], str]] = {
     "both_changed": lambda _p: tr("save_sync.reason_both_changed"),
     "no_base": lambda _p: tr("save_sync.reason_no_base"),
     "none": lambda _p: tr("save_sync.reason_none"),
-    "unverified": lambda _p: tr("save_sync.reason_unverified"),
     "arriving": lambda _p: tr("save_sync.reason_arriving"),
     "diverged": lambda _p: tr("save_sync.reason_diverged"),
     "multi_heads": lambda p: tr("save_sync.reason_multi_heads", count=p.get("count", "")),
