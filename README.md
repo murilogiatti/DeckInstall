@@ -69,7 +69,7 @@ ssh-keygen -Y verify -f allowed_signers -I release -n deckinstall-release -s rel
 
 Compare the manifest's version with the release tag (without `v`), and check that the entry for your AppImage matches its architecture and the output of `sha256sum` for that file.
 
-The built-in updater downloads from this repository's GitHub Releases over HTTPS. It accepts tags in `MAJOR.MINOR.PATCH` form with an optional leading `v`. Before replacing the AppImage, it verifies the manifest signature with `ssh-keygen`, requires a version that matches the tag and is newer than the running app, and checks the architecture and SHA-256. In-app upgrades are supported from DeckInstall 0.48.0 onward and require both manifest files.
+The built-in updater downloads from this repository's GitHub Releases over HTTPS. It accepts tags in `MAJOR.MINOR.PATCH` form with an optional leading `v`. Before replacing the AppImage, it verifies the manifest signature itself (the same check as `ssh-keygen -Y verify`, done with its bundled OpenSSL; `ssh-keygen` is not needed), requires a version that matches the tag and is newer than the running app, and checks the architecture and SHA-256. In-app upgrades are supported from DeckInstall 0.48.0 onward and require both manifest files.
 
 ## Guides
 

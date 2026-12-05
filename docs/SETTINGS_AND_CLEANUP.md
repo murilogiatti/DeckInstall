@@ -7,7 +7,7 @@
 ## Updates and components
 
 1. Click **Check now** to compare your installed versions with GitHub Releases. DeckInstall checks components in parallel, caches results and waits at least 60 seconds between checks. If GitHub is unavailable or rate-limited, it can show cached versions. Use **Release notes** to see what changed.
-2. Select the updates you want, then click **Update selected**. DeckInstall updates the runtimes first and the AppImage last. From 0.48.0, it requires a signed `release.json` (`release.json.sig`) verified with `ssh-keygen -Y verify`, checks the version, architecture and SHA-256 before replacing the AppImage, and shows a summary. App update downloads show progress and can be cancelled.
+2. Select the updates you want, then click **Update selected**. DeckInstall updates the runtimes first and the AppImage last. From 0.48.0, it requires a signed `release.json` (`release.json.sig`) verified by DeckInstall itself (no `ssh-keygen` needed), checks the version, architecture and SHA-256 before replacing the AppImage, and shows a summary. App update downloads show progress and can be cancelled.
 3. On the desktop, you can restart from the summary. In Gaming Mode, close and reopen DeckInstall yourself.
 
 Enable **Check once a day when DeckInstall opens** to look for updates in the background. A successful check starts a 24-hour interval. When updates are available, the app shows a badge and a **See updates** banner. Downloads start when you choose to update. Untick the option or set `DECKINSTALL_NO_UPDATE_CHECK=1` to disable automatic checks.
