@@ -12,6 +12,7 @@ between two or more DeckInstall instances with:
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import hmac
 import http.client
@@ -26,16 +27,21 @@ import shutil
 import socket
 import ssl
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.parse
 import zipfile
-from collections.abc import Callable, Sequence
+import zlib
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 
-from .fsutil import file_lock
+from . import save_sync_repo
+from .fsutil import file_identity, file_lock, open_regular_fd
 from .i18n import tr
 
 if TYPE_CHECKING:
@@ -50,25 +56,86 @@ PAIR_ID_RE = re.compile(r"[a-f0-9]{32}")
 PAIR_TIMEOUT_SECS = 120.0
 PAIR_POLL_SECS = 1.0
 MAX_PAIR_BODY_BYTES = 4096
-MAX_REV_BYTES = 128 * 1024 * 1024  # 128 MiB per revision ZIP
-MAX_ZIP_ENTRIES = 20_000
-# Bounds testzip() work: zipfile stops decompressing each member at its declared file_size.
-# (No compression-ratio cap: zero-padded saves legitimately compress >200x.)
-MAX_ZIP_UNCOMPRESSED_BYTES = 1 * 1024 * 1024 * 1024  # 1 GiB max expanded ZIP size
+MAX_ZIP_ENTRIES = save_sync_repo._DEFAULT_MAX_ENTRIES
+MAX_ZIP_UNCOMPRESSED_BYTES = save_sync_repo._DEFAULT_MAX_TOTAL_BYTES
+MAX_ZIP_FILE_BYTES = save_sync_repo._DEFAULT_MAX_FILE_BYTES
+# Allow for two copies of archive paths, ZIP64 headers, and deflate overhead.
+MAX_ZIP_DIRECTORY_BYTES = 96 * 1024 * 1024
+MAX_REV_BYTES = MAX_ZIP_UNCOMPRESSED_BYTES + 2 * MAX_ZIP_DIRECTORY_BYTES
+LEGACY_MAX_REV_BYTES = 128 * 1024 * 1024
+LEGACY_MAX_EXPANDED_BYTES = 1024 * 1024 * 1024
+TRANSFER_CHUNK_BYTES = 1024 * 1024
+TLS_RECORD_BYTES = 16 * 1024
+TRANSFER_IDLE_SECS = 60.0
+# Hashing before GET headers and validating after PUT can take minutes on removable media.
+REVISION_WORK_BYTES_PER_SEC = 2 * 1024 * 1024
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
+MAX_COMPLETE_BYTES = 256 * 1024
+MAX_COMPLETE_FAILURES = 200
+PULL_QUOTA_WINDOW_SECS = 6 * 60 * 60
+ORPHAN_TEMP_AGE_SECS = 24 * 60 * 60
+LAN_TEMP_RE = re.compile(r"\.(?:lan-[a-z0-9_]{8}|[A-Za-z0-9._-]{1,128}\.[a-f0-9]{8})\.tmp")
 MAX_AUTH_FAILURES = 5
 MAX_CONCURRENT_CONNS = 16
 MAX_CONNS_PER_IP = 4
 HEADER_DEADLINE_SECS = 30.0
-MIN_BODY_DEADLINE_SECS = 60.0
-BODY_DEADLINE_BYTES_PER_SEC = 256 * 1024
 MIN_FREE_DISK_BYTES = 1 * 1024 * 1024 * 1024  # 1 GiB minimum free space after PUT
-MAX_PEER_SESSION_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB per-peer session upload quota
+MAX_PEER_SESSION_BYTES = 8 * 1024 * 1024 * 1024
 PBKDF2_ITERS = 100_000
 DEFAULT_TRUSTED_PEERS_PATH = Path.home() / ".config" / "DeckInstall" / "lan_trusted_peers.json"
 
 
 class LanSyncError(RuntimeError):
     """Raised when LAN/Tailscale sync fails or fails security validation."""
+
+
+class _ConnectionError(LanSyncError):
+    pass
+
+
+class _RevisionError(Exception):
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(reason)
+
+
+@dataclass
+class _PullQuota:
+    expires_at: float
+    used: int = 0
+
+
+_pull_quota_lock = threading.Lock()
+_pull_session_bytes: dict[tuple[str, str], _PullQuota] = {}
+
+
+def _reserve_pull_bytes(quota_key: tuple[str, str], length: int) -> _PullQuota:
+    with _pull_quota_lock:
+        now = time.monotonic()
+        quota = _pull_session_bytes.get(quota_key)
+        if quota is None or quota.expires_at <= now:
+            if length > MAX_PEER_SESSION_BYTES:
+                raise _RevisionError("quota")
+            for key, entry in list(_pull_session_bytes.items()):
+                if entry.expires_at <= now:
+                    del _pull_session_bytes[key]
+            quota = _PullQuota(expires_at=now + PULL_QUOTA_WINDOW_SECS)
+            _pull_session_bytes[quota_key] = quota
+        if quota.used + length > MAX_PEER_SESSION_BYTES:
+            raise _RevisionError("quota")
+        quota.used += length
+        return quota
+
+
+_REVISION_STATUS = {
+    "too_large": 413,
+    "invalid_zip": 400,
+    "hash_mismatch": 400,
+    "missing": 404,
+    "disk_full": 507,
+    "quota": 507,
+    "transfer": 400,
+}
 
 
 @dataclass(frozen=True)
@@ -97,6 +164,9 @@ class LanSyncResult:
     peer_device: str
     tls_version: str
     paired: bool = False
+    failures: tuple[tuple[str, str], ...] = ()
+    peer_running: tuple[str, ...] = ()
+    peer_game_names: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -114,6 +184,8 @@ class LanSyncActivity:
     pending_peer_device: str = ""
     pending_sas: str = ""
     pending_pair_accepted: bool = False
+    failures: tuple[tuple[str, str], ...] = ()
+    game_names: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass
@@ -295,29 +367,60 @@ def sign_response(key: bytes, nonce: str, cert_fp: str, status: int, body_sha256
 
 def is_safe_id(value: str) -> bool:
     """Validate a game slug or revision ID against path traversal."""
-    return bool(SAFE_ID_RE.match(value)) and value not in (".", "..") and ".." not in value
+    return bool(SAFE_ID_RE.fullmatch(value)) and value not in (".", "..") and ".." not in value
+
+
+def _open_revision_zip(source: BinaryIO) -> zipfile.ZipFile:
+    # ZipFile loads the entire central directory on open. Bound it before allocating.
+    end = zipfile._EndRecData(source)  # type: ignore[attr-defined]
+    if end is None:
+        raise _RevisionError("invalid_zip")
+    directory_bytes = end[zipfile._ECD_SIZE]  # type: ignore[attr-defined]
+    entry_count = end[zipfile._ECD_ENTRIES_TOTAL]  # type: ignore[attr-defined]
+    if directory_bytes > MAX_ZIP_DIRECTORY_BYTES or entry_count > MAX_ZIP_ENTRIES + 1:
+        raise _RevisionError("too_large")
+    return zipfile.ZipFile(source)
+
+
+def _check_revision_zip(source: BinaryIO, *, legacy: bool = False) -> None:
+    try:
+        with _open_revision_zip(source) as zf:
+            for info in zf.infolist():
+                name = info.filename.replace("\\", "/")
+                if name.startswith("/") or ".." in Path(name).parts:
+                    raise _RevisionError("invalid_zip")
+            if save_sync_repo.REV_MANIFEST in zf.NameToInfo:
+                save_sync_repo._read_manifest(zf)
+            if legacy:
+                try:
+                    save_sync_repo._check_zip_limits(
+                        zf, max_file_bytes=LEGACY_MAX_EXPANDED_BYTES, max_total_bytes=LEGACY_MAX_EXPANDED_BYTES,
+                    )
+                except save_sync_repo._ZipLimitExceeded as exc:
+                    raise _RevisionError("peer_limit") from exc
+            try:
+                save_sync_repo._check_zip_limits(
+                    zf, max_entries=MAX_ZIP_ENTRIES, max_file_bytes=MAX_ZIP_FILE_BYTES,
+                    max_total_bytes=MAX_ZIP_UNCOMPRESSED_BYTES,
+                )
+            except save_sync_repo._ZipLimitExceeded as exc:
+                raise _RevisionError("too_large") from exc
+            # Read by ZipInfo so even duplicate filenames get their individual CRC checked.
+            for info in zf.infolist():
+                with zf.open(info) as member:
+                    while member.read(TRANSFER_CHUNK_BYTES):
+                        pass
+    except (zipfile.BadZipFile, EOFError, ValueError, RuntimeError, zlib.error) as exc:
+        raise _RevisionError("invalid_zip") from exc
 
 
 def validate_zip_bytes(data: bytes) -> bool:
-    """Reject corrupt ZIPs, ZIP bombs, and zip-slip entries (absolute paths or '..' segments)."""
-    from .save_sync_repo import _check_zip_limits
-
-    if not data or len(data) > MAX_REV_BYTES:
+    """Validate an in-memory ZIP. The LAN transfer paths use files."""
+    if not 0 < len(data) <= MAX_REV_BYTES:
         return False
     try:
-        with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
-            for info in zf.infolist():
-                name = info.filename
-                if name.startswith("/") or name.startswith("\\") or ".." in Path(name).parts:
-                    return False
-            # The same budget check as the folder sync, with the tighter LAN limits.
-            _check_zip_limits(
-                zf, max_entries=MAX_ZIP_ENTRIES, max_file_bytes=MAX_ZIP_UNCOMPRESSED_BYTES,
-                max_total_bytes=MAX_ZIP_UNCOMPRESSED_BYTES,
-            )
-            if zf.testzip() is not None:
-                return False
-    except (zipfile.BadZipFile, OSError, ValueError, RuntimeError):
+        _check_revision_zip(io.BytesIO(data))
+    except (_RevisionError, OSError):
         return False
     return True
 
@@ -343,44 +446,145 @@ def list_repo_revisions(repo_root: Path) -> dict[str, list[str]]:
     return out
 
 
-def _atomic_write_rev(repo_root: Path, game_slug: str, rev_id: str, data: bytes) -> tuple[Path, bool]:
-    """Write a new immutable revision ZIP without overwriting an existing one.
+def _game_names(repo_root: Path, revisions: dict[str, list[str]]) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for game, revs in revisions.items():
+        if not revs:
+            continue
+        try:
+            path = _revision_path(repo_root, game, revs[-1])
+            with os.fdopen(open_regular_fd(path), "rb") as source, _open_revision_zip(source) as zf:
+                name = save_sync_repo._read_manifest(zf).get("game_name")
+        except (_RevisionError, OSError, EOFError, ValueError, RuntimeError, zipfile.BadZipFile, zlib.error):
+            continue
+        if isinstance(name, str) and name:
+            names[game] = "".join(c for c in name[:256] if c.isprintable())
+    return names
 
-    Returns (target_path, created). If target already exists, returns (target_path, False).
-    """
-    revs_dir = repo_root / game_slug / "revs"
+
+def _read_game_names(raw: object) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        game: "".join(c for c in name[:256] if c.isprintable())
+        for game, name in raw.items()
+        if isinstance(game, str) and is_safe_id(game) and isinstance(name, str)
+    }
+
+
+def _revision_path(repo_root: Path, game: str, rev_id: str) -> Path:
+    game_dir = repo_root / game
+    revs = game_dir / "revs"
+    target = revs / f"{rev_id}.zip"
+    if any(path.is_symlink() for path in (repo_root, game_dir, revs, target)):
+        raise _RevisionError("transfer")
+    return target
+
+
+def _atomic_write_rev(tmp_path: Path, target: Path, *, new_dir: bool) -> bool:
+    """Publish a validated, flushed revision without overwriting an existing one."""
+    try:
+        os.link(tmp_path, target)
+    except FileExistsError:
+        return False
+    except OSError as exc:
+        if exc.errno not in (errno.EPERM, errno.EOPNOTSUPP, errno.EXDEV, errno.EMLINK, errno.ENOSYS):
+            raise
+        # exFAT and other filesystems without hardlinks.
+        with save_sync_repo.game_lock(target.parent.parent):
+            if target.exists() or target.is_symlink():
+                return False
+            os.replace(tmp_path, target)
+    save_sync_repo._fsync_path(target.parent, directory=True)
+    if new_dir:
+        save_sync_repo._fsync_path(target.parent.parent, directory=True)
+    return True
+
+
+def _revision_chunks(read_chunk: Callable[[int], bytes], length: int) -> Iterator[bytes]:
+    while length:
+        size = min(length, TRANSFER_CHUNK_BYTES)
+        chunk = read_chunk(size)
+        if not 0 < len(chunk) <= size:
+            raise _RevisionError("transfer")
+        yield chunk
+        length -= len(chunk)
+
+
+def _send_revision(source: BinaryIO, length: int, sock: ssl.SSLSocket) -> None:
+    for chunk in _revision_chunks(source.read, length):
+        # sendall's deadline is per call. Use one TLS record so progress renews it.
+        data = memoryview(chunk)
+        for offset in range(0, len(data), TLS_RECORD_BYTES):
+            sock.sendall(data[offset:offset + TLS_RECORD_BYTES])
+
+
+def _receive_revision(
+    target: Path, length: int, declared_sha: str, read_chunk: Callable[[int], bytes],
+    *, legacy: bool = False, ready: Callable[[], None] | None = None,
+) -> bool:
+    if target.exists():
+        return False
+    revs_dir = target.parent
+    if _free_disk_bytes(revs_dir) < length + MIN_FREE_DISK_BYTES:
+        raise _RevisionError("disk_full")
     new_dir = not revs_dir.is_dir()
     revs_dir.mkdir(parents=True, exist_ok=True)
-    target = revs_dir / f"{rev_id}.zip"
-    if target.is_symlink():
-        raise LanSyncError(tr("lan_sync.err.symlink_write"))
-    if target.exists():
-        return target, False
-    from .save_sync_repo import _fsync_path
-
-    tmp_path = revs_dir / f".{rev_id}.{secrets.token_hex(4)}.tmp"
+    fd, tmp = tempfile.mkstemp(prefix=".lan-", suffix=".tmp", dir=revs_dir)
+    tmp_path = Path(tmp)
     try:
-        tmp_path.write_bytes(data)
-        _fsync_path(tmp_path)  # the bytes are on disk before the name appears
-        try:
-            os.link(tmp_path, target)
-        except FileExistsError:
-            return target, False
-        except OSError:
-            # Filesystems without hardlinks (e.g. exFAT): re-check and replace only if absent
-            if target.exists():
-                return target, False
-            os.replace(tmp_path, target)
-        _fsync_path(revs_dir, directory=True)
-        if new_dir:  # the first revision of a game: its new revs/ entry too
-            _fsync_path(revs_dir.parent, directory=True)
-        return target, True
+        with os.fdopen(fd, "w+b") as stream:
+            if ready is not None:
+                ready()
+            digest = hashlib.sha256()
+            for chunk in _revision_chunks(read_chunk, length):
+                stream.write(chunk)
+                digest.update(chunk)
+            if not hmac.compare_digest(digest.hexdigest(), declared_sha):
+                raise _RevisionError("hash_mismatch")
+            stream.flush()
+            _check_revision_zip(stream, legacy=legacy)
+            os.fsync(stream.fileno())
+        return _atomic_write_rev(tmp_path, target, new_dir=new_dir)
     finally:
-        if tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
+        tmp_path.unlink(missing_ok=True)
+
+
+def _clean_revision_temps(repo_root: Path) -> None:
+    if repo_root.is_symlink() or not repo_root.is_dir():
+        return
+    cutoff = time.time() - ORPHAN_TEMP_AGE_SECS
+    for game_dir in repo_root.iterdir():
+        revs_dir = game_dir / "revs"
+        if game_dir.is_symlink() or revs_dir.is_symlink() or not revs_dir.is_dir():
+            continue
+        for path in revs_dir.glob(".*.tmp"):
+            if LAN_TEMP_RE.fullmatch(path.name):
+                try:
+                    if not path.is_symlink() and path.stat().st_mtime < cutoff:
+                        path.unlink(missing_ok=True)
+                except OSError:
+                    logging.debug("Unable to remove LAN temporary file %s", path, exc_info=True)
+
+
+def _revision_hash(source: BinaryIO) -> tuple[int, str]:
+    stat = os.fstat(source.fileno())
+    if not 0 < stat.st_size <= MAX_REV_BYTES:
+        raise _RevisionError("too_large")
+    source.seek(0)
+    digest = hashlib.sha256()
+    for chunk in _revision_chunks(source.read, stat.st_size):
+        digest.update(chunk)
+    if file_identity(stat) != file_identity(os.fstat(source.fileno())):
+        raise _RevisionError("transfer")
+    source.seek(0)
+    return stat.st_size, digest.hexdigest()
+
+
+def _revision_io_reason(exc: OSError | http.client.HTTPException) -> str:
+    if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+        return "disk_full"
+    return "transfer"
 
 
 def _ensure_device_tls(trusted_path: Path | None = None) -> tuple[Path, Path, str]:
@@ -476,6 +680,7 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         cert_fp: str,
         ssl_ctx: ssl.SSLContext,
         trusted_path: Path | None = None,
+        running_slugs: Callable[[], Sequence[str]] | None = None,
     ) -> None:
         self.repo_root = repo_root
         self.key = key
@@ -485,12 +690,15 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         self.cert_fp = cert_fp
         self.ssl_ctx = ssl_ctx
         self.trusted_path = trusted_path
+        self.running_slugs = running_slugs
         self.seen_nonces: set[str] = set()
         self.auth_failures: dict[str, int] = {}
         self.pulled_by_peers = 0
         self.pushed_by_peers = 0
         self.activity_state = "waiting"
         self.activity_peer = ""
+        self.activity_failures: dict[str, set[tuple[str, str]]] = {}
+        self.activity_game_names: dict[str, str] = {}
         self.games_received: set[str] = set()
         self.games_sent: set[str] = set()
         self.activity_updated_at = 0.0
@@ -510,15 +718,28 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
         peer_device: str = "",
         sent_game: str = "",
         recv_game: str = "",
+        peer_id: str = "",
+        reset_failures: bool = False,
+        failures: Sequence[tuple[str, str]] = (),
+        game_names: dict[str, str] | None = None,
     ) -> None:
         with self.lock:
             if state is not None:
                 self.activity_state = state
             if peer_device:
                 self.activity_peer = peer_device[:64]
+            if peer_id:
+                if reset_failures:
+                    self.activity_failures.pop(peer_id, None)
+                if failures:
+                    self.activity_failures.setdefault(peer_id, set()).update(failures)
+            if game_names is not None:
+                self.activity_game_names.update(game_names)
             if sent_game:
+                self.pulled_by_peers += 1
                 self.games_sent.add(sent_game)
             if recv_game:
+                self.pushed_by_peers += 1
                 self.games_received.add(recv_game)
             self.activity_updated_at = time.monotonic()
 
@@ -541,6 +762,10 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
                 pending_peer_device=pair.device if pair else "",
                 pending_sas=pair.sas if pair else "",
                 pending_pair_accepted=pair is not None and pair.accepted is True,
+                failures=tuple(sorted({
+                    failure for peer_failures in self.activity_failures.values() for failure in peer_failures
+                })),
+                game_names=tuple(self.activity_game_names.items()),
             )
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
@@ -594,10 +819,6 @@ def _free_disk_bytes(path: Path) -> int:
     return shutil.disk_usage(probe).free
 
 
-def _body_deadline_secs(length: int) -> float:
-    return max(MIN_BODY_DEADLINE_SECS, length / BODY_DEADLINE_BYTES_PER_SEC)
-
-
 class _DeadlineReader:
     """Buffered reader wrapper enforcing a total monotonic deadline across slow reads."""
 
@@ -610,6 +831,17 @@ class _DeadlineReader:
 
     def set_deadline(self, deadline: float) -> None:
         self._deadline = deadline
+
+    def set_transfer_timeout(self) -> None:
+        self._deadline = float("inf")
+        self._io_timeout = TRANSFER_IDLE_SECS
+
+    def read1(self, size: int) -> bytes:
+        if self._buf:
+            chunk = bytes(self._buf[:size])
+            del self._buf[:size]
+            return chunk
+        return self._fill_chunk(size)
 
     def _fill_chunk(self, need: int) -> bytes:
         remaining = self._deadline - time.monotonic()
@@ -739,20 +971,21 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
 
     def _send_signed(
         self, status: int, body: bytes, content_type: str, auth_key: bytes, nonce: str,
-        *, extra_headers: dict[str, str] | None = None,
+        *, revision: tuple[int, str, BinaryIO] | None = None,
     ) -> None:
-        body_sha = hashlib.sha256(body).hexdigest()
+        length, body_sha = revision[:2] if revision else (len(body), hashlib.sha256(body).hexdigest())
         resp_sig = sign_response(auth_key, nonce, self.server.cert_fp, status, body_sha)
         self.send_response(status)
         if content_type:
             self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(length))
         self.send_header("X-Resp-Sig", resp_sig)
-        if extra_headers:
-            for k, v in extra_headers.items():
-                self.send_header(k, v)
+        if revision:
+            self.send_header("X-SHA256", body_sha)
         self.end_headers()
-        if body:
+        if revision:
+            _send_revision(revision[2], length, self.connection)
+        elif body:
             self.wfile.write(body)
 
     def _parse_rev_path(self) -> tuple[str, str] | None:
@@ -791,8 +1024,18 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if self.path == "/manifest":
-            self.server.record_activity(state="syncing", peer_device=getattr(self, "_peer_name", ""))
-            payload = json.dumps(list_repo_revisions(self.server.repo_root)).encode("utf-8")
+            revs = list_repo_revisions(self.server.repo_root)
+            names = _game_names(self.server.repo_root, revs)
+            running = self.server.running_slugs() if self.server.running_slugs is not None else ()
+            payload = json.dumps({
+                **revs,
+                "_running": {"slugs": [s for s in running if is_safe_id(s)]},
+                "_names": names,
+            }).encode("utf-8")
+            self.server.record_activity(
+                state="syncing", peer_device=self._peer_name, peer_id=self._peer_quota_key,
+                reset_failures=True, game_names=names,
+            )
             self._send_signed(200, payload, "application/json", auth_key, nonce)
             return
 
@@ -801,82 +1044,91 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             self.send_error(400)
             return
         game, rev_id = parsed
-        zp = self.server.repo_root / game / "revs" / f"{rev_id}.zip"
-        if zp.is_symlink() or not zp.is_file():
-            self.send_error(404)
+        self.server.record_activity(state="syncing", peer_device=self._peer_name)
+        sending = False
+        try:
+            target = _revision_path(self.server.repo_root, game, rev_id)
+            if not target.is_file():
+                raise _RevisionError("missing")
+            with os.fdopen(open_regular_fd(target), "rb") as source:
+                length, digest = _revision_hash(source)
+                self.connection.settimeout(TRANSFER_IDLE_SECS)
+                sending = True
+                self._send_signed(
+                    200, b"", "application/zip", auth_key, nonce, revision=(length, digest, source),
+                )
+        except (_RevisionError, OSError) as exc:
+            if not sending:
+                reason = exc.reason if isinstance(exc, _RevisionError) else _revision_io_reason(exc)
+                self._reject_revision(game, reason, auth_key, nonce)
             return
-        data = zp.read_bytes()
-        with self.server.lock:
-            self.server.pulled_by_peers += 1
+        self.server.record_activity(sent_game=game)
+
+    def _reject_revision(
+        self, game: str, reason: str, key: bytes, nonce: str,
+    ) -> None:
         self.server.record_activity(
-            state="syncing", peer_device=getattr(self, "_peer_name", ""), sent_game=game
+            peer_device=self._peer_name, peer_id=self._peer_quota_key, failures=((game, reason),),
         )
-        self._send_signed(
-            200,
-            data,
-            "application/zip",
-            auth_key,
-            nonce,
-            extra_headers={"X-SHA256": hashlib.sha256(data).hexdigest()},
-        )
+        try:
+            self._send_signed(_REVISION_STATUS[reason], reason.encode("ascii"), "text/plain", key, nonce)
+        except OSError:
+            pass  # An interrupted upload can leave no connection to report the failure on.
 
     def do_PUT(self) -> None:
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            self.send_error(400)
-            return
-        if length <= 0 or length > MAX_REV_BYTES:
-            self.send_error(413)
-            return
         declared_sha = self.headers.get("X-Body-SHA256", "").strip().lower()
         status, auth_key, nonce = self._authenticate_headers(declared_sha)
         if status != 200:
             self.send_error(status)
             return
-        if _free_disk_bytes(self.server.repo_root) - length < MIN_FREE_DISK_BYTES:
-            self.send_error(507)
+        parsed = self._parse_rev_path()
+        if parsed is None:
+            self.send_error(400)
             return
-        quota_key = getattr(self, "_peer_quota_key", "") or (
-            str(self.client_address[0]) if self.client_address else ""
-        )
+        game, rev_id = parsed
+        self.server.record_activity(state="syncing", peer_device=self._peer_name)
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if not 0 < length <= MAX_REV_BYTES:
+            self._reject_revision(game, "too_large", auth_key, nonce)
+            return
+
+        quota_key = self._peer_quota_key
         with self.server.lock:
             used = self.server.peer_bytes_uploaded.get(quota_key, 0)
-            if used + length > MAX_PEER_SESSION_BYTES:
-                self.send_error(507)
-                return
-            self.server.peer_bytes_uploaded[quota_key] = used + length
+            reserved = used + length <= MAX_PEER_SESSION_BYTES
+            if reserved:
+                self.server.peer_bytes_uploaded[quota_key] = used + length
+        if not reserved:
+            self._reject_revision(game, "quota", auth_key, nonce)
+            return
         created = False
+        reason = ""
         try:
+            target = _revision_path(self.server.repo_root, game, rev_id)
             if isinstance(self.rfile, _DeadlineReader):
-                self.rfile.set_deadline(time.monotonic() + _body_deadline_secs(length))
-            body = self.rfile.read(length)
-            if len(body) != length or not hmac.compare_digest(hashlib.sha256(body).hexdigest(), declared_sha):
-                self.send_error(400)
-                return
-            parsed = self._parse_rev_path()
-            if parsed is None or not validate_zip_bytes(body):
-                self.send_error(400)
-                return
-            game, rev_id = parsed
-            if _free_disk_bytes(self.server.repo_root) - len(body) < MIN_FREE_DISK_BYTES:
-                self.send_error(507)
-                return
-            _target, created = _atomic_write_rev(self.server.repo_root, game, rev_id, body)
-            if not created:
-                self._send_signed(409, b"", "", auth_key, nonce)
-                return
+                self.rfile.set_transfer_timeout()
+            ready = self._continue_upload if self.headers.get("Expect") == "100-continue" else None
+            created = _receive_revision(target, length, declared_sha, self.rfile.read1, ready=ready)
+        except (_RevisionError, OSError) as exc:
+            reason = exc.reason if isinstance(exc, _RevisionError) else _revision_io_reason(exc)
         finally:
             if not created:
                 with self.server.lock:
-                    cur = self.server.peer_bytes_uploaded.get(quota_key, 0)
-                    self.server.peer_bytes_uploaded[quota_key] = max(0, cur - length)
-        with self.server.lock:
-            self.server.pushed_by_peers += 1
-        self.server.record_activity(
-            state="syncing", peer_device=getattr(self, "_peer_name", ""), recv_game=game
-        )
+                    self.server.peer_bytes_uploaded[quota_key] -= length
+        if reason:
+            self._reject_revision(game, reason, auth_key, nonce)
+            return
+        if not created:
+            self._send_signed(409, b"", "", auth_key, nonce)
+            return
+        self.server.record_activity(recv_game=game)
         self._send_signed(201, b"", "", auth_key, nonce)
+
+    def _continue_upload(self) -> None:
+        self.wfile.write(b"HTTP/1.1 100 Continue\r\n\r\n")
 
     def do_POST(self) -> None:
         if self.path == "/sync-complete":
@@ -885,7 +1137,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             except ValueError:
                 self.send_error(400)
                 return
-            if length < 0 or length > 4096:
+            if length < 0 or length > MAX_COMPLETE_BYTES:
                 self.send_error(400)
                 return
             declared_sha = self.headers.get("X-Body-SHA256", "").strip().lower()
@@ -894,21 +1146,37 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
                 self.send_error(status)
                 return
             if isinstance(self.rfile, _DeadlineReader):
-                self.rfile.set_deadline(time.monotonic() + _body_deadline_secs(length))
+                self.rfile.set_deadline(time.monotonic() + HEADER_DEADLINE_SECS)
             body = self.rfile.read(length) if length > 0 else b""
             if len(body) != length or not hmac.compare_digest(hashlib.sha256(body).hexdigest(), declared_sha):
                 self.send_error(400)
                 return
-            peer_name = getattr(self, "_peer_name", "")
+            peer_name = self._peer_name
+            failures: list[tuple[str, str]] = []
+            names: dict[str, str] = {}
             if body:
                 try:
                     msg = json.loads(body.decode("utf-8"))
-                    if isinstance(msg, dict) and msg.get("device"):
-                        raw = str(msg["device"])
+                    if isinstance(msg, dict):
+                        raw = str(msg.get("device", ""))
                         peer_name = "".join(c for c in raw if c.isprintable())[:64] or peer_name
-                except (UnicodeDecodeError, ValueError):
+                        reported = msg.get("failures")
+                        if isinstance(reported, list):
+                            for pair in reported[:MAX_COMPLETE_FAILURES]:
+                                if (
+                                    isinstance(pair, list) and len(pair) == 2
+                                    and isinstance(pair[0], str) and is_safe_id(pair[0])
+                                    and isinstance(pair[1], str)
+                                    and (pair[1] in _REVISION_STATUS or pair[1] == "peer_limit")
+                                ):
+                                    failures.append((pair[0], pair[1]))
+                        names = _read_game_names(msg.get("game_names"))
+                except (UnicodeDecodeError, ValueError, RecursionError):
                     pass
-            self.server.record_activity(state="completed", peer_device=peer_name)
+            self.server.record_activity(
+                state="completed", peer_device=peer_name, peer_id=self._peer_quota_key,
+                failures=failures, game_names=names,
+            )
             self._send_signed(200, b"{}", "application/json", auth_key, nonce)
             return
 
@@ -929,7 +1197,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             self.send_error(status)
             return
         if isinstance(self.rfile, _DeadlineReader):
-            self.rfile.set_deadline(time.monotonic() + _body_deadline_secs(length))
+            self.rfile.set_deadline(time.monotonic() + HEADER_DEADLINE_SECS)
         body = self.rfile.read(length)
         if len(body) != length or not hmac.compare_digest(hashlib.sha256(body).hexdigest(), declared_sha):
             self.send_error(400)
@@ -1034,10 +1302,12 @@ class LanSyncServer:
         port: int = 0,
         broadcast: bool = True,
         trusted_path: Path | None = None,
+        running_slugs: Callable[[], Sequence[str]] | None = None,
     ) -> None:
         self.repo_root = repo_root
         self.device_name = (device_name or socket.gethostname())[:64] or "DeckInstall"
         self.trusted_path = trusted_path
+        self.running_slugs = running_slugs
         self.device_id = get_self_device_id(trusted_path)
         self._bind_host = bind_host
         self._requested_port = port
@@ -1091,6 +1361,7 @@ class LanSyncServer:
 
     def start(self) -> None:
         self.repo_root.mkdir(parents=True, exist_ok=True)
+        _clean_revision_temps(self.repo_root)
         cert, key_file, fp = _ensure_device_tls(self.trusted_path)
         self.cert_fp = fp
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -1106,6 +1377,7 @@ class LanSyncServer:
             fp,
             ssl_ctx=ctx,
             trusted_path=self.trusted_path,
+            running_slugs=self.running_slugs,
         )
         self._httpd = httpd
         self.port = int(httpd.server_address[1])
@@ -1235,24 +1507,32 @@ def _client_ssl_context() -> ssl.SSLContext:
     return ctx
 
 
-def _https_request(
+@contextmanager
+def _https_response(
     host: str,
     port: int,
     method: str,
     path: str,
     *,
-    key: bytes | None = None,
-    peer_id: str = "",
-    expected_fp: str | None = None,
+    key: bytes | None,
+    peer_id: str,
+    expected_fp: str | None,
     body: bytes = b"",
-    timeout: float = 15.0,
-) -> tuple[int, bytes, str, str]:
-    """Perform a cert-pinned TLS request; returns (status, body, tls_version, peer_fp)."""
+    timeout: float,
+    download: bool = False,
+    upload: tuple[int, str, BinaryIO] | None = None,
+    expect_continue: bool = False,
+) -> Iterator[tuple[http.client.HTTPResponse, str, str, str]]:
     conn = http.client.HTTPSConnection(host, port, context=_client_ssl_context(), timeout=timeout)
     is_pairing = path.startswith("/pair/")
     deadline = time.monotonic() + timeout
+    streaming = download or upload is not None
     try:
-        conn.connect()
+        try:
+            conn.connect()
+        except OSError as exc:
+            error = LanSyncError if streaming or isinstance(exc, ssl.SSLError) else _ConnectionError
+            raise error(tr("lan_sync.err.connect", host=host, port=port, detail=exc)) from exc
         sock = conn.sock
         if sock is None:
             raise LanSyncError(tr("lan_sync.err.tls_failed"))
@@ -1267,17 +1547,46 @@ def _https_request(
         nonce = ""
         if key is not None:
             nonce = secrets.token_hex(16)
-            body_sha = hashlib.sha256(body).hexdigest()
+            body_sha = upload[1] if upload is not None else hashlib.sha256(body).hexdigest()
             headers["X-Nonce"] = nonce
             headers["X-Body-SHA256"] = body_sha
             headers["X-Sig"] = sign_request(key, method, path, nonce, peer_fp, body_sha)
             headers["X-Peer-Name"] = urllib.parse.quote(socket.gethostname()[:64], safe="")
             if peer_id:
                 headers["X-Peer-Id"] = peer_id
-        send_body = body if method in ("PUT", "POST") else None
-        if send_body is not None:
+        send_body = body if method in ("PUT", "POST") and upload is None else None
+        if upload is not None:
+            headers["Content-Length"] = str(upload[0])
+            if expect_continue:
+                headers["Expect"] = "100-continue"
+        elif send_body is not None:
             headers["Content-Length"] = str(len(send_body))
+        if streaming:
+            sock.settimeout(TRANSFER_IDLE_SECS)
         conn.request(method, path, body=send_body, headers=headers)
+        if upload is not None:
+            length, _digest, source = upload
+            work_timeout = TRANSFER_IDLE_SECS + max(length, MAX_ZIP_UNCOMPRESSED_BYTES) / REVISION_WORK_BYTES_PER_SEC
+
+            def send_upload() -> None:
+                try:
+                    _send_revision(source, length, sock)
+                except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
+                    # An older peer can refuse the request without reading the body.
+                    pass
+                sock.settimeout(work_timeout)
+
+            if expect_continue:
+                class UploadResponse(http.client.HTTPResponse):
+                    def _read_status(self) -> tuple[str, int, str]:
+                        version, status, reason = super()._read_status()  # type: ignore[misc]
+                        if status == 100 and source.tell() == 0:
+                            send_upload()
+                        return version, status, reason
+
+                conn.response_class = UploadResponse
+            else:
+                send_upload()
         if is_pairing:
             class PairResponse(http.client.HTTPResponse):
                 def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -1287,23 +1596,83 @@ def _https_request(
                     self.fp = reader  # type: ignore[assignment]
 
             conn.response_class = PairResponse
-        resp = conn.getresponse()
-        max_bytes = MAX_PAIR_BODY_BYTES if is_pairing else MAX_REV_BYTES
-        resp_body = resp.read(max_bytes + 1)
-        if len(resp_body) > max_bytes:
-            raise LanSyncError(tr("lan_sync.err.resp_too_big"))
-        if key is not None and resp.status in (200, 201, 202, 409):
-            resp_sig = resp.getheader("X-Resp-Sig") or ""
-            expected_resp_sig = sign_response(
-                key, nonce, peer_fp, resp.status, hashlib.sha256(resp_body).hexdigest()
-            )
-            if not resp_sig or not hmac.compare_digest(resp_sig, expected_resp_sig):
-                raise LanSyncError(tr("lan_sync.err.mutual_auth"))
-        return resp.status, resp_body, tls_ver, peer_fp
+        if download:
+            # A GET has no body bytes to read while the peer calculates its response hash.
+            sock.settimeout(TRANSFER_IDLE_SECS + MAX_REV_BYTES / REVISION_WORK_BYTES_PER_SEC)
+        with conn.getresponse() as resp:
+            if streaming:
+                sock.settimeout(TRANSFER_IDLE_SECS)
+            yield resp, tls_ver, peer_fp, nonce
     except (OSError, http.client.HTTPException) as exc:
-        raise LanSyncError(tr("lan_sync.err.connect", host=host, port=port, detail=exc)) from exc
+        if streaming and (not isinstance(exc, ssl.SSLError) or isinstance(exc, ssl.SSLEOFError)):
+            raise _RevisionError(_revision_io_reason(exc)) from exc
+        error = LanSyncError if isinstance(exc, ssl.SSLError) else _ConnectionError
+        raise error(tr("lan_sync.err.connect", host=host, port=port, detail=exc)) from exc
     finally:
         conn.close()
+
+
+def _verify_response(
+    resp: http.client.HTTPResponse, body_sha: str, key: bytes, nonce: str, peer_fp: str,
+) -> None:
+    sig = resp.getheader("X-Resp-Sig") or ""
+    if not CERT_FP_RE.fullmatch(sig) or not hmac.compare_digest(
+        sig, sign_response(key, nonce, peer_fp, resp.status, body_sha),
+    ):
+        raise LanSyncError(tr("lan_sync.err.mutual_auth"))
+
+
+def _read_response(
+    resp: http.client.HTTPResponse, limit: int, key: bytes | None, nonce: str, peer_fp: str,
+    *, revision: bool = False,
+) -> bytes:
+    body = resp.read(limit + 1)
+    if len(body) > limit:
+        if revision:
+            raise _RevisionError("transfer")
+        raise LanSyncError(tr("lan_sync.err.resp_too_big"))
+    if key is not None and (resp.status in (200, 201, 202, 409) or resp.getheader("X-Resp-Sig")):
+        _verify_response(resp, hashlib.sha256(body).hexdigest(), key, nonce, peer_fp)
+    return body
+
+
+def _https_request(
+    host: str,
+    port: int,
+    method: str,
+    path: str,
+    *,
+    key: bytes | None = None,
+    peer_id: str = "",
+    expected_fp: str | None = None,
+    body: bytes = b"",
+    timeout: float = 15.0,
+) -> tuple[int, bytes, str, str]:
+    """Perform a cert-pinned TLS control request; returns (status, body, tls_version, peer_fp)."""
+    with _https_response(
+        host, port, method, path, key=key, peer_id=peer_id, expected_fp=expected_fp, body=body, timeout=timeout,
+    ) as (resp, tls_ver, peer_fp, nonce):
+        limit = MAX_MANIFEST_BYTES if path == "/manifest" else MAX_PAIR_BODY_BYTES
+        data = _read_response(resp, limit, key, nonce, peer_fp)
+        return resp.status, data, tls_ver, peer_fp
+
+
+def _revision_http_error(
+    resp: http.client.HTTPResponse, key: bytes, nonce: str, peer_fp: str, *, legacy: bool, upload: bool = False,
+) -> _RevisionError:
+    if resp.status in (401, 403):
+        raise LanSyncError(tr("lan_sync.err.revoked"))
+    if resp.getheader("X-Resp-Sig"):
+        data = _read_response(resp, MAX_PAIR_BODY_BYTES, key, nonce, peer_fp, revision=True)
+        reason = data.decode("ascii", "replace")
+        if _REVISION_STATUS.get(reason) == resp.status:
+            return _RevisionError(reason)
+    if legacy and (resp.status in (413, 507) or (upload and resp.status == 400)):
+        return _RevisionError("peer_limit")
+    reason = {400: "invalid_zip", 404: "missing", 413: "too_large", 507: "disk_full"}.get(
+        resp.status, "transfer",
+    )
+    return _RevisionError(reason)
 
 
 def probe_peer(host: str, port: int, *, timeout: float = 5.0) -> DiscoveredPeer:
@@ -1340,7 +1709,7 @@ def _pair_with_peer(
     confirm_sas: Callable[[str, str], bool] | None,
     timeout: float,
     trusted_path: Path | None,
-) -> tuple[bytes, str]:
+) -> tuple[bytes, str, str]:
     if not re.fullmatch(r"[0-9]{6}", code):
         raise LanSyncError(tr("lan_sync.err.code_digits"))
     if not re.fullmatch(r"[a-f0-9]{32}", peer.salt_hex) or not CERT_FP_RE.fullmatch(peer.cert_fp):
@@ -1444,7 +1813,7 @@ def _pair_with_peer(
     ):
         raise LanSyncError(tr("lan_sync.err.pair_creds"))
     save_trusted_peer(peer_id, device, token, trusted_path, cert_fp=host_fp)
-    return bytes.fromhex(token), host_fp
+    return bytes.fromhex(token), host_fp, peer_id
 
 
 def sync_with_peer(
@@ -1453,6 +1822,7 @@ def sync_with_peer(
     local_repo_root: Path,
     *,
     timeout: float = 20.0,
+    on_peer_running: Callable[[tuple[str, ...]], None] | None = None,
     trusted_path: Path | None = None,
     confirm_sas: Callable[[str, str], bool] | None = None,
 ) -> LanSyncResult:
@@ -1460,12 +1830,14 @@ def sync_with_peer(
 
     A supplied *code* starts visual pairing via *confirm_sas*. An empty code uses
     the saved token. Both paths exchange revisions using token authentication.
+    If supplied, on_peer_running receives the authenticated running list before any transfer.
     """
+    _clean_revision_temps(local_repo_root)
     clean = normalize_code(code)
     self_id = get_self_device_id(trusted_path)
     trusted_entry = list_trusted_peers(trusted_path).get(peer.device_id) if peer.device_id else None
     if clean:
-        key, pinned_fp = _pair_with_peer(peer, clean, self_id, confirm_sas, timeout, trusted_path)
+        key, pinned_fp, peer_id = _pair_with_peer(peer, clean, self_id, confirm_sas, timeout, trusted_path)
     else:
         if trusted_entry is None:
             raise LanSyncError(tr("lan_sync.err.code_digits"))
@@ -1473,6 +1845,7 @@ def sync_with_peer(
         if not pinned_fp:
             raise LanSyncError(tr("lan_sync.err.no_pinned"))
         key = bytes.fromhex(trusted_entry["token"])
+        peer_id = peer.device_id
 
     status, body, tls_ver, verified_fp = _https_request(
         peer.host, peer.port, "GET", "/manifest",
@@ -1485,7 +1858,7 @@ def sync_with_peer(
 
     try:
         raw_revs = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise LanSyncError(tr("lan_sync.err.manifest_bad")) from exc
     if not isinstance(raw_revs, dict):
         raise LanSyncError(tr("lan_sync.err.manifest_struct"))
@@ -1494,12 +1867,24 @@ def sync_with_peer(
         for g, rlist in raw_revs.items()
         if isinstance(g, str) and isinstance(rlist, list)
     }
+    running = raw_revs.get("_running")
+    slugs = running.get("slugs") if isinstance(running, dict) else None
+    peer_running = tuple(dict.fromkeys(
+        slug for slug in slugs if isinstance(slug, str) and is_safe_id(slug)
+    )) if isinstance(slugs, list) else ()
+    legacy_peer = not isinstance(running, dict)
+    peer_names = _read_game_names(raw_revs.get("_names"))
+    if on_peer_running is not None:
+        on_peer_running(peer_running)
+
     local_repo_root.mkdir(parents=True, exist_ok=True)
     local_revs = list_repo_revisions(local_repo_root)
 
     pulled = 0
     pushed = 0
+    quota_key = (self_id, peer_id)
     touched: set[str] = set()
+    failures: dict[tuple[str, str], None] = {}
 
     for game, revs in remote_revs.items():
         if not is_safe_id(game):
@@ -1508,15 +1893,38 @@ def sync_with_peer(
         for rev_id in revs:
             if not is_safe_id(rev_id) or rev_id in have:
                 continue
-            st, data, _v, _f = _https_request(
-                peer.host, peer.port, "GET", f"/rev/{game}/{rev_id}",
-                key=key, peer_id=self_id, expected_fp=verified_fp, timeout=timeout,
-            )
-            if st != 200 or not validate_zip_bytes(data):
-                raise LanSyncError(tr("lan_sync.err.rev_bad", game=game, rev_id=rev_id))
-            _atomic_write_rev(local_repo_root, game, rev_id, data)
-            pulled += 1
-            touched.add(game)
+            try:
+                target = _revision_path(local_repo_root, game, rev_id)
+                with _https_response(
+                    peer.host, peer.port, "GET", f"/rev/{game}/{rev_id}",
+                    key=key, peer_id=self_id, expected_fp=verified_fp, timeout=timeout, download=True,
+                ) as (resp, _tls, fp, nonce):
+                    if resp.status != 200:
+                        raise _revision_http_error(resp, key, nonce, fp, legacy=legacy_peer)
+                    declared_sha = resp.getheader("X-SHA256") or ""
+                    _verify_response(resp, declared_sha, key, nonce, fp)
+                    length = resp.length
+                    if length is None or length <= 0 or resp.chunked:
+                        raise _RevisionError("transfer")
+                    if legacy_peer and length > LEGACY_MAX_REV_BYTES:
+                        raise _RevisionError("peer_limit")
+                    if length > MAX_REV_BYTES:
+                        raise _RevisionError("too_large")
+                    quota = _reserve_pull_bytes(quota_key, length)
+                    created = False
+                    try:
+                        created = _receive_revision(target, length, declared_sha, resp.read1, legacy=legacy_peer)
+                    finally:
+                        if not created:
+                            with _pull_quota_lock:
+                                quota.used -= length
+                    if created:
+                        pulled += 1
+                        touched.add(game)
+                    have.add(rev_id)
+            except (_RevisionError, OSError) as exc:
+                reason = exc.reason if isinstance(exc, _RevisionError) else _revision_io_reason(exc)
+                failures[game, reason] = None
 
     for game, revs in local_revs.items():
         if not is_safe_id(game):
@@ -1525,35 +1933,53 @@ def sync_with_peer(
         for rev_id in revs:
             if not is_safe_id(rev_id) or rev_id in remote_have:
                 continue
-            zp = local_repo_root / game / "revs" / f"{rev_id}.zip"
-            if zp.is_symlink() or not zp.is_file():
-                continue
-            data = zp.read_bytes()
-            if not validate_zip_bytes(data):
-                continue
-            st, _b, _v, _f = _https_request(
-                peer.host, peer.port, "PUT", f"/rev/{game}/{rev_id}",
-                key=key, peer_id=self_id, expected_fp=verified_fp, body=data, timeout=timeout,
-            )
-            if st == 409:
-                continue  # peer already has this immutable revision
-            if st == 507:
-                raise LanSyncError(tr("lan_sync.err.upload_full", game=game, rev_id=rev_id))
-            if st != 201:
-                raise LanSyncError(tr("lan_sync.err.upload_http", game=game, rev_id=rev_id, status=st))
-            pushed += 1
-            touched.add(game)
+            try:
+                target = _revision_path(local_repo_root, game, rev_id)
+                with os.fdopen(open_regular_fd(target), "rb") as source:
+                    length = os.fstat(source.fileno()).st_size
+                    if not 0 < length <= MAX_REV_BYTES:
+                        raise _RevisionError("too_large")
+                    if legacy_peer and length > LEGACY_MAX_REV_BYTES:
+                        raise _RevisionError("peer_limit")
+                    _check_revision_zip(source, legacy=legacy_peer)
+                    length, digest = _revision_hash(source)
+                    with _https_response(
+                        peer.host, peer.port, "PUT", f"/rev/{game}/{rev_id}",
+                        key=key, peer_id=self_id, expected_fp=verified_fp, timeout=timeout,
+                        upload=(length, digest, source), expect_continue=not legacy_peer,
+                    ) as (resp, _tls, fp, nonce):
+                        if resp.status not in (201, 409):
+                            raise _revision_http_error(resp, key, nonce, fp, legacy=legacy_peer, upload=True)
+                        _read_response(resp, MAX_PAIR_BODY_BYTES, key, nonce, fp, revision=True)
+                        if resp.status == 201:
+                            pushed += 1
+                            touched.add(game)
+            except (_RevisionError, OSError) as exc:
+                reason = exc.reason if isinstance(exc, _RevisionError) else _revision_io_reason(exc)
+                failures[game, reason] = None
 
     try:
-        done_body = json.dumps(
-            {"device": socket.gethostname()[:64], "pulled": pulled, "pushed": pushed}
-        ).encode("utf-8")
-        _https_request(
+        done: dict[str, object] = {"device": socket.gethostname()[:64], "pulled": pulled, "pushed": pushed}
+        if failures and not legacy_peer:
+            reported = list(islice(failures, MAX_COMPLETE_FAILURES))
+            done["failures"] = reported
+            done["game_names"] = _game_names(
+                local_repo_root, {game: local_revs[game] for game, _ in reported if game in local_revs},
+            )
+        done_body = json.dumps(done).encode("utf-8")
+        if len(done_body) > MAX_COMPLETE_BYTES:
+            # Keep the failure codes and slugs even if the optional display names are large.
+            done.pop("game_names", None)
+            done_body = json.dumps(done).encode("utf-8")
+        status, _body, _tls, _fp = _https_request(
             peer.host, peer.port, "POST", "/sync-complete",
             key=key, peer_id=self_id, expected_fp=verified_fp, body=done_body, timeout=5.0,
         )
-    except LanSyncError:
-        pass  # The transfer has already completed.
+    except _ConnectionError:
+        pass  # All revision transfers have finished.
+    else:
+        if status in (401, 403):
+            raise LanSyncError(tr("lan_sync.err.revoked"))
 
     return LanSyncResult(
         pulled=pulled,
@@ -1562,24 +1988,30 @@ def sync_with_peer(
         peer_device=peer.device,
         tls_version=tls_ver,
         paired=True,
+        failures=tuple(failures),
+        peer_running=peer_running,
+        peer_game_names=tuple(peer_names.items()),
     )
 
 
-def prepare_lan_replica(targets: Sequence[SyncGameTarget], replica_root: Path) -> int:
+def prepare_lan_replica(
+    targets: Sequence[SyncGameTarget], replica_root: Path,
+) -> tuple[int, tuple[tuple[str, str], ...]]:
     """Publish any locally newer (PUSH) saves into *replica_root* before LAN exchange.
 
     Never pulls, never overwrites local saves, and never auto-resolves conflicts.
-    Returns the number of game revisions published.
+    Returns the number of game revisions published and any per-game failures.
     """
-    from . import save_sync, save_sync_repo
+    from . import save_sync
 
     replica_root.mkdir(parents=True, exist_ok=True)
     save_sync_repo.open_sync_root(replica_root, initialize=True)
     if not targets:
-        return 0
+        return 0, ()
     by_name = {t.game_name: t for t in targets}
     plan = save_sync.plan_sync_all(targets, replica_root)
     published = 0
+    failures: list[tuple[str, str]] = []
     for item in plan:
         if item.action != "PUSH":
             continue
@@ -1599,4 +2031,6 @@ def prepare_lan_replica(targets: Sequence[SyncGameTarget], replica_root: Path) -
                 published += 1
         except Exception as exc:
             logging.warning("LAN replica pre-push skipped for %s: %s", target.game_name, exc)
-    return published
+            reason = _revision_io_reason(exc) if isinstance(exc, OSError) else "prepare"
+            failures.append((item.slug, "prepare" if reason == "transfer" else reason))
+    return published, tuple(failures)

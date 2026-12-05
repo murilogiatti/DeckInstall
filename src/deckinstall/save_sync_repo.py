@@ -64,6 +64,10 @@ class RevisionInvalid(RuntimeError):
     """A revision is incomplete, damaged or does not match its manifest."""
 
 
+class _ZipLimitExceeded(RevisionInvalid):
+    """The archive payload exceeds its entry or byte budget."""
+
+
 @dataclass(frozen=True)
 class Revision:
     rev_id: str
@@ -529,26 +533,27 @@ def _check_zip_limits(
     max_total_bytes: int = _DEFAULT_MAX_TOTAL_BYTES,
 ) -> None:
     """Enforce entry-count and uncompressed size budgets before testzip()/decompression."""
+    entries = zf.infolist()
+    manifests = [info for info in entries if info.filename == REV_MANIFEST]
+    if len(manifests) > 1:  # duplicates would escape the entry budget
+        raise RevisionInvalid("archive has more than one revision manifest")
+    if manifests and manifests[0].file_size > _MANIFEST_MAX:
+        raise RevisionInvalid("revision manifest exceeds size limit")
+
     payload_entries = 0
     payload_bytes = 0
-    manifests = 0
-    for info in zf.infolist():
+    for info in entries:
         if info.filename == REV_MANIFEST:
-            manifests += 1
-            if manifests > 1:  # duplicates would escape the entry budget
-                raise RevisionInvalid("archive has more than one revision manifest")
-            if info.file_size > _MANIFEST_MAX:
-                raise RevisionInvalid("revision manifest exceeds size limit")
             continue
         payload_entries += 1
         if payload_entries > max_entries:
-            raise RevisionInvalid(f"archive exceeds maximum entry count ({max_entries})")
+            raise _ZipLimitExceeded(f"archive exceeds maximum entry count ({max_entries})")
         size = max(0, info.file_size)
         if size > max_file_bytes:
-            raise RevisionInvalid(f"archive entry exceeds maximum file size ({max_file_bytes})")
+            raise _ZipLimitExceeded(f"archive entry exceeds maximum file size ({max_file_bytes})")
         payload_bytes += size
         if payload_bytes > max_total_bytes:
-            raise RevisionInvalid(f"archive exceeds maximum uncompressed size ({max_total_bytes})")
+            raise _ZipLimitExceeded(f"archive exceeds maximum uncompressed size ({max_total_bytes})")
 
 
 def verified_local_copy(
