@@ -622,6 +622,9 @@ def _write_launch_script(
         ])
     else:
         quoted_py = shlex.quote(sys.executable)
+        # Run from a source tree (not installed): the stub must find this package again.
+        pkg_parent = Path(__file__).resolve().parent.parent
+        lines.append(f'export PYTHONPATH={shlex.quote(str(pkg_parent))}"${{PYTHONPATH:+:$PYTHONPATH}}"')
         lines.extend([
             f"PY={quoted_py}",
             'if [ ! -x "$PY" ]; then',
@@ -700,6 +703,8 @@ def _write_game_launcher(game: StandaloneGame) -> None:
     if game.cache_dir is not None and not game.cache_dir.is_symlink():
         (game.cache_dir / "dxvk").mkdir(parents=True, exist_ok=True)
         (game.cache_dir / "mesa").mkdir(parents=True, exist_ok=True)
+    if not sanitize_uid(game.uid):  # the stub runs the game by its id: give it one before writing
+        game.uid = new_uid()
     _write_launch_script(
         game.launch_script,
         game.exe_path,
@@ -1934,7 +1939,9 @@ def _launcher_paths_stale(text: str, game: StandaloneGame) -> bool:
     has_pfx = any(line.strip().startswith("export WINEPREFIX=") for line in lines)
     if has_pfx and not any(line.strip() == expected_pfx for line in lines):
         return True
-    return False
+    # A stub must run this game's id (an older one could have been written before the id existed).
+    runs = [line for line in lines if line.lstrip().startswith("exec ") and " run " in line]
+    return bool(runs) and not any(f" run {shlex.quote(game.uid)} " in line for line in runs)
 
 
 def refresh_launcher_if_outdated(game: StandaloneGame) -> bool:

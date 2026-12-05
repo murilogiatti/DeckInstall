@@ -252,3 +252,56 @@ def test_run_game_keeps_new_files_private_and_masks_wrapper_env(tmp_path: Path) 
     assert made.stat().st_mode & 0o077 == 0  # umask 077 in the game's process
     log = (standalone.game_log_dir(game) / "run.log").read_text(encoding="utf-8")
     assert "hunter2" not in log and "SECRET_TOKEN=" in log
+
+
+def test_run_log_symlink_is_never_written_through(tmp_path: Path) -> None:
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me", encoding="utf-8")
+    (log_dir / "run.1.log").mkdir()  # rotation of run.log fails
+    (log_dir / "run.log").symlink_to(victim)
+    fh = game_runner._prepare_run_log(log_dir)
+    assert fh is not None
+    fh.write(b"new run")
+    fh.close()
+    assert victim.read_text(encoding="utf-8") == "keep me"
+    assert not (log_dir / "run.log").is_symlink()
+    assert (log_dir / "run.log").stat().st_mode & 0o777 == 0o600
+
+
+def test_stub_without_the_games_id_is_rewritten(tmp_path: Path) -> None:
+    game = _install(tmp_path, "Id Game")
+    text = game.launch_script.read_text(encoding="utf-8")
+    assert f" run {game.uid} " in text
+    game.launch_script.write_text(text.replace(f" run {game.uid} ", " run '' "), encoding="utf-8")
+    assert standalone.refresh_launcher_if_outdated(game)
+    assert f" run {game.uid} " in game.launch_script.read_text(encoding="utf-8")
+    assert not standalone.refresh_launcher_if_outdated(game)  # now current
+
+
+def test_stopping_the_runner_stops_the_game(tmp_path: Path) -> None:
+    """SIGTERM to the runner (Steam, a menu, kill) reaches the game, which can end cleanly."""
+    import signal
+    import threading
+    import time
+
+    game = _install(tmp_path, "Stop Game")
+    started = tmp_path / "started"
+    stopped = tmp_path / "stopped"
+    body = f'trap \'echo bye > "{stopped}"; exit 0\' TERM\ntouch "{started}"\nwhile :; do sleep 0.1; done\n'
+
+    def stop_when_started() -> None:
+        for _ in range(200):
+            if started.exists():
+                break
+            time.sleep(0.05)
+        os.kill(os.getpid(), signal.SIGTERM)  # if not forwarded, this kills the test process: a failure
+
+    with fake_umu_run(tmp_path, body):
+        threading.Thread(target=stop_when_started, daemon=True).start()
+        rc = game_runner.run_game(game.uid)
+    assert rc in (0, 143)  # the game's 0, or 143 from systemd-inhibit stopped with it (as launch.sh did)
+    assert stopped.read_text(encoding="utf-8").strip() == "bye"  # the game got the signal and quit
+    log = (standalone.game_log_dir(game) / "run.log").read_text(encoding="utf-8")
+    assert f"exit code {rc}" in log  # the runner lived on to record it

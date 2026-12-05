@@ -124,6 +124,7 @@ def run(argv: list[str] | None = None) -> NoReturn:
             raise SystemExit(2)
         from .game_runner import run_game
 
+        os.umask(0o077)  # caches, stamps and logs the runner creates stay private, as with launch.sh
         raise SystemExit(run_game(args[1], args[2:]))
 
     configure_logging()

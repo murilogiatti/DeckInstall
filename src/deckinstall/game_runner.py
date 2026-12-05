@@ -6,6 +6,7 @@ import logging
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,7 @@ import time
 from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 from . import standalone as _sa
 from .fsutil import clean_child_env, is_within
@@ -228,10 +229,15 @@ def _prepare_run_log(log_dir: Path) -> IO[bytes] | None:
             os.replace(current, log_dir / "run.1.log")
         except OSError:
             pass
+    if current.is_symlink():  # never write through a link, even if the rotation above failed
+        try:
+            current.unlink()
+        except OSError:
+            return None
 
     try:
-        fd = os.open(current, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        _chmod_quiet(current, 0o600)
+        fd = os.open(current, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        os.fchmod(fd, 0o600)
         return os.fdopen(fd, "wb")
     except OSError:
         return None
@@ -309,6 +315,37 @@ def _normalize_returncode(raw_rc: int) -> int:
     return 128 + (-raw_rc) if raw_rc < 0 else raw_rc
 
 
+def _descendants(pid: int) -> list[int]:
+    """Every process below pid (children first found through /proc)."""
+    children: dict[int, list[int]] = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+            ppid = int(stat.rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        children.setdefault(ppid, []).append(int(entry.name))
+    found: list[int] = []
+    todo = [pid]
+    while todo:
+        for child in children.get(todo.pop(), []):
+            found.append(child)
+            todo.append(child)
+    return found
+
+
+def _signal_tree(pid: int, signum: int) -> None:
+    """Pass a stop signal to the child and everything it started (systemd-inhibit, bash and
+    umu-run do not forward it), so the game can save and quit instead of being left running."""
+    for target in [pid, *_descendants(pid)]:
+        try:
+            os.kill(target, signum)
+        except OSError:
+            pass
+
+
 def _spawn_and_drain(
     cmd: list[str],
     *,
@@ -329,7 +366,7 @@ def _spawn_and_drain(
         msg = f"== DeckInstall: failed to start {cmd[0]}: {exc}"
         sink.write_line(msg)
         print(msg, file=sys.stderr)
-        return 127
+        return 126 if isinstance(exc, PermissionError) else 127  # what bash returned
 
     assert proc.stdout is not None
     pipe = proc.stdout
@@ -353,7 +390,16 @@ def _spawn_and_drain(
 
     reader = threading.Thread(target=_drain, daemon=True)
     reader.start()
-    raw_rc = proc.wait()
+    # Stopping the launcher (Steam, a desktop menu, kill) stops the game too, not only this runner.
+    forward: dict[int, Any] = {}
+    if threading.current_thread() is threading.main_thread():  # signal handlers live there only
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            forward[sig] = signal.signal(sig, lambda signum, _frame: _signal_tree(proc.pid, signum))
+    try:
+        raw_rc = proc.wait()
+    finally:
+        for signum, previous in forward.items():
+            signal.signal(signum, previous)
     reader.join(timeout=2.0)
     stop_writing.set()
     return _normalize_returncode(raw_rc)
@@ -437,11 +483,12 @@ def run_game(uid: str, extra_args: Sequence[str] = ()) -> int:
             sink.write_line(line)
 
         cwd = game.exe_path.parent
+        child_env["PWD"] = str(cwd)
         if not cwd.is_dir():
             msg = f"== DeckInstall: game directory not found: {cwd}"
             sink.write_line(msg)
             print(msg, file=sys.stderr)
-            rc = 2
+            rc = 1  # what `cd` failing under set -e returned
         else:
             rc = _run_with_inhibit(
                 cmd,
