@@ -51,7 +51,7 @@ def describe(profile: HardwareProfile, mesa: tuple[int, int] | None) -> tuple[li
     notes: list[str] = []
     dedicated = profile.dedicated
     if dedicated is not None and profile.primary is not None:
-        notes.append(tr("hw.note_hybrid", primary=profile.primary.name or "-", dedicated=dedicated.name or "-"))
+        notes.append(tr("hw.note_hybrid", dedicated=dedicated.name or "-"))  # chosen automatically
     if any(g.vendor == "nvidia" and g.driver == "nouveau" for g in profile.gpus):
         notes.append(tr("hw.note_nouveau"))
     if any(g.vendor == "intel" for g in profile.gpus) and mesa is not None and mesa < (26, 1):
