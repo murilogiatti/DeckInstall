@@ -15,7 +15,7 @@ home2play is a desktop app, made to be used full screen on the Linux desktop (on
 
 home2play is built for games you already have an installer for. It isn't another storefront or a replacement for Proton — it's the tool that installs, organizes, and launches your Windows games on Linux.
 
-**Current version:** `0.52.0`
+**Current version:** `0.52.1`
 
 ## How it works
 
@@ -82,7 +82,7 @@ Step-by-step pairing and save sync between a PC and a Steam Deck, with screensho
 2. Open a terminal in the download folder and run (set `VERSION` to the one you downloaded):
 
 ```bash
-VERSION=0.52.0
+VERSION=0.52.1
 chmod +x "home2play-$VERSION-x86_64.AppImage"
 "./home2play-$VERSION-x86_64.AppImage" --version
 QT_QPA_PLATFORM=offscreen "./home2play-$VERSION-x86_64.AppImage" --smoke-test
@@ -116,7 +116,7 @@ The built-in updater downloads from this repository's GitHub Releases over HTTPS
 
 ## Coming from DeckInstall?
 
-- **Updating:** Version `0.51.1` updates automatically to `home2play` through the built-in updater. If you are on `0.51.0`, download `0.52.0` manually once from [GitHub Releases](https://github.com/murilogiatti/home2play/releases).
+- **Updating:** Version `0.51.1` updates automatically to `home2play` through the built-in updater. If you are on `0.51.0`, download the latest version manually once from [GitHub Releases](https://github.com/murilogiatti/home2play/releases).
 - **Config and data folders:** On first launch, `DeckInstall` folders under `~/.config`, `~/.local/share`, `~/.local/state`, and `~/.cache` are renamed to `home2play`, and the old `DeckInstall` name stays as a symlink so existing shortcuts continue to work.
 - **Game libraries:** On first launch, the internal library `~/DeckInstall` is renamed to `~/home2play` (same disk only, nothing is copied, never while a game runs), and `~/DeckInstall` stays as a symlink so Steam shortcuts and prefixes keep working. Libraries on other disks (`<disk>/DeckInstall`) stay where they are. New libraries use `home2play`.
 - **Save copies:** The default folder is now `~/home2play/saves`. On startup, home2play moves the former default folder when the new one is missing or empty and leaves a symbolic link at the old path. Saves inside games and prefixes stay where they are.
