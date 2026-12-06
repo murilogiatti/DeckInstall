@@ -799,6 +799,9 @@ def build_library_page(win: MainWindow) -> QWidget:
         footer.addWidget(btn)
         win.game_action_buttons[action] = btn
     footer.addStretch(1)
+    # Takes the room the Covers view leaves (it is capped at a row and a half), keeping the buttons
+    # right under the covers; the List view (stretch 1) still fills the card.
+    lib_layout.addStretch(0)
     win.shortcuts_list.setVisible(False)
     win.shortcuts_list.setMinimumHeight(160)
     # The grid's own minimumSizeHint keeps one full row of covers visible.

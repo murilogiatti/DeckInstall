@@ -544,5 +544,7 @@ def test_cover_grid_asks_for_a_full_row_of_covers(tmp_path: Path, monkeypatch) -
         app.processEvents()
         grid = win.library_grid
         assert grid.minimumSizeHint().height() >= grid.gridSize().height() + 2 * grid.frameWidth()
+        row = grid.gridSize().height()
+        assert 1.4 * row < grid.maximumHeight() - 2 * grid.frameWidth() < 1.7 * row  # a row and a half
     finally:
         win.close()

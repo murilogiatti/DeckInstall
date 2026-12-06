@@ -336,15 +336,27 @@ class LibraryGridView(QListView):
         self._grid_model = model
         self.setModel(model)
 
+    VISIBLE_ROWS = 1.5  # the Covers view shows a row and a half: the Library stays compact
+
+    def _chrome(self) -> int:
+        return max(2 * self.frameWidth(), self.height() - self.viewport().height()) + 2
+
     def minimumSizeHint(self) -> QSize:  # noqa: N802
         """Tall enough for one full row of covers, so the first row never needs the scroll bar."""
         hint = super().minimumSizeHint()
-        chrome = max(2 * self.frameWidth(), self.height() - self.viewport().height())
-        return QSize(hint.width(), max(hint.height(), self.gridSize().height() + chrome + 2))
+        return QSize(hint.width(), max(hint.height(), self.gridSize().height() + self._chrome()))
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(super().sizeHint().width(), self._max_height())
+
+    def _max_height(self) -> int:
+        return int(self.gridSize().height() * self.VISIBLE_ROWS) + self._chrome()
 
     def event(self, e: QEvent) -> bool:
         if e.type() in (QEvent.Type.Polish, QEvent.Type.StyleChange, QEvent.Type.Show):
-            self.updateGeometry()  # the frame (theme padding) is only known once styled
+            # The frame (theme padding) is only known once styled.
+            self.setMaximumHeight(self._max_height())
+            self.updateGeometry()
         return super().event(e)
 
     def count(self) -> int:
