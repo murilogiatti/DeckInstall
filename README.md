@@ -54,7 +54,7 @@ Manages UMU-Proton, `umu-launcher` (`umu-run`), MangoHud, and OptiScaler, with c
 
 ### Safe by design
 
-home2play never changes your Steam games or the system's Proton. Every game lives in its own prefix. Every change is recorded in **Settings > Cleanup Candidates > History**, and an install interrupted halfway is rolled back on the next start.
+home2play never changes your Steam games or the system's Proton. Every game lives in its own prefix. The latest 100 installation, cleanup, and uninstall receipts are recorded in **Settings > Cleanup Candidates > History** (system changes are recorded in `system-changes.json`), and an install interrupted halfway is rolled back on the next start.
 
 ## Screenshots
 
@@ -177,6 +177,8 @@ Released under the [MIT License](LICENSE).
 
 O home2play é um app de desktop, feito para usar em tela cheia no desktop do Linux (no Steam Deck, no Modo Desktop). O Modo Jogo (Gamescope), o Big Picture e similares não são suportados; os jogos instalados continuam rodando no Modo Jogo pela Steam.
 
-O home2play instala, organiza e inicia seus jogos de Windows no Linux e no Steam Deck usando Proton. Você escolhe uma pasta de jogo ou um instalador Windows (GOG, repacks, Inno Setup, NSIS, MSI) e roda tudo no modo Steam (atalho não-Steam com o Proton, capa e overlay da Steam) ou no modo Standalone (com `umu-run` e UMU-Proton, sem precisar da Steam), além de poder adotar jogos já instalados no Heroic, Lutris ou Bottles.
+O home2play instala, organiza e inicia seus jogos de Windows no Linux e no Steam Deck usando Proton. Você escolhe uma pasta de jogo (extraia arquivos `.zip`, `.rar` e `.7z` antes pelo gerenciador de arquivos) ou um instalador Windows (GOG via `innoextract`, repacks FitGirl/DODI, Inno Setup, NSIS, MSI, InstallShield) e roda tudo no modo Steam (atalho não-Steam com o Proton, capa e overlay da Steam) ou no modo Autônomo (com `umu-run` e UMU-Proton, sem precisar da Steam), além de poder adotar jogos já instalados no Heroic, Lutris, Bottles, Hydra, UMU, atalhos da Steam ou pastas avulsas.
 
-Sua biblioteca reúne capas, favoritos e tempo de jogo, com snapshots automáticos de saves e sincronização por pasta local, microSD ou rede local/Tailscale (pareamento por código de 6 dígitos e TLS 1.3) sem sobrescrever progresso offline. O app cuida dos componentes (UMU-Proton, `umu-run`, MangoHud, OptiScaler) com atualizações assinadas e diagnóstico via `home2play --doctor`, sem nunca alterar seus jogos da Steam nem o Proton do sistema: cada jogo fica em seu próprio prefixo, toda alteração é registrada em **Configurações > O que dá para limpar > Histórico** e instalações interrompidas pela metade são revertidas na próxima inicialização.
+Sua biblioteca reúne capas, favoritos, tempo de jogo, busca (`Ctrl+F`) e filtros, com snapshots automáticos de saves e sincronização por pasta local, microSD ou rede local/Tailscale (pareamento por código de 6 dígitos e TLS 1.3) sem sobrescrever progresso offline. O app cuida dos componentes (UMU-Proton, `umu-run`, MangoHud, OptiScaler) com atualizações assinadas e diagnóstico via `home2play --doctor`, sem nunca alterar seus jogos da Steam nem o Proton do sistema: cada jogo fica em seu próprio prefixo, os últimos 100 recibos de instalação, limpeza e desinstalação são registrados em **Configurações > O que dá para limpar > Histórico** e instalações interrompidas pela metade são revertidas na próxima inicialização.
+
+Vindo do DeckInstall? Na primeira abertura, as pastas XDG e a biblioteca interna `~/DeckInstall` são movidas para `~/home2play` com link simbólico (bibliotecas em discos externos permanecem onde estão), os saves padrão passam para `~/home2play/saves` (com link em `~/Games/saves`) e as variáveis `DECKINSTALL_*` continuam funcionando como fallback para `HOME2PLAY_*`.

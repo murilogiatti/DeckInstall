@@ -47,7 +47,7 @@ The app also accepts `HOME2PLAY_GAMES_DIR`, `HOME2PLAY_LIBRARY_DIR`, `HOME2PLAY_
 1. Click **Scan Now** to find candidates across the groups below. If Steam is configured and no Wine game is running, home2play first tries to copy saves from matching external launcher prefixes to their Steam counterparts.
 2. Use **All** or a group filter to narrow the list. The largest items are shown first. Click a column header to change the sort.
 3. Select a row to use **Open folder** or **Back up saves (.zip)** below the table. **Open folder** opens the containing folder for file entries. The backup button is available when the selected prefix is flagged as containing saves. It creates a ZIP and shows where it was saved.
-4. Use **1-Click Safe Clean** to review the size and remove the items in the current filter eligible for automatic cleanup. Use **Delete Selected** to review and remove the items you checked. Destructive confirmations default to *No*, so `Enter` and `Esc` never delete anything. **Select All in Filter** and **Deselect All in Filter** change only the checks for selectable items in the current view.
+4. Use **1-Click Safe Clean** to review the size and remove the items in the current filter eligible for automatic cleanup. Use **Delete Selected** to review and remove the items you checked. Both **Scan Now** and cleanup deletion show progress and can be cancelled. Destructive confirmations default to *No*, so `Enter` and `Esc` never delete anything. **Select All in Filter** and **Deselect All in Filter** change only the checks for selectable items in the current view.
 
 | Filter | What it finds |
 |---|---|
@@ -56,7 +56,7 @@ The app also accepts `HOME2PLAY_GAMES_DIR`, `HOME2PLAY_LIBRARY_DIR`, `HOME2PLAY_
 | Other launchers' leftovers | Unused prefixes from other launchers. If a launcher scan fails, home2play leaves this group empty. |
 | Game caches and logs | Temporary files, game and GPU caches, Steam logs, app caches and trash. |
 
-Inspection-only rows cannot be selected for deletion. **1-Click Safe Clean** skips prefixes with unverified saves. If you explicitly select one of those prefixes and click **Delete Selected**, you can back up its saves first with **Backup saves (.zip) & Delete**, choose **Delete anyway**, or cancel. home2play rechecks candidates under the cleanup and Steam transaction locks before deleting them.
+Inspection-only rows cannot be selected for deletion. **1-Click Safe Clean** skips prefixes with unverified saves. If you explicitly select one of those prefixes and click **Delete Selected**, you can back up its saves first with **Back up saves (.zip) & delete**, choose **Delete anyway**, or cancel. home2play rechecks candidates under the cleanup and Steam transaction locks before deleting them.
 
 After you confirm, home2play moves each eligible item to a hidden discard folder on the same filesystem, then deletes it. On the next launch, it finishes deleting items already in discard. Items that cannot be moved are deleted directly after the same safety checks and marked accordingly in the receipt. If a disk is unavailable, reconnect it and reopen home2play to retry recovery.
 

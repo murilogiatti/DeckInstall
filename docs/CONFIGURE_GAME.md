@@ -44,7 +44,7 @@ These controls set options for Proton, DXVK, VKD3D-Proton or launch helpers. Har
 | Option in the app | Variable or config | When to use it |
 |---|---|---|
 | Show FPS and hardware use *(Standalone only)* | `MANGOHUD=1` | Shows the MangoHud overlay. You can pick the detail level (`Default (MangoHud.conf)` or `1` to `4`) and one of 6 screen positions. Steam mode uses Steam's own overlay instead. |
-| Shader cache for this game *(on by default)* | `PROTON_LOCAL_SHADER_CACHE=1` | Keeps this game's shaders separate to cut down on stutter. Turning it off writes `=0`. |
+| Shader cache for this game *(on by default)* | `PROTON_LOCAL_SHADER_CACHE=1` | Keeps this game's shaders separate in its prefix to cut down on stutter. Applies to games opened by home2play (Standalone); through Steam, Steam uses its own cache. Turning it off writes `=0`. |
 | OpenGL instead of Vulkan | `PROTON_USE_WINED3D=1` | For older DirectX games or GPUs without Vulkan. |
 | Turn off fast sync (fsync) | `PROTON_NO_FSYNC=1` | Try this if a game hangs or crashes because of futex sync. |
 | Turn off kernel sync (NTSYNC) | `PROTON_NO_NTSYNC=1` | Try this on kernels with NTSYNC if a game misbehaves. |
@@ -67,7 +67,7 @@ When home2play saves launch preferences, it remembers only the general settings 
 
 ## Wine prefix and tools
 
-- **Install Dependencies (winetricks)…** runs the `winetricks` that comes with UMU-Proton through `umu-run winetricks`, inside the same Steam Runtime container as the game. It skips anything already installed in the prefix. If the selected Proton doesn't include Winetricks, the button is greyed out and tells you to select UMU-Proton first.
+- **Install Dependencies (winetricks)…** runs the `winetricks` that comes with UMU-Proton through `umu-run winetricks`, inside the same Steam Runtime container as the game. It skips anything already installed in the prefix. If the selected Proton doesn't include Winetricks, **Install Selected** inside the dialog is grayed out and tells you to choose **Default** in **Configure > Proton** first.
 - **Run `.exe` in Prefix…** starts an `.exe` or `.msi` inside the game's Wine prefix. Use it for patches, trainers, mod managers or redistributables.
 - In the Winetricks dialog, the Wine tools open `winecfg`, `regedit` or `taskmgr`, or change the Windows version the prefix reports (`win10`, `win11`, `win7` and others).
 - **Move Compatdata to microSD…** and **Restore Compatdata to Internal Storage…** move the `compatdata` folder of a Steam shortcut home2play doesn't manage to or from a microSD card.
