@@ -284,3 +284,43 @@ def test_gameinfo_cache_key_includes_root_and_detects_utf16_dlls(tmp_path: Path)
     gfx2, eng2 = gameinfo.detect_game_tech(exe, root_a)
     assert eng2.startswith("Unity")
     assert (gfx1, eng1) != (gfx2, eng2)
+
+
+def _fresh_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gameinfo, "_cache", {})
+    monkeypatch.setattr(gameinfo, "_disk_state", {"path": None, "dirty": False})
+
+
+def test_tech_results_survive_a_restart_through_the_disk_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    game = tmp_path / "Game"
+    (game / "G_Data").mkdir(parents=True)
+    (game / "G.exe").write_bytes(PE)
+    (game / "UnityPlayer.dll").write_bytes(b"x")
+    (game / "d3d11.dll").write_bytes(b"x")
+    _fresh_memory(monkeypatch)
+    first = detect_game_tech(game / "G.exe", game)
+    gameinfo.save_tech_cache()
+    assert gameinfo._disk_cache_path().is_file()
+
+    _fresh_memory(monkeypatch)  # a new start: nothing in memory
+    monkeypatch.setattr(gameinfo, "_detect_game_tech", Mock(side_effect=AssertionError("files read again")))
+    assert detect_game_tech(game / "G.exe", game) == first
+
+    (game / "G.exe").write_bytes(PE + b"\x00")  # the exe changed: detect again
+    _fresh_memory(monkeypatch)
+    monkeypatch.setattr(gameinfo, "_detect_game_tech", Mock(return_value=(("Vulkan", "Other"), False)))
+    assert detect_game_tech(game / "G.exe", game) == ("Vulkan", "Other")
+
+
+def test_tech_cache_from_another_app_version_is_ignored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    exe = tmp_path / "x.exe"
+    exe.write_bytes(PE)
+    _fresh_memory(monkeypatch)
+    detect_game_tech(exe, None)
+    gameinfo.save_tech_cache()
+    _fresh_memory(monkeypatch)
+    monkeypatch.setattr(gameinfo, "_disk_cache_stamp", lambda: "1:999.0.0")
+    detector = Mock(return_value=(("-", "Other"), False))
+    monkeypatch.setattr(gameinfo, "_detect_game_tech", detector)
+    detect_game_tech(exe, None)
+    assert detector.called

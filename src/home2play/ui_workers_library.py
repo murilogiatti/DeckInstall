@@ -15,7 +15,7 @@ from .external_actions import (
 )
 from .extractor import sanitize_folder_name
 from .fsutil import clean_child_env, sleep_inhibit_problem_cached
-from .gameinfo import detect_game_tech
+from .gameinfo import detect_game_tech, save_tech_cache
 from .i18n import tr
 from .launcher_scan import ExternalLauncherGame, scan_external_launcher_games
 from .library import exe_problem
@@ -247,6 +247,7 @@ def _add_tech_labels(
         for key, (api, engine) in pool.map(_one, jobs):
             labels[("api", key)] = api
             labels[("engine", key)] = engine
+    save_tech_cache()
 
 
 class SteamDetectWorker(QThread):

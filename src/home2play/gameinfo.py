@@ -7,10 +7,13 @@ graphics result is therefore what the game supports, not what it will pick at ru
 
 from __future__ import annotations
 
+import json
+import logging
 import mmap
 import os
 import re
 import struct
+import threading
 import time
 from collections import deque
 from collections.abc import Callable
@@ -110,6 +113,12 @@ _CODE_DIRS = frozenset(
 _DLL_STEM_W_RE = re.compile(rb"(?:[A-Za-z0-9_\-]\x00)+$")
 _DLL_EXT_RE = re.compile(rb"\.(?:[dD][lL][lL]|\x00[dD]\x00[lL]\x00[lL]\x00)")
 _cache: dict[tuple[str, str, int, int, int], tuple[str, str]] = {}
+# The same results on disk, so the Library does not re-read every game's files at each start.
+# Keyed by the exe's path, size and mtime; a new app version starts a fresh file.
+_DISK_CACHE_FORMAT = 1
+_DISK_CACHE_MAX = 1000
+_disk_lock = threading.Lock()
+_disk_state: dict[str, object] = {"path": None, "dirty": False}
 _JAVA_GAME_JARS = ("lwjgl", "gdx", "jogl", "jinput")
 _JAVA_GAME_PACKAGES = ("org/lwjgl/", "com/badlogic/gdx/", "com/jogamp/")
 _JAR_RE = re.compile(r"\.jar$")
@@ -623,6 +632,68 @@ def safe_scan_root(exe_path: Path, game_dir: Path | None) -> Path:
     return root
 
 
+def _disk_cache_path() -> Path:
+    from .app_paths import cache_dir
+
+    return cache_dir() / "game-tech.json"
+
+
+def _disk_cache_stamp() -> str:
+    from . import __version__
+
+    return f"{_DISK_CACHE_FORMAT}:{__version__}"
+
+
+def _load_disk_cache() -> None:
+    """Fill the in-memory cache from disk once per cache file (cheap after the first call)."""
+    path = _disk_cache_path()
+    if _disk_state["path"] == path:
+        return
+    with _disk_lock:
+        if _disk_state["path"] == path:
+            return
+        _disk_state["path"] = path
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 4 * 1024 * 1024:
+                return
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            logging.debug("Could not read the game tech cache %s: %s", path, exc)
+            return
+        if not isinstance(data, dict) or data.get("version") != _disk_cache_stamp():
+            return
+        entries = data.get("entries")
+        for item in entries if isinstance(entries, list) else ():
+            if (
+                isinstance(item, list) and len(item) == 7
+                and all(isinstance(v, str) for v in (item[0], item[1], item[5], item[6]))
+                and all(type(v) is int for v in (item[2], item[3], item[4]))
+            ):
+                _cache.setdefault((item[0], item[1], item[2], item[3], item[4]), (item[5], item[6]))
+
+
+def save_tech_cache() -> None:
+    """Write new detection results to disk (the newest _DISK_CACHE_MAX entries)."""
+    from .fsutil import atomic_write_text
+
+    with _disk_lock:
+        if not _disk_state["dirty"]:
+            return
+        _disk_state["dirty"] = False
+        try:
+            items = list(_cache.items())[-_DISK_CACHE_MAX:]
+        except RuntimeError:  # another worker added a result meanwhile: save next time
+            _disk_state["dirty"] = True
+            return
+        payload = {"version": _disk_cache_stamp(), "entries": [[*key, *value] for key, value in items]}
+        path = _disk_cache_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(path, json.dumps(payload, ensure_ascii=False), mode=0o600)
+        except OSError as exc:
+            logging.debug("Could not save the game tech cache %s: %s", path, exc)
+
+
 def detect_game_tech(
     exe_path: Path,
     game_dir: Path | None = None,
@@ -640,6 +711,7 @@ def detect_game_tech(
         return _UNKNOWN, _UNKNOWN
     root = safe_scan_root(exe_path, game_dir)
     key = (str(exe_path), str(root), st.st_size, st.st_mtime_ns, max_depth)
+    _load_disk_cache()
     hit = _cache.get(key)
     if hit is not None:
         return hit
@@ -676,6 +748,7 @@ def detect_game_tech(
         and (deadline is None or time.monotonic() < deadline)
     ):
         _cache[key] = result
+        _disk_state["dirty"] = True
     elif on_partial is not None:
         on_partial()
     return result
