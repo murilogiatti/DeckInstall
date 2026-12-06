@@ -39,15 +39,19 @@ Not sure which to pick? If you play with a controller from the couch or want the
 
 ## 3. Install your first game
 
-Open the **Install game** tab. It has three steps.
+Open the **Install game** tab. It starts with one question, **What do you have?**, and three cards:
 
-![The Install game tab with a game selected](screenshots/install_game.png)
+- **I have an installer**: a `setup.exe` or `.msi` (GOG, Inno Setup, NSIS, repacks). It runs in a Proton prefix.
+- **I have the game folder ready**: an already extracted game with its `.exe` inside. It is added to the library without an installer.
+- **It is already installed in another app**: Heroic, Lutris, Bottles or an existing Wine prefix. This opens the adopt wizard (see step 4).
 
-1. Pick the source. This can be a game folder you already extracted or a Windows `setup.exe` or `.msi` installer (Inno Setup, NSIS, GOG offline installer, FitGirl or DODI repack). Click it in the list, click **Browse…**, or drag it onto the page.
-   - Extract `.zip`, `.rar` and `.7z` archives with your file manager first.
-   - home2play looks for games in your Downloads folder, `~/Games` and the folders you add in **Scan Folders…**, where you can also add a microSD card or USB disk. The list refreshes once when you close that dialog.
-2. Check the game. Make sure the name and executable are right. If home2play picked the wrong `.exe`, click **Pick an executable…**.
-3. Choose where and how it runs. Pick the mode and the disk: your internal library (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). Existing `~/DeckInstall` libraries continue to work. Then click **Install**.
+You can also drop an installer or a folder on the page; home2play opens the matching card. `.zip`, `.rar` and `.7z` files are not opened: extract them with your file manager first. Each card opens a short step with **← Back** to return to the cards. If the file you choose fits the other card, home2play says so and offers a button to switch; it never switches by itself.
+
+![The Install game tab, folder step, with a game selected](screenshots/install_game.png)
+
+1. **Installer:** click **Browse…** (or drop the file), check the name, choose the library and click **Install**. When the installer finishes, home2play moves on to adding the installed game to the library.
+2. **Game folder:** click **Choose folder…**, pick a game from the list, or use **Pick an executable…**. The list shows games found in your Downloads folder, `~/Games` and the folders you add in **Scan Folders…**, where you can also add a microSD card or USB disk. It refreshes once when you close that dialog. Make sure the name and executable are right.
+3. Choose where and how it runs. Pick the mode and the disk: your internal library (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). Existing `~/DeckInstall` libraries continue to work. Then click **Add to library**.
    - On `exFAT` or `NTFS` disks, game files go on the external disk and the Wine prefix stays on internal Linux storage.
    - From your second install on, home2play reuses your general preferences from last time (MangoHud and shader cache). It never copies one game's compatibility fixes or DLL overrides to another.
    - If home2play already has a save snapshot or Ludusavi backup for the game, it asks whether to restore it. *No* is the default.
@@ -64,7 +68,7 @@ If you installed games with Heroic, Lutris, Bottles, Hydra, UMU, old Steam short
 
 ![The Adopt games wizard](screenshots/adopt_games.png)
 
-1. Go to **Install game > Adopt games…**.
+1. Go to **Install game** and choose **It is already installed in another app**.
 2. Check the list of games it found and choose a destination library.
 3. Click **Adopt *N* game(s)**. home2play takes a save snapshot, writes a recovery journal and then moves the game and its prefix into your library. It does not make a copy. If a prefix is shared with other games or launchers, it stays where it is and only the saves are copied.
 

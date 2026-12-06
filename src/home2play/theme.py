@@ -176,6 +176,20 @@ QPushButton#primaryBtn:disabled {
     border-color: $primary_disabled_border;
     color: $primary_disabled_fg;
 }
+QPushButton#IntentCard {
+    background-color: $bg_surface;
+    border: 1px solid $border_subtle;
+    border-radius: 12px;
+    padding: 0;
+    min-height: 120px;
+    text-align: left;
+}
+QPushButton#IntentCard:hover {
+    background-color: $btn_hover_bg;
+}
+QPushButton#IntentCard:focus {
+    border: 2px solid $focus_border;
+}
 QPushButton#dangerBtn {
     background-color: $danger_bg;
     border-color: $danger_border;

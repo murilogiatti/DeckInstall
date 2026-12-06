@@ -50,6 +50,11 @@ from .launch_presets import parse_presets
 from .steam_paths import is_gamescope_session
 from .steam_vdf import _strip_vdf_quotes
 
+# Install tab: the three-card start screen, then one of two steps (the third card opens the adopt wizard).
+STAGE_CHOICE = "choice"
+STAGE_INSTALLER = "installer"
+STAGE_FOLDER = "folder"
+
 
 def _dialog_parent(win: QWidget) -> QWidget:
     """Keep nested dialogs above the active modal belonging to this window."""

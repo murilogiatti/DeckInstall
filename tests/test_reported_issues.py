@@ -605,6 +605,7 @@ class UiUxSimplificationTests(unittest.TestCase):
                     self.assertEqual(win.extract_src.text(), "")
                     self.assertTrue(win.extract_details_box.isHidden())
 
+                    win._set_install_stage("choice")  # a game exe belongs to the folder step
                     win._set_extract_source(str(game_exe))
                     for worker in list(win._active_workers):
                         self.assertTrue(worker.wait(5000))
