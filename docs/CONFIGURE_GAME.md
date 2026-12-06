@@ -45,9 +45,9 @@ These controls set options for Proton, DXVK, VKD3D-Proton or launch helpers. Har
 |---|---|---|
 | Show FPS and hardware use *(Standalone only)* | `MANGOHUD=1` | Shows the MangoHud overlay. You can pick the detail level (`Default (MangoHud.conf)` or `1` to `4`) and one of 6 screen positions. Steam mode uses Steam's own overlay instead. |
 | Shader cache for this game *(on by default)* | `PROTON_LOCAL_SHADER_CACHE=1` | Keeps this game's shaders separate in its prefix to cut down on stutter. Applies to games opened by home2play (Standalone); through Steam, Steam uses its own cache. Turning it off writes `=0`. |
-| OpenGL instead of Vulkan | `PROTON_USE_WINED3D=1` | For older DirectX games or GPUs without Vulkan. |
+| Use OpenGL instead of Vulkan | `PROTON_USE_WINED3D=1` | For older DirectX games or GPUs without Vulkan. |
 | Turn off fast sync (fsync) | `PROTON_NO_FSYNC=1` | Try this if a game hangs or crashes because of futex sync. |
-| Turn off kernel sync (NTSYNC) | `PROTON_NO_NTSYNC=1` | Try this on kernels with NTSYNC if a game misbehaves. |
+| Turn off NTSync | `PROTON_NO_NTSYNC=1` | Try this on kernels with NTSYNC if a game misbehaves. |
 | Turn off NVIDIA features (NVAPI) *(NVIDIA)* | `PROTON_DISABLE_NVAPI=1` | Fixes crashes or broken features tied to NVAPI. |
 | Show the NVIDIA card as AMD *(NVIDIA)* | `PROTON_HIDE_NVIDIA_GPU=1` | Reports the GPU as AMD when a game has NVIDIA-specific bugs. |
 | Show the Intel card as AMD *(Intel)* | `DXVK_CONFIG=dxgi.customVendorId=1002` | For games that misdetect Intel Arc or Xe GPUs. |

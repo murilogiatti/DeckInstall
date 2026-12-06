@@ -37,7 +37,7 @@ In either view, double-click a game or press `Enter` to open **Configure**.
 - The filter buttons are `All`, `Steam`, `Standalone`, `External` and `★ Favorites`.
 - `Ctrl+Tab` and `Ctrl+Shift+Tab` move between **Library**, **Install game**, **Saves** and **Settings**.
 - When a microSD card or USB disk with a library is removed or reconnected, the Library updates on its own and shows a notice. If some games live on a disk that isn't mounted, a banner above the Library lists them.
-- **Refresh** scans Steam shortcuts, home2play libraries and external launchers again.
+- **Reload** scans Steam shortcuts, home2play libraries and external launchers again.
 
 Can't find a game you just copied to a new folder? Add that folder in **Install game > Scan Folders…**. The Library rescans once when you close the dialog.
 
@@ -50,9 +50,9 @@ All actions for the selected game are in the row of buttons under the list or gr
 | Play / Stop | Starts the game like Steam does. It shows *Loading…* while starting and *Stop* while running. You can run several games at once, and closing home2play never closes a game. If free RAM plus swap is under 8 GiB, it warns you first (*Cancel* is the default). In Standalone mode, if UMU-Proton or `umu-launcher` is missing and internet cannot be confirmed, home2play warns you and lets you **Continue anyway** (*Cancel* is the default). Local Proton (GE or Steam) does not need internet. |
 | Configure | Opens [Configure Game](CONFIGURE_GAME.md). The header at the top shows the game's **Runs with** and **Executable**. Below it you set Proton, launch options, OptiScaler, files, prefix tools and logs. |
 | ★ Favorite | Adds the game to the `★ Favorites` filter, or removes it. |
-| Artwork | Downloads covers, hero images and logos from SteamGridDB. You need a SteamGridDB API key in **Settings > Preferences**. |
-| Move to another disk… | Moves the game to another home2play library on a microSD card or USB disk. The prefix and cache move too if the target filesystem supports Linux permissions. home2play takes a save snapshot first, uses `syncfs` so the data is really written, and keeps a recovery journal in case of a crash. The move shows progress and can be cancelled; cancelling before completion leaves the source intact, and after the point of no return it finishes and reports completion. Closing home2play while a write operation is running asks first. |
-| Uninstall | For games home2play manages, it reads the `.deckinstall.json` manifest and lists everything it will remove: game files, prefix, save snapshot, Steam link, menu and desktop shortcuts, artwork, OptiScaler, cache and logs. Each item shows how much space it frees. A prefix shared with another game is never deleted. For plain Steam shortcuts, it removes the shortcut. Destructive confirmations default to *No*, so `Enter` and `Esc` never delete anything. |
+| Artwork | Downloads covers, hero images and logos from SteamGridDB. Needs a free SteamGridDB API key; home2play asks for it if it isn't set in **Settings > Preferences**. |
+| Move to another disk… | Moves the game to another home2play library on a microSD card or USB disk. The prefix and cache move too if the target filesystem supports Linux permissions. home2play takes a save snapshot first, uses `syncfs` so the data is really written, and keeps a recovery journal in case of a crash. The move shows progress and can be canceled; canceling before completion leaves the source intact, and after the point of no return it finishes and reports completion. Closing home2play while a write operation is running asks first. |
+| Uninstall | For games home2play manages, it reads the `.deckinstall.json` manifest and lists everything it will remove: game files, prefix, an optional save backup before removal, Steam link, icons created by home2play, OptiScaler, cache and logs. Each item shows how much space it frees. A prefix shared with another game is never deleted. For plain Steam shortcuts, it removes the shortcut. Destructive confirmations default to *No*, so `Enter` and `Esc` never delete anything. |
 
 After an uninstall, home2play may offer to review related leftovers. That takes you to **Settings > Cleanup Candidates**, where **Open folder** and **Back up saves (.zip)** let you check an item and keep its saves before removing it.
 

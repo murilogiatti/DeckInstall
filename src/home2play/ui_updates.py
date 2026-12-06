@@ -8,6 +8,7 @@ last, then one summary; only the AppImage needs a restart. A daily background ch
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QDateTime, QLocale, QTimer
@@ -72,6 +73,7 @@ def build_updates_card(win: MainWindow) -> QWidget:
 
     win._update_results = {}
     win._update_checks = {}
+    win._app_update_ready = None  # (version, path, mtime_ns) of a new AppImage that awaits a restart
     win._updates_checking = False
     win._updates_cooldown = QTimer(win)
     win._updates_cooldown.setSingleShot(True)
@@ -126,6 +128,17 @@ def _row_texts(comp: str, entry: dict[str, Any]) -> tuple[str, str]:
     return installed or tr("updates.not_installed"), tr("updates.up_to_date")
 
 
+def _ready_appimage(win: MainWindow, version: str) -> Path | None:
+    """The AppImage of `version` already downloaded this session, if it is still the same file."""
+    ready = getattr(win, "_app_update_ready", None)
+    if not isinstance(ready, tuple) or ready[0] != version:
+        return None
+    try:
+        return ready[1] if ready[1].stat().st_mtime_ns == ready[2] else None
+    except OSError:
+        return None
+
+
 def render_updates(win: MainWindow) -> None:
     """Rebuild the rows from win._update_results and sync the counter, badge and button."""
     grid = win.updates_grid
@@ -141,6 +154,8 @@ def render_updates(win: MainWindow) -> None:
         check.setEnabled(can)
         check.toggled.connect(lambda _on: _sync_apply_button(win))
         versions, status = _row_texts(comp, entry)
+        if comp == APP and can and _ready_appimage(win, str(entry["latest"])) is not None:
+            status = tr("updates.app_ready_restart")
         status_lbl = QLabel(status)
         status_lbl.setObjectName("UpdateBadge" if can else "MutedText")
         status_lbl.setWordWrap(True)
@@ -286,10 +301,17 @@ def apply_selected_updates(win: MainWindow) -> None:
             _finish()
             return
         info = app_entry["info"]
+        if (ready := _ready_appimage(win, info.latest_version)) is not None:
+            _finish(info, ready)  # downloaded already, the restart was declined: only offer it again
+            return
 
         def _app_done(path: Any, err: str) -> None:
             if path is not None:
                 lines.append(tr("updates.app_done", latest=info.latest_version))
+                try:
+                    win._app_update_ready = (info.latest_version, path, path.stat().st_mtime_ns)
+                except OSError:
+                    win._app_update_ready = None
             _finish(info, path, err)
 
         win._download_app_update(info, _app_done)

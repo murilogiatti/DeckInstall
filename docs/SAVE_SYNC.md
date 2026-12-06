@@ -8,7 +8,7 @@ The default location for save copies is `~/home2play/saves`. When upgrading, hom
 
 ![home2play Saves tab](screenshots/saves.png)
 
-home2play can take a save snapshot before operations such as uninstalling, adopting or moving a game. With after-play snapshots enabled, refreshing **Saves** after a recorded game session can also create a copy. Unchanged saves reuse the previous snapshot. To make a copy yourself, select a game and click **Keep a copy now**. Use **Restore a copy...** to return to an earlier save. home2play backs up existing saves before restoring a snapshot.
+home2play can take a save snapshot before operations such as uninstalling, adopting or moving a game. With after-play snapshots enabled, refreshing **Saves** after a recorded game session can also create a copy. Unchanged saves reuse the previous snapshot. To make a copy yourself, select a game and click **Keep a copy now**. Use **Restore a copy…** to return to an earlier save. home2play backs up existing saves before restoring a snapshot.
 
 Under **Automatic copies**, **Snapshots kept per game** defaults to 3 and accepts 1 to 50. home2play counts the newest regular snapshots in `~/home2play/saves/snapshots` for each game. Lowering the limit can remove older regular copies immediately. Ludusavi imports and safety copies made before a restore, import or sync pull are kept outside this limit.
 
@@ -45,7 +45,7 @@ If you use a firewall, allow incoming UDP port `28842` for discovery and TCP por
 
 Click **Sync Now** to apply it. **Preview (Dry-Run)** shows the same plan without changing anything.
 
-**Step 6. Choose which save to keep in a conflict.** For each conflict, home2play asks which version to keep and shows the device, date and size of each. Pick one, or **Skip** to decide later. Before overwriting anything, home2play keeps a safety copy of the save that was here, so you can still go back with **Restore a copy...**.
+**Step 6. Choose which save to keep in a conflict.** For each conflict, home2play asks which version to keep and shows the device, date and size of each. Pick one, or **Skip** to decide later. Before overwriting anything, home2play keeps a safety copy of the save that was here, so you can still go back with **Restore a copy…**.
 
 ![Choosing which save to keep](screenshots/lan_step6_pc_conflict.png)
 
@@ -70,8 +70,8 @@ To sync a third device, repeat with one pair at a time. LAN sync supports the sa
 home2play reads and writes a folder it can access on each device. Syncthing can keep a copy on each device automatically. You can also use `rclone bisync` with a supported remote, such as SFTP, Google Drive or Nextcloud, run `rsync` over SSH in the direction needed to deliver each device's changes, or mount SFTP as a local folder.
 
 1. Create the shared folder, for example `~/Syncthing/home2play-Saves`. If you mount a remote folder or use removable storage, make sure it is mounted before starting.
-2. On the first device, open **Saves > Sync with a folder...** and choose the folder. Check the plan and click **Sync Now**. A **PUSH** sends local saves to the folder. home2play creates a hidden `.deckinstall-sync.json` marker when it initializes the folder.
-3. Wait for your sync tool to deliver the entire folder, including the hidden marker and the revision ZIPs. On the next device, select its local copy of the folder in **Saves > Sync with a folder...**. Review the plan and click **Sync Now**. A **PULL** restores the shared version on this device.
+2. On the first device, open **Saves > Sync with a folder…** and choose the folder. Check the plan and click **Sync Now**. A **PUSH** sends local saves to the folder. home2play creates a hidden `.deckinstall-sync.json` marker when it initializes the folder.
+3. Wait for your sync tool to deliver the entire folder, including the hidden marker and the revision ZIPs. On the next device, select its local copy of the folder in **Saves > Sync with a folder…**. Review the plan and click **Sync Now**. A **PULL** restores the shared version on this device.
 4. After playing, close the game and sync to the folder again. Let the file sync tool finish before you review or apply changes on the next device.
 
 If a folder you used before is unavailable or loses its marker, check the mount or wait for the marker to arrive. home2play leaves the missing sync folder alone.

@@ -1298,7 +1298,7 @@ def test_run_exe_in_prefix_stops_process_group(
     def child_started() -> bool:
         return child_pid.is_file() and bool(child_pid.read_text())
 
-    with pytest.raises(RuntimeError, match="cancelled" if cancel else "inactivity timeout"):
+    with pytest.raises(RuntimeError, match="canceled" if cancel else "inactivity timeout"):
         rm.run_exe_in_prefix(
             tmp_path / "setup.exe", tmp_path / "pfx", tmp_path / "proton",
             cancel_flag=child_started if cancel else None,

@@ -56,13 +56,13 @@ Run `--doctor` and look at the `sandbox / userns` check. If home2play detects th
 
 ## A game fails to start or closes right away
 
-1. Select the game in **Library**, click **Configure**, then click **View Last Execution Log...**. Managed games keep up to five runs under `~/.local/share/home2play/logs/<game id>/`. `run.log` is the most recent and includes the start time and exit code. A Steam shortcut can also show the older `<game name>.log` file when available.
+1. Select the game in **Library**, click **Configure**, then click **View Last Execution Log…**. Managed games keep up to five runs under `~/.local/share/home2play/logs/<game id>/`. `run.log` is the most recent and includes the start time and exit code. A Steam shortcut can also show the older `<game name>.log` file when available.
 2. If the problem started after a Proton update, try **Use previous version** in **Configure Game**.
 3. On a laptop with two GPUs, open MangoHud (in **Configure Game**) to see which GPU the game runs on. DirectX games use the dedicated GPU on their own.
 
 ## LAN or Tailscale Save Sync cannot connect
 
-1. Keep **Sync saves on the local network** open on both devices and check that both are running the same home2play version.
+1. Keep the **Sync saves on the local network** window (**Saves > Sync on LAN…**) open on both devices and check that both are running the same home2play version.
 2. For a first connection, pairing mode opens automatically on the receiving device when there are no saved devices (otherwise click **Enable pairing mode**), then select it under **Devices in pairing mode** on the other. If it does not appear, enter one of its displayed addresses. Use the Tailscale address when connecting over Tailscale. Pairing mode closes after two minutes. If the six digits differ, cancel on both screens and try again.
 3. For automatic discovery, allow incoming UDP port `28842` on the device in pairing mode. For pairing and sync, allow the displayed TCP port (default `28842`). Guest Wi-Fi may block broadcasts or connections between devices.
 4. If the receiving device’s IP changed, select it under **Saved devices** and click **Edit address**. If its certificate changed after a reinstall, use **Forget device** on both devices and pair again.
