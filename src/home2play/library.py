@@ -83,7 +83,8 @@ def internal_library_roots() -> list[Path]:
     if active.parent == home and active.name in LIBRARY_DIRNAMES:
         roots.extend(
             root for name in LIBRARY_DIRNAMES
-            if (root := home / name) != active and (root / GAMES).is_dir()
+            # ~/DeckInstall left as a link to the moved library is the same library, not another one
+            if (root := home / name) != active and not root.is_symlink() and (root / GAMES).is_dir()
         )
     return roots
 
@@ -494,3 +495,142 @@ def exe_problem(exe: Path) -> str:
         except OSError:
             continue
     return "exe_missing"
+
+
+# The internal library moves from ~/DeckInstall to ~/home2play (the app's old name) on the first
+# start of this version: entries are renamed on the same disk (nothing is copied) and ~/DeckInstall
+# is left as a link, so Steam shortcuts, prefixes and anything else that kept the old path still work.
+_MOVE_MARKER = ".moving-from-DeckInstall"
+_MOVE_ALLOWED_IN_TARGET = frozenset({"saves", _MOVE_MARKER})  # the saves folder moved there first
+
+
+def _path_inside(raw: str, roots: tuple[str, ...]) -> bool:
+    return any(raw == root or raw.startswith(root + "/") for root in roots)
+
+
+def _library_in_use(legacy: Path, proc: Path = Path("/proc")) -> bool:
+    """True when a process of this user runs a game from the old library (cwd, exe or WINEPREFIX)."""
+    roots = (str(legacy),)
+    uid, own = os.getuid(), os.getpid()
+    try:
+        entries = list(proc.iterdir())
+    except OSError:
+        return True  # cannot tell: try again next start
+    for entry in entries:
+        if not entry.name.isdigit() or int(entry.name) == own:
+            continue
+        try:
+            if entry.stat().st_uid != uid:
+                continue
+        except OSError:
+            continue
+        for link in ("cwd", "exe"):
+            try:
+                if _path_inside(os.readlink(entry / link), roots):
+                    return True
+            except OSError:
+                pass
+        try:
+            environ = (entry / "environ").read_bytes()
+        except OSError:
+            continue
+        for var in environ.split(b"\0"):
+            if var.startswith(b"WINEPREFIX=") and _path_inside(os.fsdecode(var[11:]).rstrip("/"), roots):
+                return True
+    return False
+
+
+def migrate_library_dir(home: Path | None = None, *, proc: Path = Path("/proc")) -> bool:
+    """Move the internal library from ~/DeckInstall to ~/home2play; True when it is there now.
+
+    Only renames within one disk, only when ~/home2play holds nothing but the saves folder, and
+    never while a game from the old library runs. Resumes an interrupted move; on any doubt or
+    error it stops and leaves both folders usable.
+    """
+    home = home or Path.home()
+    legacy, current = home / LIBRARY_DIRNAMES[1], home / LIBRARY_DIRNAME
+    marker = current / _MOVE_MARKER
+    try:
+        if legacy.is_symlink():
+            if marker.is_file() and os.readlink(legacy) == LIBRARY_DIRNAME:
+                marker.unlink()
+            return False
+        if not legacy.exists():
+            if marker.is_file() and read_library_file(current) is not None:
+                legacy.symlink_to(LIBRARY_DIRNAME)  # stopped between the last rename and the link
+                marker.unlink()
+                return True
+            return False
+        if not legacy.is_dir() or current.is_symlink() or (current.exists() and not current.is_dir()):
+            return False
+        resuming = marker.is_file()
+        names = sorted(p.name for p in legacy.iterdir())
+        if not resuming and read_library_file(legacy) is None:
+            return False
+        target_names = {p.name for p in current.iterdir()} if current.is_dir() else set()
+        if not resuming and not target_names <= _MOVE_ALLOWED_IN_TARGET:
+            logging.info("Library stays in %s: %s already holds other files", legacy, current)
+            return False
+        if set(names) & target_names:
+            logging.warning("Library move stopped: %s and %s hold the same names", legacy, current)
+            return False
+        if current.exists() and os.stat(legacy).st_dev != os.stat(current).st_dev:
+            logging.info("Library stays in %s: %s is on another disk", legacy, current)
+            return False
+        if _library_in_use(legacy, proc):
+            logging.info("Library move postponed: a game from %s is running", legacy)
+            return False
+        if not current.exists():
+            (legacy / _MOVE_MARKER).touch()
+            os.rename(legacy, current)  # one atomic step when ~/home2play does not exist yet
+        else:
+            marker.touch()
+            names.sort(key=lambda name: name == LIBRARY_FILE)  # library.json last
+            for name in names:
+                if (current / name).exists() or (current / name).is_symlink():
+                    raise FileExistsError(current / name)
+                os.rename(legacy / name, current / name)
+            os.rmdir(legacy)
+        legacy.symlink_to(LIBRARY_DIRNAME)
+        marker.unlink(missing_ok=True)
+        logging.info("Moved the library from %s to %s", legacy, current)
+        return True
+    except OSError as exc:
+        logging.warning("Could not move the library from %s to %s: %s", legacy, current, exc)
+        return False
+
+
+def migrate_library_settings(settings: Any, home: Path | None = None) -> None:
+    """Point saved paths in the old library (Install target, play time, favorites) at the new one."""
+    home = home or Path.home()
+    legacy, current = home / LIBRARY_DIRNAMES[1], home / LIBRARY_DIRNAME
+    try:
+        if not legacy.is_symlink() or legacy.resolve() != current.resolve():
+            return
+    except OSError:
+        return
+    old, new = str(legacy), str(current)
+
+    def fix(text: str) -> str:
+        for prefix in ("lib:", "standalone:", ""):
+            if text == prefix + old or text.startswith(prefix + old + "/"):
+                return prefix + new + text[len(prefix + old):]
+        return text
+
+    target = settings.value("install/library", "")
+    if isinstance(target, str) and fix(target) != target:
+        settings.setValue("install/library", fix(target))
+    favs = settings.value("library/favorites", [])
+    fav_list = [str(x) for x in favs] if isinstance(favs, (list, tuple)) else ([str(favs)] if favs else [])
+    if any(fix(f) != f for f in fav_list):
+        settings.setValue("library/favorites", [fix(f) for f in fav_list])
+    raw = settings.value("library/playtime", "")
+    try:
+        playtime = json.loads(raw) if isinstance(raw, str) and raw else None
+    except ValueError:
+        playtime = None
+    if isinstance(playtime, dict) and any(fix(k) != k for k in playtime):
+        merged: dict[str, Any] = {}
+        for key, value in playtime.items():
+            merged.setdefault(fix(key), value)
+        settings.setValue("library/playtime", json.dumps(merged))

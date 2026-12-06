@@ -14,6 +14,7 @@ from typing import NoReturn
 from . import __app_name__, __version__
 from .app_paths import (
     data_dir,
+    env,
     migrate_command_link,
     migrate_legacy_dirs,
     migrate_saves_dir,
@@ -151,6 +152,10 @@ def run(argv: list[str] | None = None) -> NoReturn:
         raise SystemExit(run_game(args[1], args[2:]))
 
     configure_logging()
+    if not env("LIBRARY_DIR").strip():  # a library chosen by hand is left where it is
+        from .library import migrate_library_dir
+
+        migrate_library_dir()  # the interface only: never while a game started by home2play runs
     from .steam_paths import configure_qt_environment
 
     # Before any Qt import: portal theme only on the desktop, XWayland in Gaming Mode (SIGSEGV on the Deck).

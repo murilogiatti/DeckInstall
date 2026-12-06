@@ -1608,7 +1608,11 @@ def main() -> int:
 
         return doctor_main(args)
     qInstallMessageHandler(_qt_message_handler)
-    migrate_save_sync_folder(open_settings(QSettings))
+    from .library import migrate_library_settings
+
+    settings = open_settings(QSettings)
+    migrate_save_sync_folder(settings)
+    migrate_library_settings(settings)
     app = QApplication(sys.argv)
     from .app_paths import own_desktop_entry_id
 
