@@ -95,7 +95,7 @@ Installs new games and adopts existing ones, as described above.
 home2play keeps save snapshots on its own, before risky actions and after you play. To sync saves with another PC or Steam Deck, the quickest way is **Sync on LAN…**:
 
 1. Open **Saves > Sync on LAN…** on both devices. Both must run the same version of home2play.
-2. On the receiving device, click **Enable pairing mode** and note the address shown under **This device**.
+2. On the receiving device, pairing mode opens automatically when you have no saved devices; otherwise click **Enable pairing mode**. Note the address shown under **This device**.
 3. On the other device, enter that address and click **Pair device**.
 4. Compare the six digits on both screens. Click **The codes match** on both if they match, or **Cancel** if they differ.
 5. Select the device under **Saved devices** and click **Sync**. Review the plan and click **Sync Now**. In a conflict, pick which device's save to keep.
