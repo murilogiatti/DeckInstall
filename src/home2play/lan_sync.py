@@ -1132,6 +1132,7 @@ class _SyncHTTPServer(http.server.ThreadingHTTPServer):
     def _active_pair(self, now: float) -> _PendingPair | None:
         pair = self.pending_pair
         if pair is not None and now >= min(pair.expires_at, self.pairing_until):
+            logging.info("LAN pairing expired for %s (%s)", pair.device, pair.ip)
             self._clear_pair()
             return None
         return pair
@@ -1452,6 +1453,8 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
                 state="syncing", peer_device=self._peer_name, peer_id=self._peer_quota_key,
                 reset_failures=True, game_names=names,
             )
+            client_ip = self.client_address[0] if isinstance(self.client_address, tuple) else ""
+            logging.info("LAN sync session started with %s (%s)", self._peer_name, client_ip)
             self._send(200, payload, "application/json")
             return
 
@@ -1587,6 +1590,18 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
                 state="completed", peer_device=peer_name, peer_id=self._peer_quota_key,
                 failures=failures, game_names=names,
             )
+            act = self.server.snapshot_activity()
+            client_ip = self.client_address[0] if isinstance(self.client_address, tuple) else ""
+            if failures:
+                logging.info(
+                    "LAN sync session ended with %s (%s): sent=%d, received=%d, failures=%d",
+                    peer_name, client_ip, act.sent, act.recv, len(failures),
+                )
+            else:
+                logging.info(
+                    "LAN sync session ended with %s (%s): sent=%d, received=%d",
+                    peer_name, client_ip, act.sent, act.recv,
+                )
             self._send(200)
             return
 
@@ -1637,6 +1652,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             if pair is None or pair.pair_id != pair_id or self._client_fingerprint() != pair.cert_fp:
                 return 403, {}
             if msg.get("accepted") is False:
+                logging.info("LAN pairing declined by %s (%s)", pair.device, pair.ip)
                 srv._clear_pair()
                 return 403, {}
             if "nonce" in msg:
@@ -1665,6 +1681,7 @@ class _SyncRequestHandler(http.server.BaseHTTPRequestHandler):
             srv.completed_until = srv.pairing_until
             srv._clear_pair()
             srv.pairing_until = 0.0
+            logging.info("LAN pairing completed with %s (%s)", pair.device, pair.ip)
             return 200, {}
 
     def _pair_offer(self, msg: dict[str, Any], now: float) -> tuple[int, dict[str, Any]]:
@@ -1751,12 +1768,14 @@ class LanSyncServer:
             with httpd.lock:
                 httpd._clear_pair()
                 httpd.pairing_until = time.monotonic() + PAIR_TIMEOUT_SECS
+            logging.info("LAN pairing mode opened")
 
     def close_pairing(self) -> None:
         if (httpd := self._httpd) is not None:
             with httpd.lock:
                 httpd._clear_pair()
                 httpd.pairing_until = 0.0
+            logging.info("LAN pairing mode closed")
 
     def confirm_pairing(self, pair_id: str, accepted: bool) -> bool:
         if (httpd := self._httpd) is None:
@@ -1768,6 +1787,7 @@ class LanSyncServer:
             if accepted:
                 pair.accepted = True
             else:
+                logging.info("LAN pairing declined for %s (%s)", pair.device, pair.ip)
                 httpd._clear_pair()
             return True
 
@@ -1796,6 +1816,13 @@ class LanSyncServer:
             self.port = int(httpd.server_address[1])
             if self._requested_discovery_port is not None:
                 self._start_discovery(httpd, self._requested_discovery_port)
+            if self.discovery_port is not None:
+                logging.info(
+                    "LAN sync server started on TCP port %s (UDP discovery port %s)",
+                    self.port, self.discovery_port,
+                )
+            else:
+                logging.info("LAN sync server started on TCP port %s (no discovery)", self.port)
 
     def _start_discovery(self, httpd: _SyncHTTPServer, port: int) -> None:
         udp = None
@@ -1830,6 +1857,7 @@ class LanSyncServer:
                 httpd.shutdown()
                 httpd.server_close()
                 self._httpd = None
+                logging.info("LAN sync server stopped (TCP port %s)", self.port)
             if self._discovery_thread is not None:
                 self._discovery_thread.join()
                 self._discovery_thread = None
@@ -2025,6 +2053,7 @@ def pair_with_peer(
         host, port, "POST", "/pair", expected_fp=host_fp, body=json.dumps(offer).encode(), timeout=timeout,
     )
     if status == 403:
+        logging.info("LAN pairing unavailable on %s:%s", host, port)
         raise LanSyncError(tr("lan_sync.err.pair_unavailable"))
     if status == 409:
         raise LanSyncError(tr("lan_sync.err.pair_busy"))
@@ -2068,6 +2097,7 @@ def pair_with_peer(
 
     status, body = follow_up({"nonce": nonce.hex()}, timeout)
     if status == 403:
+        logging.info("LAN pairing declined or expired with %s (%s)", name, host)
         raise LanSyncError(tr("lan_sync.pair_cancelled"))
     _check_status(status)
     if status != 200:
@@ -2085,6 +2115,7 @@ def pair_with_peer(
         return status
 
     if not confirm_sas(name, _pair_sas(client_fp, host_fp, nonce.hex(), server_nonce)):
+        logging.info("LAN pairing declined locally for %s (%s)", name, host)
         try:
             decision(False, min(timeout, 2.0))
         except LanSyncError as exc:
@@ -2100,13 +2131,16 @@ def pair_with_peer(
             continue
         if status == 200:
             _save_trusted_peer(peer_id, name, pem, format_address(host, port), trusted_path)
+            logging.info("LAN pairing completed with %s (%s)", name, host)
             return peer_id
         if status == 403:
-            break
+            logging.info("LAN pairing declined by %s (%s)", name, host)
+            raise LanSyncError(tr("lan_sync.pair_cancelled"))
         if status != 202:
             _check_status(status)
             raise LanSyncError(tr("lan_sync.err.pair_http", status=status))
         time.sleep(min(PAIR_POLL_SECS, max(0.0, deadline - time.monotonic())))
+    logging.info("LAN pairing expired with %s (%s)", name, host)
     raise LanSyncError(tr("lan_sync.pair_cancelled"))
 
 
@@ -2127,6 +2161,30 @@ def sync_with_peer(
     self_id = get_self_device_id(trusted_path)
     context = _client_ssl_context(_ensure_device_tls(trusted_path))
     _clean_revision_temps(local_repo_root)
+    logging.info("LAN sync started with %s (%s)", trusted["device"], host)
+    try:
+        return _run_sync_with_peer(
+            peer_id, trusted, host, port, pinned_fp, self_id, context,
+            local_repo_root, timeout=timeout, on_peer_running=on_peer_running,
+        )
+    except Exception as exc:
+        logging.info("LAN sync failed with %s (%s): %s", trusted["device"], host, exc)
+        raise
+
+
+def _run_sync_with_peer(
+    peer_id: str,
+    trusted: dict[str, str],
+    host: str,
+    port: int,
+    pinned_fp: str,
+    self_id: str,
+    context: ssl.SSLContext,
+    local_repo_root: Path,
+    *,
+    timeout: float,
+    on_peer_running: Callable[[tuple[str, ...]], None] | None,
+) -> LanSyncResult:
 
     info, _ = _peer_info(host, port, timeout=timeout, expected_fp=pinned_fp, context=context, peer_id=self_id)
     if info.get("device_id") != peer_id:
@@ -2259,6 +2317,17 @@ def sync_with_peer(
         logging.debug("Could not send /sync-complete to %s:%s: %s", host, port, exc)
     else:
         _check_status(status)
+
+    if failures:
+        logging.info(
+            "LAN sync finished with %s (%s): sent=%d, received=%d, failures=%d",
+            trusted["device"], host, pushed, pulled, len(failures),
+        )
+    else:
+        logging.info(
+            "LAN sync completed with %s (%s): sent=%d, received=%d",
+            trusted["device"], host, pushed, pulled,
+        )
 
     return LanSyncResult(
         pulled=pulled,

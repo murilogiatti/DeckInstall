@@ -6,7 +6,11 @@ import errno
 import fcntl
 import logging
 import os
+import shlex
 import shutil
+import stat
+import subprocess
+import sys
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -19,6 +23,11 @@ if TYPE_CHECKING:
     from PySide6.QtCore import QSettings
 
 _LEGACY_NAME = "DeckInstall"
+_MAX_DESKTOP_ENTRY_BYTES = 64 * 1024
+_DESKTOP_COMMENT = "Your Windows games, at home on Linux"
+_DESKTOP_COMMENT_PT_BR = "Seus jogos de Windows, em casa no Linux"
+_DESKTOP_GENERIC_NAME = "Windows game installer"
+_DESKTOP_GENERIC_NAME_PT_BR = "Instalador de jogos de Windows"
 _CONFIG = ("XDG_CONFIG_HOME", ".config")
 _DATA = ("XDG_DATA_HOME", ".local/share")
 _STATE = ("XDG_STATE_HOME", ".local/state")
@@ -242,3 +251,317 @@ def migrate_command_link(appimage: Path | None) -> None:
             _replace_command_link(legacy, target, Path(current.name))
     except OSError as exc:
         _LOG.warning("Could not prepare command link %s: %s", current, exc)
+
+
+def _resolve_app_icon() -> Path | None:
+    for candidate in (
+        Path(__file__).resolve().parent / "assets" / "icon.png",
+        Path(__file__).resolve().parent.parent.parent / "assets" / "icon.png",
+        Path(sys.executable).resolve().parent / "assets" / "icon.png",
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _atomic_write_bytes(
+    target: Path,
+    payload: bytes,
+    mode: int,
+    *,
+    expected_stat: os.stat_result | None = None,
+) -> bool:
+    tmp_path: Path | None = None
+    replaced = False
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=target.parent, prefix=f".{target.name}.", delete=False,
+        ) as temporary:
+            tmp_path = Path(temporary.name)
+            temporary.write(payload)
+            temporary.flush()
+        os.chmod(tmp_path, mode)
+        if expected_stat is not None:
+            current_stat = os.stat(target, follow_symlinks=False)
+            if (
+                current_stat.st_mtime_ns != expected_stat.st_mtime_ns
+                or current_stat.st_size != expected_stat.st_size
+                or current_stat.st_ino != expected_stat.st_ino
+            ):
+                _LOG.info("Skipping %s because it changed before update", target)
+                return False
+        os.replace(tmp_path, target)
+        replaced = True
+        return True
+    finally:
+        if tmp_path is not None and not replaced:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _install_desktop_icon(data_root: Path) -> bool:
+    source = _resolve_app_icon()
+    if source is None:
+        _LOG.warning("Could not locate icon.png for desktop integration")
+        return False
+    dest = data_root / "icons" / "hicolor" / "256x256" / "apps" / f"{__app_name__}.png"
+    payload = source.read_bytes()
+    if dest.is_file() and not dest.is_symlink():
+        try:
+            if dest.read_bytes() == payload:
+                return True
+        except OSError:
+            pass
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write_bytes(dest, payload, 0o644)
+    return True
+
+
+def _path_matches_appimage(raw_path: str, target: Path) -> bool:
+    candidate = Path(raw_path)
+    if not candidate.is_absolute():
+        return False
+    try:
+        return os.path.samefile(candidate, target)
+    except OSError:
+        return False
+
+
+def _exec_matches_appimage(value: str, target: Path, *, is_try_exec: bool) -> bool:
+    try:
+        tokens = shlex.split(value)
+    except ValueError:
+        return False
+    if not tokens:
+        return False
+    idx = 0
+    if not is_try_exec and tokens[0] in ("env", "/usr/bin/env", "/bin/env"):
+        idx = 1
+        while idx < len(tokens):
+            var, sep, _ = tokens[idx].partition("=")
+            if sep == "=" and var.isidentifier():
+                idx += 1
+                continue
+            break
+    if idx >= len(tokens):
+        return False
+    return _path_matches_appimage(tokens[idx], target)
+
+
+def _line_newline(line: str) -> str:
+    if line.endswith("\r\n"):
+        return "\r\n"
+    if line.endswith("\n"):
+        return "\n"
+    return ""
+
+
+def _rewrite_desktop_entry(text: str, appimage_resolved: Path, *, has_icon: bool) -> str | None:
+    lines = text.splitlines(keepends=True)
+    entry_start: int | None = None
+    entry_end = len(lines)
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if entry_start is None:
+                if stripped == "[Desktop Entry]":
+                    entry_start = idx + 1
+            else:
+                entry_end = idx
+                break
+    if entry_start is None:
+        return None
+
+    is_legacy_name = False
+    exec_matches = False
+    saw_try_exec = False
+    try_exec_matches = True
+    for line in lines[entry_start:entry_end]:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        raw_key, _, raw_val = stripped.partition("=")
+        key, val = raw_key.strip(), raw_val.strip()
+        if key == "Name" and val == _LEGACY_NAME:
+            is_legacy_name = True
+        elif key == "Exec":
+            exec_matches = _exec_matches_appimage(val, appimage_resolved, is_try_exec=False)
+        elif key == "TryExec":
+            saw_try_exec = True
+            try_exec_matches = _exec_matches_appimage(val, appimage_resolved, is_try_exec=True)
+
+    if not (is_legacy_name and exec_matches and (not saw_try_exec or try_exec_matches)):
+        return None
+
+    updated_section: list[str] = []
+    saw_wm_class = False
+    saw_icon = False
+    default_nl = "\n"
+
+    for line in lines[entry_start:entry_end]:
+        nl = _line_newline(line)
+        if nl:
+            default_nl = nl
+        body = line[:-len(nl)] if nl else line
+        stripped = body.strip()
+        if not stripped or stripped.startswith("#") or "=" not in body:
+            updated_section.append(line)
+            continue
+        raw_key, _, raw_val = body.partition("=")
+        key = raw_key.strip()
+        val = raw_val.strip()
+
+        if key == "Name":
+            updated_section.append(f"Name={__app_name__}{nl}")
+        elif key.startswith("Name[") and key.endswith("]") and _LEGACY_NAME in val:
+            continue
+        elif key == "StartupWMClass":
+            saw_wm_class = True
+            updated_section.append(f"StartupWMClass={__app_name__}{nl}")
+        elif key == "X-AppImage-Name":
+            updated_section.append(f"X-AppImage-Name={__app_name__}{nl}")
+        elif key == "X-AppImage-UpdateURL":
+            new_url = raw_val.replace(f"/{_LEGACY_NAME}", f"/{__app_name__}")
+            updated_section.append(f"X-AppImage-UpdateURL={new_url}{nl}")
+        elif key == "Comment":
+            updated_section.append(f"Comment={_DESKTOP_COMMENT}{nl}")
+        elif key == "Comment[pt_BR]":
+            updated_section.append(f"Comment[pt_BR]={_DESKTOP_COMMENT_PT_BR}{nl}")
+        elif key == "GenericName":
+            updated_section.append(f"GenericName={_DESKTOP_GENERIC_NAME}{nl}")
+        elif key == "GenericName[pt_BR]":
+            updated_section.append(f"GenericName[pt_BR]={_DESKTOP_GENERIC_NAME_PT_BR}{nl}")
+        elif key == "Icon" and has_icon:
+            saw_icon = True
+            updated_section.append(f"Icon={__app_name__}{nl}")
+        else:
+            updated_section.append(line)
+
+    extra_lines: list[str] = []
+    if not saw_wm_class:
+        extra_lines.append(f"StartupWMClass={__app_name__}{default_nl}")
+    if has_icon and not saw_icon:
+        extra_lines.append(f"Icon={__app_name__}{default_nl}")
+
+    if extra_lines:
+        insert_at = len(updated_section)
+        while insert_at > 0 and not updated_section[insert_at - 1].strip():
+            insert_at -= 1
+        if insert_at > 0 and not _line_newline(updated_section[insert_at - 1]):
+            updated_section[insert_at - 1] += default_nl
+        updated_section[insert_at:insert_at] = extra_lines
+
+    new_text = "".join([*lines[:entry_start], *updated_section, *lines[entry_end:]])
+    return None if new_text == text else new_text
+
+
+def _run_desktop_cache_tools_async(apps_dir: Path, hicolor_dir: Path) -> None:
+    commands: list[list[str]] = []
+    if (exe := shutil.which("update-desktop-database")) is not None:
+        commands.append([exe, str(apps_dir)])
+    if hicolor_dir.is_dir() and (exe := shutil.which("gtk-update-icon-cache")) is not None:
+        commands.append([exe, "-q", "-t", str(hicolor_dir)])
+    if not commands:
+        return
+
+    def _worker() -> None:
+        for cmd in commands:
+            try:
+                subprocess.run(
+                    cmd,
+                    check=False,
+                    timeout=5,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+    from threading import Thread
+
+    Thread(target=_worker, name="desktop-cache-refresh", daemon=True).start()
+
+
+def refresh_legacy_desktop_entries(appimage: Path) -> None:
+    """Update legacy DeckInstall AppImage .desktop shortcuts pointing to *appimage*."""
+    try:
+        data_root = _base(_DATA)
+        apps_dir = data_root / "applications"
+        if apps_dir.is_symlink() or not apps_dir.is_dir():
+            return
+        appimage_resolved = appimage.resolve()
+        icon_ready: bool | None = None
+        updated_any = False
+
+        for entry in sorted(apps_dir.iterdir()):
+            if entry.suffix != ".desktop":
+                continue
+            if entry.name.lower().startswith((f"{_LEGACY_NAME.lower()}-", f"{__app_name__}-")):
+                continue
+            try:
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+                fd = os.open(entry, flags)
+            except OSError as exc:
+                if exc.errno not in (errno.ELOOP, errno.ENOENT):
+                    _LOG.warning("Could not inspect desktop entry %s: %s", entry, exc)
+                continue
+            raw: bytes | None = None
+            try:
+                st = os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode) or st.st_size > _MAX_DESKTOP_ENTRY_BYTES:
+                    continue
+                chunks: list[bytes] = []
+                total = 0
+                while True:
+                    chunk = os.read(fd, 8192)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > _MAX_DESKTOP_ENTRY_BYTES:
+                        break
+                    chunks.append(chunk)
+                if total > _MAX_DESKTOP_ENTRY_BYTES:
+                    continue
+                raw = b"".join(chunks)
+            except OSError as exc:
+                _LOG.warning("Could not read desktop entry %s: %s", entry, exc)
+                continue
+            finally:
+                os.close(fd)
+            if raw is None:
+                continue
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                _LOG.warning("Could not decode desktop entry %s: %s", entry, exc)
+                continue
+
+            if icon_ready is None:
+                new_text = _rewrite_desktop_entry(text, appimage_resolved, has_icon=True)
+                if new_text is None:
+                    continue
+                icon_ready = _install_desktop_icon(data_root)
+                if not icon_ready:
+                    new_text = _rewrite_desktop_entry(text, appimage_resolved, has_icon=False)
+            else:
+                new_text = _rewrite_desktop_entry(text, appimage_resolved, has_icon=icon_ready)
+            if new_text is None:
+                continue
+            try:
+                written = _atomic_write_bytes(
+                    entry, new_text.encode("utf-8"), stat.S_IMODE(st.st_mode), expected_stat=st,
+                )
+            except OSError as exc:
+                _LOG.warning("Could not update desktop entry %s: %s", entry, exc)
+                continue
+            if written:
+                _LOG.info("Updated legacy desktop entry %s", entry)
+                updated_any = True
+
+        if updated_any:
+            _run_desktop_cache_tools_async(apps_dir, data_root / "icons" / "hicolor")
+    except Exception as exc:
+        _LOG.warning("Could not refresh legacy desktop entries: %s", exc)

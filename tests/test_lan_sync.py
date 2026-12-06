@@ -6,6 +6,7 @@ import hashlib
 import http.client
 import io
 import json
+import logging
 import os
 import re
 import socket
@@ -2043,3 +2044,48 @@ def test_address_shows_the_default_port_only_when_it_is_not_the_default() -> Non
     for host, port in (("192.168.0.31", lan_sync.DEFAULT_PORT), ("fe80::1", lan_sync.DEFAULT_PORT),
                        ("deck.local", 5000), ("fe80::1", 5000)):
         assert lan_sync.parse_address(lan_sync.format_address(host, port)) == (host, port)
+
+
+def test_lan_sync_logs_lifecycle_pairing_and_sync_totals(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    host_repo, client_repo = tmp_path / "host", tmp_path / "client"
+    _make_rev(host_repo, "game-a", "rev-1", b"from-host")
+    _make_rev(client_repo, "game-b", "rev-2", b"from-client")
+    host_trust = tmp_path / "host.json"
+    client_trust = tmp_path / "client.json"
+    seen_sas: list[str] = []
+
+    with lan_sync.LanSyncServer(
+        host_repo, "HostDeck", bind_host="127.0.0.1", port=0, trusted_path=host_trust,
+    ) as srv:
+        port = srv.port
+        srv.open_pairing()
+
+        base_confirm = _confirm_codes(srv)
+
+        def confirm(device: str, sas: str) -> bool:
+            seen_sas.append(sas)
+            return base_confirm(device, sas)
+
+        peer_id = lan_sync.pair_with_peer(_address(srv), confirm, trusted_path=client_trust)
+        result = lan_sync.sync_with_peer(peer_id, client_repo, trusted_path=client_trust)
+        assert (result.pushed, result.pulled) == (1, 1)
+        srv.close_pairing()
+
+    info_messages = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+    joined = "\n".join(info_messages)
+    assert f"LAN sync server started on TCP port {port} (no discovery)" in joined
+    assert f"LAN sync server stopped (TCP port {port})" in joined
+    assert "LAN pairing mode opened" in joined
+    assert "LAN pairing mode closed" in joined
+    assert "LAN pairing completed with HostDeck (127.0.0.1)" in joined
+    assert "LAN sync started with HostDeck (127.0.0.1)" in joined
+    assert "LAN sync completed with HostDeck (127.0.0.1): sent=1, received=1" in joined
+    assert "LAN sync session started with " in joined
+    assert "sent=1, received=1" in joined
+    assert "LAN sync session ended with " in joined
+    for sas in seen_sas:
+        assert sas not in joined
+    assert srv.cert_fp not in joined

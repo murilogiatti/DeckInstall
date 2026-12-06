@@ -603,6 +603,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                 return
             server_box[0] = srv
             btn_pair_mode.setEnabled(True)
+            if not list_trusted_peers():
+                srv.open_pairing()
             _show_local_addresses()
             _fit_height()
             _update_stats()

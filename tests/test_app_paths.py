@@ -296,3 +296,270 @@ def test_conflicting_config_dirs_leave_legacy_settings_in_place(tmp_path, monkey
     assert not legacy.is_symlink()
     assert old_settings.read_text() == "[General]\nlanguage=pt_BR\n"
     assert [path.name for path in current.iterdir()] == ["data"]
+
+
+def test_refresh_legacy_desktop_entries_appmanager_and_gearlever(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    xdg_data = tmp_path / "xdg_data"
+    apps_dir = xdg_data / "applications"
+    apps_dir.mkdir(parents=True)
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg_data))
+
+    appimage_a = tmp_path / "Applications" / "DeckInstall"
+    appimage_a.parent.mkdir(parents=True)
+    appimage_a.write_bytes(b"appimage-a")
+    old_icon_a = xdg_data / "icons" / "deckinstall.png"
+    old_icon_a.parent.mkdir(parents=True)
+    old_icon_a.write_bytes(b"old-icon-a")
+
+    desktop_a = apps_dir / "appimagekit-deckinstall.desktop"
+    desktop_a.write_text(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=DeckInstall\n"
+        "Name[pt_BR]=DeckInstall\n"
+        f'Exec="{appimage_a}"\n'
+        "Icon=deckinstall\n"
+        "StartupWMClass=DeckInstall\n"
+        "X-AppImage-UpdateURL=https://github.com/murilogiatti/DeckInstall\n"
+        "\n"
+        "[Desktop Action Uninstall]\n"
+        "Name=Uninstall\n"
+        f'Exec="{appimage_a}" --uninstall\n',
+        encoding="utf-8",
+    )
+    os.chmod(desktop_a, 0o755)
+
+    other_appimage = tmp_path / "Applications" / "OtherApp"
+    other_appimage.write_bytes(b"other")
+    other_desktop = apps_dir / "other.desktop"
+    other_content = (
+        "[Desktop Entry]\n"
+        "Name=DeckInstall\n"
+        f'Exec="{other_appimage}"\n'
+    )
+    other_desktop.write_text(other_content, encoding="utf-8")
+
+    different_name = apps_dir / "custom.desktop"
+    different_name_content = (
+        "[Desktop Entry]\n"
+        "Name=My Custom Name\n"
+        f'Exec="{appimage_a}"\n'
+    )
+    different_name.write_text(different_name_content, encoding="utf-8")
+
+    game_desktop = apps_dir / "deckinstall-elden.desktop"
+    game_content = f"[Desktop Entry]\nName=DeckInstall\nExec=\"{appimage_a}\"\n"
+    game_desktop.write_text(game_content, encoding="utf-8")
+
+    symlink_desktop = apps_dir / "linked.desktop"
+    symlink_desktop.symlink_to(desktop_a)
+
+    from threading import Event
+
+    fifo_desktop = apps_dir / "pipe.desktop"
+    os.mkfifo(fifo_desktop)
+
+    called_tools: list[list[str]] = []
+    tools_done = Event()
+
+    def fake_run(cmd, **_kwargs):
+        called_tools.append(cmd)
+        if len(called_tools) >= 2:
+            tools_done.set()
+
+    monkeypatch.setattr(app_paths.shutil, "which", lambda cmd: f"/usr/bin/{cmd}")
+    monkeypatch.setattr(app_paths.subprocess, "run", fake_run)
+
+    app_paths.refresh_legacy_desktop_entries(appimage_a)
+    assert tools_done.wait(timeout=2)
+
+    updated_a = desktop_a.read_text(encoding="utf-8")
+    assert updated_a == (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=home2play\n"
+        f'Exec="{appimage_a}"\n'
+        "Icon=home2play\n"
+        "StartupWMClass=home2play\n"
+        "X-AppImage-UpdateURL=https://github.com/murilogiatti/home2play\n"
+        "\n"
+        "[Desktop Action Uninstall]\n"
+        "Name=Uninstall\n"
+        f'Exec="{appimage_a}" --uninstall\n'
+    )
+    assert (desktop_a.stat().st_mode & 0o777) == 0o755
+    assert old_icon_a.read_bytes() == b"old-icon-a"
+    new_icon = xdg_data / "icons" / "hicolor" / "256x256" / "apps" / "home2play.png"
+    assert new_icon.is_file() and new_icon.read_bytes()
+    assert other_desktop.read_text(encoding="utf-8") == other_content
+    assert different_name.read_text(encoding="utf-8") == different_name_content
+    assert game_desktop.read_text(encoding="utf-8") == game_content
+    assert symlink_desktop.is_symlink()
+    assert [cmd[0] for cmd in called_tools] == [
+        "/usr/bin/update-desktop-database",
+        "/usr/bin/gtk-update-icon-cache",
+    ]
+    assert str(desktop_a) in caplog.text
+
+    # Idempotent: second run changes nothing and does not invoke cache tools or log updates
+    caplog.clear()
+    called_tools.clear()
+    app_paths.refresh_legacy_desktop_entries(appimage_a)
+    assert desktop_a.read_text(encoding="utf-8") == updated_a
+    assert not called_tools
+    assert not caplog.records
+
+    # Example (b): Gear Lever style with env prefix, TryExec, X-AppImage-Name and localized Comment/GenericName
+    appimage_b = tmp_path / "AppImages" / "deckinstall.appimage"
+    appimage_b.parent.mkdir(parents=True)
+    appimage_b.write_bytes(b"appimage-b")
+    old_icon_b = tmp_path / "AppImages" / ".icons" / "deckinstall"
+    old_icon_b.parent.mkdir(parents=True)
+    old_icon_b.write_bytes(b"old-icon-b")
+
+    desktop_b = apps_dir / "gearlever_deckinstall.desktop"
+    desktop_b.write_text(
+        "[Desktop Entry]\n"
+        "Name=DeckInstall\n"
+        f"Icon={old_icon_b}\n"
+        f"TryExec={appimage_b}\n"
+        f"Exec=env DESKTOPINTEGRATION=1 {appimage_b}\n"
+        "StartupWMClass=DeckInstall\n"
+        "X-AppImage-Name=DeckInstall\n"
+        "Comment=Old comment\n"
+        "Comment[pt_BR]=Comentário antigo\n"
+        "GenericName=Old generic\n"
+        "GenericName[pt_BR]=Genérico antigo\n",
+        encoding="utf-8",
+    )
+
+    app_paths.refresh_legacy_desktop_entries(appimage_b)
+
+    assert desktop_b.read_text(encoding="utf-8") == (
+        "[Desktop Entry]\n"
+        "Name=home2play\n"
+        "Icon=home2play\n"
+        f"TryExec={appimage_b}\n"
+        f"Exec=env DESKTOPINTEGRATION=1 {appimage_b}\n"
+        "StartupWMClass=home2play\n"
+        "X-AppImage-Name=home2play\n"
+        "Comment=Your Windows games, at home on Linux\n"
+        "Comment[pt_BR]=Seus jogos de Windows, em casa no Linux\n"
+        "GenericName=Windows game installer\n"
+        "GenericName[pt_BR]=Instalador de jogos de Windows\n"
+    )
+    assert old_icon_b.read_bytes() == b"old-icon-b"
+
+
+def test_refresh_legacy_desktop_entries_strict_matching_and_edge_cases(tmp_path, monkeypatch, caplog):
+    from threading import Event
+
+    caplog.set_level(logging.INFO)
+    xdg_data = tmp_path / "xdg_data"
+    apps_dir = xdg_data / "applications"
+    apps_dir.mkdir(parents=True)
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg_data))
+
+    appimage = tmp_path / "apps" / "DeckInstall.AppImage"
+    appimage.parent.mkdir(parents=True)
+    appimage.write_bytes(b"appimage")
+    other = tmp_path / "apps" / "Other.AppImage"
+    other.write_bytes(b"other")
+
+    # 1. TryExec alone without matching Exec must NOT be touched
+    try_only = apps_dir / "try_only.desktop"
+    try_only_text = f"[Desktop Entry]\nName=DeckInstall\nTryExec={appimage}\nExec={other}\n"
+    try_only.write_text(try_only_text, encoding="utf-8")
+
+    # 2. Matching Exec with mismatching TryExec must NOT be touched
+    bad_try = apps_dir / "bad_try.desktop"
+    bad_try_text = f"[Desktop Entry]\nName=DeckInstall\nExec={appimage}\nTryExec={other}\n"
+    bad_try.write_text(bad_try_text, encoding="utf-8")
+
+    # 3. Relative Exec must NOT be touched even when CWD is appimage.parent
+    monkeypatch.chdir(appimage.parent)
+    rel_exec = apps_dir / "rel_exec.desktop"
+    rel_exec_text = "[Desktop Entry]\nName=DeckInstall\nExec=DeckInstall.AppImage\n"
+    rel_exec.write_text(rel_exec_text, encoding="utf-8")
+
+    # 4. Non-env wrapper must NOT be touched
+    bad_wrapper = apps_dir / "bad_wrapper.desktop"
+    bad_wrapper_text = f"[Desktop Entry]\nName=DeckInstall\nExec=myenv FOO=1 {appimage}\n"
+    bad_wrapper.write_text(bad_wrapper_text, encoding="utf-8")
+
+    # 5. /usr/bin/env + VAR=val + abs path, Name[pt_BR] containing DeckInstall removed,
+    #    Name[es] without DeckInstall preserved, and final line without \n preserved without \n
+    valid = apps_dir / "valid.desktop"
+    valid.write_text(
+        "[Desktop Entry]\n"
+        "Name=DeckInstall\n"
+        "Name[pt_BR]=DeckInstall App\n"
+        "Name[es]=Otra App\n"
+        f"Exec=/usr/bin/env FOO=bar {appimage}\n"
+        "StartupWMClass=DeckInstall\n"
+        "Icon=deckinstall\n"
+        "Terminal=false",
+        encoding="utf-8",
+    )
+
+    # Cache tool blocks on an Event; refresh_legacy_desktop_entries must return immediately
+    release_cache = Event()
+    cache_started = Event()
+    monkeypatch.setattr(app_paths.shutil, "which", lambda cmd: f"/usr/bin/{cmd}")
+
+    def blocking_run(*_args, **_kwargs):
+        cache_started.set()
+        release_cache.wait(timeout=5)
+
+    monkeypatch.setattr(app_paths.subprocess, "run", blocking_run)
+
+    app_paths.refresh_legacy_desktop_entries(appimage)
+    assert cache_started.wait(timeout=2)
+    assert not release_cache.is_set()
+    release_cache.set()
+
+    assert try_only.read_text(encoding="utf-8") == try_only_text
+    assert bad_try.read_text(encoding="utf-8") == bad_try_text
+    assert rel_exec.read_text(encoding="utf-8") == rel_exec_text
+    assert bad_wrapper.read_text(encoding="utf-8") == bad_wrapper_text
+    assert valid.read_text(encoding="utf-8") == (
+        "[Desktop Entry]\n"
+        "Name=home2play\n"
+        "Name[es]=Otra App\n"
+        f"Exec=/usr/bin/env FOO=bar {appimage}\n"
+        "StartupWMClass=home2play\n"
+        "Icon=home2play\n"
+        "Terminal=false"
+    )
+
+
+def test_refresh_legacy_desktop_entries_skips_concurrently_modified_file(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
+    xdg_data = tmp_path / "xdg_data"
+    apps_dir = xdg_data / "applications"
+    apps_dir.mkdir(parents=True)
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg_data))
+
+    appimage = tmp_path / "DeckInstall.AppImage"
+    appimage.write_bytes(b"appimage")
+    desktop = apps_dir / "race.desktop"
+    desktop.write_text(f"[Desktop Entry]\nName=DeckInstall\nExec={appimage}\n", encoding="utf-8")
+
+    concurrent_content = f"[Desktop Entry]\nName=EditedElsewhere\nExec={appimage}\n"
+    original_replace = os.replace
+    original_atomic = app_paths._atomic_write_bytes
+
+    def race_before_write(target, payload, mode, *, expected_stat=None):
+        if target == desktop:
+            target.write_text(concurrent_content, encoding="utf-8")
+        return original_atomic(target, payload, mode, expected_stat=expected_stat)
+
+    monkeypatch.setattr(app_paths, "_atomic_write_bytes", race_before_write)
+    monkeypatch.setattr(os, "replace", original_replace)
+    monkeypatch.setattr(app_paths.shutil, "which", lambda _cmd: None)
+
+    app_paths.refresh_legacy_desktop_entries(appimage)
+
+    assert desktop.read_text(encoding="utf-8") == concurrent_content
+    assert "changed before update" in caplog.text
