@@ -11,7 +11,7 @@ Click **Apply** to save Proton and launch option changes. The executable picker,
 The dialog starts with **Runs with** and **Executable**. The first row shows the game's mode. For a game managed by home2play, it also shows the mode switch when available. The second row shows which file starts the game.
 
 - **Run with Steam…** removes the Standalone menu and desktop launchers, links `compatdata/<appid>` to the existing prefix and adds the Steam shortcut.
-- **Run standalone…** removes the Steam shortcut and creates the menu or desktop launchers you choose. home2play keeps the `compatdata` link if another Steam account still uses it.
+- **Run in Standalone mode…** removes the Steam shortcut and creates the menu or desktop launchers you choose. home2play keeps the `compatdata` link if another Steam account still uses it.
 
 Your game files, prefix and saves stay in place when you switch modes. In Standalone mode, use **Mode and shortcuts** to show or hide the menu and desktop launchers.
 

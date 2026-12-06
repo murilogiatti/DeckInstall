@@ -54,7 +54,7 @@ All actions for the selected game are in the row of buttons under the list or gr
 | Move to another disk… | Moves the game to another home2play library on a microSD card or USB disk. The prefix and cache move too if the target filesystem supports Linux permissions. home2play takes a save snapshot first, uses `syncfs` so the data is really written, and keeps a recovery journal in case of a crash. The move shows progress and can be cancelled; cancelling before completion leaves the source intact, and after the point of no return it finishes and reports completion. Closing home2play while a write operation is running asks first. |
 | Uninstall | For games home2play manages, it reads the `.deckinstall.json` manifest and lists everything it will remove: game files, prefix, save snapshot, Steam link, menu and desktop shortcuts, artwork, OptiScaler, cache and logs. Each item shows how much space it frees. A prefix shared with another game is never deleted. For plain Steam shortcuts, it removes the shortcut. Destructive confirmations default to *No*, so `Enter` and `Esc` never delete anything. |
 
-After an uninstall, home2play may offer to review related leftovers. That takes you to **Settings > Cleanup**, where **Open folder** and **Backup saves (.zip)** let you check an item and keep its saves before removing it.
+After an uninstall, home2play may offer to review related leftovers. That takes you to **Settings > Cleanup**, where **Open folder** and **Back up saves (.zip)** let you check an item and keep its saves before removing it.
 
 External games get two extra buttons:
 
@@ -67,7 +67,7 @@ To bring an external game fully under home2play, use **Install game > Adopt game
 
 The **All games at once** card below the Library has three tools:
 
-- **Proton of several games…** shows the Proton version of every home2play game and Steam shortcut, and lets you change them all in one go or set them back to **Default**.
+- **Change Proton for multiple games…** shows the Proton version of every home2play game and Steam shortcut, and lets you change them all in one go or set them back to **Default**.
 - **OptiScaler in several games…** installs, updates or removes OptiScaler in home2play games, Steam shortcuts and Steam library games. It checks compatibility for each game. Whenever Steam is running (in Desktop Mode or Gaming Mode), the Steam changes wait in a queue until Steam closes.
 - **Fetch missing artwork** downloads covers, banners and logos from SteamGridDB for games that don't have them yet.
 

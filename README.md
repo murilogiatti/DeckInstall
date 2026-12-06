@@ -175,7 +175,7 @@ Released under the [MIT License](LICENSE).
 
 **home2play — Seus jogos de Windows, em casa no Linux.**
 
-O home2play é um app de desktop, feito para usar em tela cheia no desktop do Linux (no Steam Deck, no Modo Desktop). O Modo de Jogo (Gamescope), o Big Picture e similares não são suportados; os jogos instalados continuam rodando no Modo de Jogo pela Steam.
+O home2play é um app de desktop, feito para usar em tela cheia no desktop do Linux (no Steam Deck, no Modo Desktop). O Modo Jogo (Gamescope), o Big Picture e similares não são suportados; os jogos instalados continuam rodando no Modo Jogo pela Steam.
 
 O home2play instala, organiza e inicia seus jogos de Windows no Linux e no Steam Deck usando Proton. Você escolhe uma pasta de jogo ou um instalador Windows (GOG, repacks, Inno Setup, NSIS, MSI) e roda tudo no modo Steam (atalho não-Steam com o Proton, capa e overlay da Steam) ou no modo Standalone (com `umu-run` e UMU-Proton, sem precisar da Steam), além de poder adotar jogos já instalados no Heroic, Lutris ou Bottles.
 
