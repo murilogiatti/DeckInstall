@@ -801,7 +801,7 @@ def build_library_page(win: MainWindow) -> QWidget:
     footer.addStretch(1)
     win.shortcuts_list.setVisible(False)
     win.shortcuts_list.setMinimumHeight(160)
-    win.library_grid.setMinimumHeight(160)
+    # The grid's own minimumSizeHint keeps one full row of covers visible.
 
     # 2. Every game at once (games are added on the Install tab).
     all_card, all_layout, _all_top = section_card(tr("library.section_all"))

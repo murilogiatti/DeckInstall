@@ -532,3 +532,17 @@ def test_desktop_only_notice_shows_only_in_gaming_mode(tmp_path: Path, monkeypat
     finally:
         win.close()
         win.deleteLater()
+
+
+def test_cover_grid_asks_for_a_full_row_of_covers(tmp_path: Path, monkeypatch) -> None:
+    """The layout never squeezes the grid below one row, so the first row needs no scroll bar."""
+    app = QApplication.instance() or QApplication([])
+    win = _make_offscreen_window(tmp_path, monkeypatch)
+    try:
+        win.resize(1024, 640)
+        win.show()
+        app.processEvents()
+        grid = win.library_grid
+        assert grid.minimumSizeHint().height() >= grid.gridSize().height() + 2 * grid.frameWidth()
+    finally:
+        win.close()

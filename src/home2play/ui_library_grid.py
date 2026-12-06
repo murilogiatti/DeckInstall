@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QObject, QPersistentModelIndex, QSize, Qt, Signal
+from PySide6.QtCore import QAbstractListModel, QEvent, QModelIndex, QObject, QPersistentModelIndex, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import QAbstractItemView, QListView
 
@@ -335,6 +335,17 @@ class LibraryGridView(QListView):
         super().__init__()
         self._grid_model = model
         self.setModel(model)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        """Tall enough for one full row of covers, so the first row never needs the scroll bar."""
+        hint = super().minimumSizeHint()
+        chrome = max(2 * self.frameWidth(), self.height() - self.viewport().height())
+        return QSize(hint.width(), max(hint.height(), self.gridSize().height() + chrome + 2))
+
+    def event(self, e: QEvent) -> bool:
+        if e.type() in (QEvent.Type.Polish, QEvent.Type.StyleChange, QEvent.Type.Show):
+            self.updateGeometry()  # the frame (theme padding) is only known once styled
+        return super().event(e)
 
     def count(self) -> int:
         return self._grid_model.rowCount()

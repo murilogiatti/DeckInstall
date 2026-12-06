@@ -374,7 +374,9 @@ def test_the_theme_keeps_the_tables_heights() -> None:
                 theme.apply_theme(app, mode)  # type: ignore[arg-type]
                 app.processEvents()
                 assert win.shortcuts_list.minimumHeight() == 160
-                assert win.library_grid.minimumHeight() == 160
+                grid = win.library_grid  # sized by its minimumSizeHint: one full row of covers
+                assert grid.minimumHeight() == 0
+                assert grid.minimumSizeHint().height() >= grid.gridSize().height()
                 assert win.saves_list.minimumHeight() == 330
                 assert win.maint_list.minimumHeight() == 220
         finally:
