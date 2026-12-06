@@ -320,7 +320,11 @@ def test_lan_pair_mode_toggle_and_source_ip(
     monkeypatch.setattr(lan_sync_dialog, "list_network_interfaces", lambda: [
         lan_sync.NetworkInterface("test", "192.0.2.5", 24, "192.0.2.255", False),
     ])
-    monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: {})
+    monkeypatch.setattr(
+        lan_sync_dialog,
+        "list_trusted_peers",
+        lambda: {"peer1": {"device": "Deck", "address": "192.0.2.9"}},
+    )
 
     def enable(dialog: QDialog) -> bool:
         button = _button(dialog, "lan_sync.btn_pair_mode")
@@ -364,6 +368,34 @@ def test_lan_pair_mode_toggle_and_source_ip(
 
     _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [enable, verify, decline])
     server.open_pairing.assert_called_once_with()
+
+
+@pytest.mark.parametrize("has_peers", [False, True])
+def test_lan_pair_mode_auto_enables_only_without_trusted_peers(
+    window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_peers: bool,
+) -> None:
+    monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _: [])
+    monkeypatch.setattr(lan_sync_dialog, "LAN_REPLICA_DIR", tmp_path / "replica")
+    monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", Mock(return_value=(0, ())))
+    server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
+    server.open_pairing.side_effect = lambda: setattr(server, "activity", lan_sync.LanSyncActivity(pairing_open=True))
+    monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
+    monkeypatch.setattr(lan_sync_dialog, "list_network_interfaces", lambda: [])
+    peers = {"peer1": {"device": "Deck", "address": "192.0.2.9"}} if has_peers else {}
+    monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: peers)
+
+    def check(dialog: QDialog) -> bool:
+        expected_key = "lan_sync.btn_pair_mode" if has_peers else "lan_sync.btn_close_pair_mode"
+        button = next((b for b in dialog.findChildren(QPushButton) if b.text() == tr(expected_key)), None)
+        if button is None or not button.isEnabled():
+            return False
+        return _escape(dialog)
+
+    _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [check])
+    if has_peers:
+        server.open_pairing.assert_not_called()
+    else:
+        server.open_pairing.assert_called_once_with()
 
 
 @pytest.mark.parametrize("activation", ["button", "double-click", "keyboard"])

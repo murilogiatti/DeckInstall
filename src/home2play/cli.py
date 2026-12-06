@@ -12,7 +12,12 @@ from pathlib import Path
 from typing import NoReturn
 
 from . import __app_name__, __version__
-from .app_paths import data_dir, migrate_command_link, migrate_legacy_dirs
+from .app_paths import (
+    data_dir,
+    migrate_command_link,
+    migrate_legacy_dirs,
+    refresh_legacy_desktop_entries,
+)
 
 _MAX_FAULTS_LOG_BYTES = 2 * 1024 * 1024
 _LOG_CONFIGURED = False
@@ -53,6 +58,8 @@ def initialize_paths() -> None:
 
             appimage = get_running_appimage()
         migrate_command_link(appimage)
+        if appimage is not None:
+            refresh_legacy_desktop_entries(appimage)
         _PATHS_INITIALIZED = True
 
 
