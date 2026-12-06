@@ -251,8 +251,9 @@ def patch_world(home: Path, device: str) -> None:
 
     save_sync_repo.device_label = lambda: name  # type: ignore[assignment]
     socket.gethostname = lambda: name  # type: ignore[assignment]
-    ips = list(DEVICES[device]["ips"])
-    lan_sync.get_local_ips = lambda: ips  # type: ignore[assignment]
+    lan_sync.list_network_interfaces = lambda: [  # type: ignore[assignment]
+        lan_sync.NetworkInterface(None, ip, None, None, False) for ip in DEVICES[device]["ips"]
+    ]
 
     import shutil
 
@@ -612,6 +613,8 @@ def shoot_lan_host(out: Path) -> None:
     from home2play.ui_dialogs import lan_sync_dialog
 
     # The Deck listens on the real default port, so its address reads as users see it.
+    lan_sync_dialog.DISCOVERY_PORT = 0
+    lan_sync_dialog.discover_peers = lambda **_kwargs: []  # type: ignore[assignment]
     _non_blocking_dialogs()
     app, win = main_window()
     win._show_page(ui.PAGE_SAVES)
@@ -697,12 +700,14 @@ def _review_and_sync(dlg, out: Path, done: dict) -> None:  # type: ignore[no-unt
 
 
 def shoot_lan_client(out: Path) -> None:
-    """Enter the Deck’s address, pair, and sync its saves from the PC."""
+    """Select the discovered Deck, pair, and sync its saves from the PC."""
     import http.client
     import http.server
     import types
 
-    from PySide6.QtWidgets import QLineEdit, QListWidget
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QListWidget
 
     from home2play import lan_sync, ui
     from home2play.i18n import tr
@@ -711,6 +716,7 @@ def shoot_lan_client(out: Path) -> None:
     # The two screenshot processes share a network namespace: the PC listens on a free port but
     # shows the address it would have on its own machine (the default port, left out).
     lan_sync_dialog.DEFAULT_PORT = 0
+    lan_sync_dialog.DISCOVERY_PORT = 0
     lan_sync_dialog.format_address = lambda host, _port: host  # type: ignore[assignment]
 
     # The Deck "lives" at 192.168.0.31 in the screenshots; really it listens on 127.0.0.1.
@@ -734,13 +740,18 @@ def shoot_lan_client(out: Path) -> None:
     grab(win, out / "lan_step1_open.png")
 
     host = _wait_flag("host", 120)
+    host_ip, host_port = lan_sync.parse_address(host["address"])
+    lan_sync_dialog.discover_peers = lambda **_kwargs: [  # type: ignore[assignment]
+        lan_sync.DiscoveredPeer(DEVICES["deck"]["name"], "a" * 32, host_ip, host_port),
+    ]
     lan_sync_dialog.open_lan_sync_dialog(win)
     dlg = _dialog(tr("lan_sync.title"))
     peers = dlg.findChild(QListWidget, "lan_peers")
-    address = dlg.findChild(QLineEdit, "lan_address")
+    discovered = dlg.findChild(QListWidget, "lan_discovered_peers")
     pair = _button(dlg, tr("lan_sync.btn_pair"))
-    wait_for(lambda: pair.isEnabled(), 60, "client ready")
-    address.setText(host["address"])
+    wait_for(lambda: pair.isEnabled() and discovered.count() > 0, 60, "client discovery")
+    QTest.mouseClick(discovered.viewport(), Qt.MouseButton.LeftButton,
+                     pos=discovered.visualItemRect(discovered.item(0)).center())
     pump(0.5)
     grab(dlg, out / "lan_step3_pc_connect.png")
     review: dict = {"ok": False}  # type: ignore[type-arg]

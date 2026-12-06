@@ -10,6 +10,7 @@ import os
 import re
 import socket
 import ssl
+import subprocess
 import threading
 import time
 import tracemalloc
@@ -19,7 +20,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Queue
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock, call
 
 import pytest
 
@@ -87,6 +88,377 @@ def _post_pair(
         expected_fp=server.cert_fp, body=json.dumps(payload).encode(),
     )
     return status, json.loads(body)
+
+
+def _discovery_query(**overrides: object) -> bytes:
+    fields = {"proto": lan_sync.PROTO_VERSION, "type": "discover", "nonce": "a" * 32, **overrides}
+    return json.dumps(fields).encode().ljust(256)
+
+
+def test_discovery_reply_requires_open_pairing_lan_source_and_padding() -> None:
+    httpd = Mock(
+        stopped=False, pairing_until=time.monotonic() + 10, device_name="🎮" * 64,
+        device_id="a" * 64, server_address=("0.0.0.0", 65535), lock=threading.Lock(),
+    )
+    query = _discovery_query()
+    assert lan_sync._discovery_reply(query, "8.8.8.8", httpd) is None
+    assert lan_sync._discovery_reply(query.rstrip(), "127.0.0.1", httpd) is None
+    reply = lan_sync._discovery_reply(query, "100.64.1.2", httpd)
+    assert reply is not None and len(reply) <= len(query)
+    assert 1 <= len(json.loads(reply)["device"]) <= 64
+    httpd.device_name = " " * 64 + "Deck"
+    reply = lan_sync._discovery_reply(query, "127.0.0.1", httpd)
+    assert reply is not None and json.loads(reply)["device"] == "home2play"
+    httpd.pairing_until = time.monotonic() - 1
+    assert lan_sync._discovery_reply(query, "127.0.0.1", httpd) is None
+
+
+def test_discovery_validates_and_sends_outside_http_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    lock = threading.Lock()
+    httpd = Mock(
+        stopped=False, pairing_until=time.monotonic() + 10, device_name="Deck",
+        device_id="a" * 32, server_address=("127.0.0.1", 1234), lock=MagicMock(),
+    )
+    httpd.lock.__enter__.side_effect = lock.acquire
+    httpd.lock.__exit__.side_effect = lambda *_: lock.release()
+    udp = MagicMock()
+    origin = ("127.0.0.1", 4567)
+    query = _discovery_query()
+    udp.recvfrom.side_effect = [
+        (query + b" ", origin), (query, ("8.8.8.8", 4567)), (b"{", origin),
+        (_discovery_query(nonce="bad"), origin), (query, origin), OSError(),
+    ]
+
+    def outside_lock(fn: Callable) -> Callable:
+        def checked(*args: object):
+            assert not lock.locked()
+            return fn(*args)
+
+        return Mock(side_effect=checked)
+
+    for name in ("_discovery_source_allowed", "_discovery_json", "_pair_field", "_discovery_packet"):
+        monkeypatch.setattr(lan_sync, name, outside_lock(getattr(lan_sync, name)))
+    udp.sendto.side_effect = outside_lock(lambda *_: None)
+    lan_sync._serve_discovery(udp, httpd, threading.Event())
+    httpd.lock.__enter__.assert_called_once()
+    udp.sendto.assert_called_once()
+    assert udp.sendto.call_args.args[1] == origin
+
+
+def test_discovery_limits_parsing_after_invalid_packet_flood(monkeypatch: pytest.MonkeyPatch) -> None:
+    udp = MagicMock()
+    query = _discovery_query()
+    origin = ("127.0.0.1", 4567)
+    packets = iter([(10.0, b"{"), (10.1, b"["), (10.2, query + b" "), (10.3, query), (11.3, query)])
+    clock = Mock(return_value=10.0)
+
+    def receive(_size: int) -> tuple[bytes, tuple[str, int]]:
+        try:
+            now, packet = next(packets)
+        except StopIteration:
+            raise OSError from None
+        clock.return_value = now
+        return packet, origin
+
+    udp.recvfrom.side_effect = receive
+    monkeypatch.setattr(lan_sync, "time", Mock(monotonic=clock))
+    monkeypatch.setattr(lan_sync, "_DISCOVERY_QUERIES_PER_SECOND", 3)
+    parse = Mock(wraps=lan_sync._discovery_json)
+    monkeypatch.setattr(lan_sync, "_discovery_json", parse)
+    httpd = Mock(
+        stopped=False, pairing_until=20.0, device_name="Deck",
+        device_id="a" * 32, server_address=("127.0.0.1", 1234), lock=threading.Lock(),
+    )
+    lan_sync._serve_discovery(udp, httpd, threading.Event())
+    assert parse.call_args_list == [call(b"{"), call(b"["), call(query)]
+    udp.sendto.assert_called_once()
+
+
+@pytest.mark.parametrize("udp_start_fails", [False, True])
+def test_discovery_bind_is_exclusive_and_repeated_start_reuses_listener(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, udp_start_fails: bool,
+) -> None:
+    httpd = Mock(server_address=("127.0.0.1", 1234), lock=threading.Lock())
+    tcp = Mock(return_value=httpd)
+    udp = Mock()
+    udp.getsockname.return_value = ("127.0.0.1", 5678)
+    udp_socket = Mock(return_value=udp)
+    tcp_thread, udp_thread = Mock(), Mock()
+    if udp_start_fails:
+        udp_thread.start.side_effect = RuntimeError("Unable to start worker")
+    thread = Mock(side_effect=[tcp_thread, udp_thread])
+    server = lan_sync.LanSyncServer(
+        tmp_path / "repo", bind_host="127.0.0.1", discovery_port=0, trusted_path=tmp_path / "host.json",
+    )
+    monkeypatch.setattr(lan_sync, "_SyncHTTPServer", tcp)
+    monkeypatch.setattr(lan_sync, "_ensure_device_tls", lambda _: (Path(), Path(), "fp"))
+    monkeypatch.setattr(lan_sync.socket, "socket", udp_socket)
+    monkeypatch.setattr(lan_sync, "threading", Mock(wraps=threading, Thread=thread))
+
+    with server:
+        server.start()
+        assert server.discovery_port == (None if udp_start_fails else 5678)
+        tcp.assert_called_once()
+        udp_socket.assert_called_once()
+        udp.bind.assert_called_once_with(("127.0.0.1", 0))
+        udp.setsockopt.assert_not_called()
+        tcp_thread.start.assert_called_once()
+        udp_thread.start.assert_called_once()
+    httpd.shutdown.assert_called_once()
+    httpd.server_close.assert_called_once()
+    if udp_start_fails:
+        udp.close.assert_called_once()
+        udp_thread.join.assert_not_called()
+    else:
+        udp_thread.join.assert_called_once()
+    assert server.discovery_port is None
+
+
+def test_discover_and_pair_with_open_device(tmp_path: Path) -> None:
+    client = tmp_path / "client.json"
+    host = tmp_path / "host.json"
+    with lan_sync.LanSyncServer(
+        tmp_path / "repo", "Steam Deck", bind_host="127.0.0.1", discovery_port=0, trusted_path=host,
+    ) as server:
+        udp_port = server.discovery_port
+        assert udp_port
+
+        def search() -> list[lan_sync.DiscoveredPeer]:
+            return lan_sync.discover_peers(0.3, targets=["127.0.0.1"], port=udp_port, trusted_path=client)
+
+        assert search() == []
+        server.open_pairing()
+        expected = lan_sync.DiscoveredPeer("Steam Deck", server.device_id, "127.0.0.1", server.port)
+        found = search()
+        assert found == [expected]
+        assert not lan_sync.list_trusted_peers(client)
+        address = lan_sync.format_address(found[0].host, found[0].port)
+        assert lan_sync.pair_with_peer(address, _confirm_codes(server), trusted_path=client) == expected.device_id
+        assert lan_sync.list_trusted_peers(client)[expected.device_id]["address"] == address
+        server.close_pairing()
+        assert search() == []
+    assert server.discovery_port is None
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+        udp.bind(("0.0.0.0", udp_port))
+
+
+def test_discovery_ignores_invalid_queries_and_limits_replies(tmp_path: Path) -> None:
+    with (
+        lan_sync.LanSyncServer(
+            tmp_path / "repo", "🎮" * 64, bind_host="127.0.0.1", discovery_port=0,
+            trusted_path=tmp_path / "host.json",
+        ) as server,
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp,
+    ):
+        assert server.discovery_port
+        addr = ("127.0.0.1", server.discovery_port)
+        server.open_pairing()
+        query = _discovery_query()
+
+        invalid = [
+            b"{", query + b" ", _discovery_query(nonce="!" * 32), _discovery_query(proto="wrong"),
+            _discovery_query(type="here"), _discovery_query(extra=True), query.rstrip(),
+            b'{"nonce":"bad",' + query.rstrip()[1:],
+        ]
+        for data in invalid:
+            udp.sendto(data, addr)
+        udp.settimeout(0.15)
+        with pytest.raises(socket.timeout):
+            udp.recvfrom(65535)
+
+        udp.sendto(query, addr)
+        udp.sendto(query, addr)
+        udp.settimeout(1)
+        reply, _ = udp.recvfrom(65535)
+        assert len(reply) <= len(query)
+        assert json.loads(reply)["device"].startswith("🎮")
+        assert json.loads(reply)["nonce"] == "a" * 32
+        udp.settimeout(0.15)
+        with pytest.raises(socket.timeout):
+            udp.recvfrom(65535)
+
+
+def _ip_interface(name: str, ip: str, prefix: int, *flags: str, **address: str) -> dict[str, object]:
+    return {
+        "ifname": name,
+        "flags": list(flags),
+        "addr_info": [{"family": "inet", "local": ip, "prefixlen": prefix, **address}],
+    }
+
+
+def test_network_interfaces_use_live_link_flags_and_prefixes(monkeypatch: pytest.MonkeyPatch) -> None:
+    initial = [
+        _ip_interface("mesh", "100.70.1.2", 32, "UP", "LOWER_UP", "POINTOPOINT"),
+        _ip_interface("wired", "172.20.4.5", 16, "UP", "LOWER_UP", "BROADCAST"),
+        _ip_interface("radio", "192.168.5.10", 24, "UP", "LOWER_UP", "BROADCAST", broadcast="192.168.5.250"),
+        _ip_interface("short31", "192.168.7.10", 31, "UP", "LOWER_UP", "BROADCAST", broadcast="192.168.7.11"),
+        _ip_interface("short32", "192.168.7.12", 32, "UP", "LOWER_UP", "BROADCAST"),
+        _ip_interface("carrier-lost", "10.1.0.1", 24, "UP", "BROADCAST"),
+        _ip_interface("disabled", "10.2.0.1", 24, "LOWER_UP", "BROADCAST"),
+        _ip_interface("local", "127.0.0.1", 8, "UP", "LOWER_UP", "LOOPBACK"),
+    ]
+    changed = [_ip_interface("other", "192.168.6.18", 25, "UP", "LOWER_UP", "BROADCAST")]
+    capture = Mock(side_effect=map(json.dumps, [initial, initial, changed, []]))
+    monkeypatch.setattr(lan_sync.subprocess, "check_output", capture)
+    assert lan_sync.list_network_interfaces() == [
+        lan_sync.NetworkInterface("wired", "172.20.4.5", 16, "172.20.255.255", False),
+        lan_sync.NetworkInterface("radio", "192.168.5.10", 24, "192.168.5.250", False),
+        lan_sync.NetworkInterface("mesh", "100.70.1.2", 32, None, True),
+        lan_sync.NetworkInterface("short31", "192.168.7.10", 31, None, True),
+        lan_sync.NetworkInterface("short32", "192.168.7.12", 32, None, True),
+    ]
+    assert lan_sync.get_local_ips() == ["172.20.4.5", "192.168.5.10", "100.70.1.2", "192.168.7.10", "192.168.7.12"]
+    assert lan_sync.get_local_ips() == ["192.168.6.18"]
+    assert lan_sync.get_local_ips() == []
+    assert [entry.args[0] for entry in capture.call_args_list] == [["ip", "-j", "-4", "addr", "show", "up"]] * 4
+
+
+def test_network_interfaces_text_fallback_checks_carrier_and_uses_reported_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    capture = Mock(side_effect=[
+        "invalid JSON",
+        "4: cable inet 10.24.1.5/20 scope global cable\n"
+        "7: tunnel inet 100.70.1.2 peer 100.70.1.3/30 scope global tunnel\n"
+        "8: disconnected inet 10.25.1.5/20 scope global disconnected\n",
+        "4: cable: <BROADCAST,UP,LOWER_UP> mtu 1500\n"
+        "7: tunnel: <POINTOPOINT,UP,LOWER_UP> mtu 1280\n"
+        "8: disconnected: <BROADCAST,UP,NO-CARRIER> mtu 1500\n",
+    ])
+    monkeypatch.setattr(lan_sync.subprocess, "check_output", capture)
+    assert lan_sync.list_network_interfaces() == [
+        lan_sync.NetworkInterface("cable", "10.24.1.5", 20, "10.24.15.255", False),
+        lan_sync.NetworkInterface("tunnel", "100.70.1.2", 30, None, True),
+    ]
+    assert [entry.args[0] for entry in capture.call_args_list] == [
+        ["ip", "-j", "-4", "addr", "show", "up"],
+        ["ip", "-4", "-o", "addr", "show"],
+        ["ip", "-o", "link", "show", "up"],
+    ]
+
+
+def test_network_interfaces_hostname_fallback_has_no_broadcast(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lan_sync.subprocess, "check_output", Mock(side_effect=FileNotFoundError))
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_: [
+        (socket.AF_INET, socket.SOCK_DGRAM, 0, "", (ip, 0))
+        for ip in ("127.2.3.4", "10.3.4.5", "10.3.4.5")
+    ])
+    assert lan_sync.list_network_interfaces() == [lan_sync.NetworkInterface(None, "10.3.4.5", None, None, False)]
+
+
+@pytest.mark.parametrize("tailscale", ["absent", "timeout", "error", "bad-json"])
+def test_discovery_rechecks_networks_when_tailscale_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch, tailscale: str,
+) -> None:
+    udp = MagicMock()
+    udp.__enter__.return_value = udp
+    monkeypatch.setattr(lan_sync.socket, "socket", Mock(return_value=udp))
+    which = Mock(return_value=None if tailscale == "absent" else "/mock/tailscale")
+    monkeypatch.setattr(lan_sync.shutil, "which", which)
+
+    def output(args: list[str], **kwargs: object) -> str:
+        if args[0] == "ip":
+            return next(networks)
+        assert args == ["/mock/tailscale", "status", "--json"]
+        assert kwargs["timeout"] == 2
+        if tailscale == "timeout":
+            raise subprocess.TimeoutExpired(args, 2)
+        if tailscale == "error":
+            raise subprocess.CalledProcessError(1, args)
+        assert tailscale == "bad-json"
+        return "invalid JSON"
+
+    networks = iter(json.dumps([_ip_interface("radio", ip, 16, "UP", "LOWER_UP", "BROADCAST")])
+                    for ip in ("172.20.1.2", "172.21.1.2"))
+    monkeypatch.setattr(lan_sync.subprocess, "check_output", output)
+    udp.recvfrom.side_effect = TimeoutError
+    assert lan_sync.discover_peers() == lan_sync.discover_peers() == []
+    assert [entry.args[1][0] for entry in udp.sendto.call_args_list] == [
+        "255.255.255.255", "172.20.255.255", "255.255.255.255", "172.21.255.255",
+    ]
+    assert which.call_args_list == [call("tailscale"), call("tailscale")]
+
+
+def test_discover_uses_source_host_and_rejects_forged_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = tmp_path / "client.json"
+    own_id = lan_sync.get_self_device_id(client)
+    remote_id = "b" * 32
+    udp = MagicMock()
+    udp.__enter__.return_value = udp
+    monkeypatch.setattr(lan_sync.socket, "socket", Mock(return_value=udp))
+    monkeypatch.setattr(lan_sync.shutil, "which", Mock(return_value="/mock/tailscale"))
+    interfaces = [
+        _ip_interface("radio", "192.168.1.2", 24, "UP", "LOWER_UP", "BROADCAST"),
+        _ip_interface("wired", "172.20.1.3", 16, "UP", "LOWER_UP", "BROADCAST"),
+        _ip_interface("mesh", "100.70.1.2", 24, "UP", "LOWER_UP", "POINTOPOINT"),
+    ]
+    status = {
+        "Self": {"ID": "local", "TailscaleIPs": ["100.70.1.2"]},
+        "Peer": {
+            "local-by-id": {"ID": "local", "TailscaleIPs": ["100.70.1.3"], "Online": True},
+            "local-by-ip": {"TailscaleIPs": ["100.70.1.2"], "Online": True},
+            "offline": {"TailscaleIPs": ["100.70.1.4"], "Online": False},
+            "ipv6-only": {"TailscaleIPs": ["fd7a::5"], "Online": True},
+            "online": {"TailscaleIPs": ["fd7a::6", "100.70.1.6", "100.70.1.7"], "Online": True},
+        },
+    }
+    capture = Mock(side_effect=map(json.dumps, [interfaces, status]))
+    monkeypatch.setattr(lan_sync.subprocess, "check_output", capture)
+
+    def reply(query: bytes, _target: tuple[str, int]) -> None:
+        request = json.loads(query)
+        assert request == {"proto": lan_sync.PROTO_VERSION, "type": "discover", "nonce": request["nonce"]}
+        assert re.fullmatch(r"[a-f0-9]{32}", request["nonce"]) and len(query) == 256
+        wrong_nonce = ("1" if request["nonce"][0] == "0" else "0") + request["nonce"][1:]
+        msg = {
+            "proto": lan_sync.PROTO_VERSION, "type": "here", "nonce": request["nonce"],
+            "device": "Deck", "device_id": remote_id, "port": 1234, "host": "192.168.7.8",
+        }
+        udp.recvfrom.side_effect = [
+            (json.dumps({**msg, **override}).encode(), ("192.168.1.5", 5678))
+            for override in (
+                {"nonce": wrong_nonce}, {"device_id": own_id}, {"device_id": "bad"}, {"type": "discover"},
+                {"proto": "wrong"}, {"port": True}, {"port": 0}, {"port": 65536}, {"device": ""},
+                {"device": "x" * 65}, {"device": "Deck\n"}, {}, {"device": "Duplicate", "port": 5555},
+            )
+        ] + [TimeoutError()]
+
+    udp.sendto.side_effect = reply
+    assert lan_sync.discover_peers(trusted_path=client) == [
+        lan_sync.DiscoveredPeer("Deck", remote_id, "192.168.1.5", 1234),
+    ]
+    udp.setsockopt.assert_called_once_with(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    query = udp.sendto.call_args.args[0]
+    assert udp.sendto.call_args_list == [
+        call(query, (host, lan_sync.DISCOVERY_PORT))
+        for host in ("255.255.255.255", "192.168.1.255", "172.20.255.255", "100.70.1.6")
+    ]
+    assert capture.call_args.args[0] == ["/mock/tailscale", "status", "--json"]
+
+
+def test_tailscale_discovery_limits_online_targets(monkeypatch: pytest.MonkeyPatch) -> None:
+    status = {"Peer": {
+        str(index): {"TailscaleIPs": [f"100.70.1.{index}"], "Online": True}
+        for index in range(1, 80)
+    }}
+    monkeypatch.setattr(lan_sync.shutil, "which", Mock(return_value="/mock/tailscale"))
+    monkeypatch.setattr(lan_sync.subprocess, "check_output", Mock(return_value=json.dumps(status)))
+    assert lan_sync._tailscale_discovery_targets() == [f"100.70.1.{index}" for index in range(1, 65)]
+
+
+def test_discovery_port_in_use_keeps_tcp_pairing_available(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+        udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        udp.bind(("0.0.0.0", 0))
+        with lan_sync.LanSyncServer(
+            tmp_path / "repo", bind_host="127.0.0.1", discovery_port=udp.getsockname()[1],
+            trusted_path=tmp_path / "host.json",
+        ) as server:
+            assert server.discovery_port is None
+            assert "Could not listen for LAN discovery" in caplog.text
+            assert _pair(server, tmp_path / "client.json") == server.device_id
 
 
 def test_pairing_code_uses_fixed_roles_and_fresh_nonces() -> None:

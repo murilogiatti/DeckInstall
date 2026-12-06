@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QHideEvent, QShowEvent
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QHideEvent, QKeyEvent, QShowEvent
 from PySide6.QtWidgets import (
     QDialog,
     QFormLayout,
@@ -27,14 +28,19 @@ from PySide6.QtWidgets import (
 from ..i18n import tr
 from ..lan_sync import (
     DEFAULT_PORT,
+    DISCOVERY_PORT,
     PAIR_TIMEOUT_SECS,
+    DiscoveredPeer,
     LanSyncActivity,
     LanSyncResult,
     LanSyncServer,
+    NetworkInterface,
+    discover_peers,
     edit_trusted_peer_address,
     forget_trusted_peer,
     format_address,
     get_local_ips,
+    list_network_interfaces,
     list_trusted_peers,
     pair_with_peer,
     parse_address,
@@ -62,6 +68,22 @@ def _running_target_slugs(targets: list[SyncGameTarget], replica_root: Path) -> 
         _game_sync_folder(replica_root, target.game_name, target.prefix_dir, target.game_dir)[0]
         for target in targets if target.prefix_dir in running
     ))
+
+
+class _DiscoveryList(QListWidget):
+    keyboard_selected = Signal(object)
+    pair_requested = Signal(object)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        previous = self.currentItem()
+        if previous is not None and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.pair_requested.emit(previous)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+        current = self.currentItem()
+        if current is not None and current is not previous:
+            self.keyboard_selected.emit(current)
 
 
 class _PairPrompt(QWidget):
@@ -309,6 +331,23 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     peers_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     c_lay.addWidget(peers_list)
 
+    discovery_panel = QWidget()
+    discovery_layout = QVBoxLayout(discovery_panel)
+    discovery_layout.setContentsMargins(0, 0, 0, 0)
+    discovery_title = tr("lan_sync.discovered_title")
+    discovery_layout.addWidget(QLabel(discovery_title))
+    discovery_list = _DiscoveryList()
+    discovery_list.setObjectName("lan_discovered_peers")
+    discovery_list.setAccessibleName(discovery_title)
+    discovery_list.setMaximumHeight(100)
+    discovery_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    discovery_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    discovery_list.hide()
+    discovery_layout.addWidget(discovery_list)
+    discovery_hint = note_label(tr("lan_sync.discovered_empty"))
+    discovery_layout.addWidget(discovery_hint)
+    c_lay.addWidget(discovery_panel)
+
     pair_row = QHBoxLayout()
     inp_addr = QLineEdit()
     inp_addr.setObjectName("lan_address")
@@ -351,6 +390,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             return
         share_card.setVisible(not shown)
         peers_list.setVisible(not shown)
+        discovery_panel.setVisible(not shown)
         if not shown:
             btn_close.setDefault(True)
         lbl_connect_status.setVisible(not shown)
@@ -373,6 +413,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     layout.addLayout(foot)
 
     server_box: list[LanSyncServer | None] = [None]
+    local_ips: list[str] | None = None
     displayed_pair = ("", "", False)
     state = {
         "open": True,
@@ -385,6 +426,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     peer_running: dict[str, str] = {}
     stats_timer = QTimer(dlg)
     stats_timer.setInterval(300)
+    discovery_timer = QTimer(dlg)
+    discovery_timer.setInterval(3000)
 
     def _stop_server() -> None:
         nonlocal displayed_pair
@@ -507,7 +550,13 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         btn_pair_mode.setEnabled(not busy and server_box[0] is not None)
         inp_addr.setEnabled(not busy)
         btn_pair.setEnabled(not busy)
+        discovery_list.setEnabled(not busy)
         _on_peer_selected()
+
+    def _show_local_addresses() -> None:
+        if (srv := server_box[0]) is not None and local_ips is not None:
+            lbl_addrs.setText("\n".join(format_address(ip, srv.port) for ip in local_ips)
+                             if local_ips else tr("lan_sync.no_address", port=srv.port))
 
     def _start_share() -> None:
         nonlocal share_game_names, share_prep_failures
@@ -545,7 +594,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             _show_failures(share_failures, share_prep_failures, share_game_names)
             try:
                 srv = LanSyncServer(
-                    LAN_REPLICA_DIR, port=DEFAULT_PORT,
+                    LAN_REPLICA_DIR, port=DEFAULT_PORT, discovery_port=DISCOVERY_PORT,
                     running_slugs=lambda: _running_target_slugs(targets, LAN_REPLICA_DIR),
                 )
                 srv.start()
@@ -554,9 +603,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
                 return
             server_box[0] = srv
             btn_pair_mode.setEnabled(True)
-            ips = get_local_ips()
-            lbl_addrs.setText("\n".join(format_address(ip, srv.port) for ip in ips)
-                             if ips else tr("lan_sync.no_address", port=srv.port))
+            _show_local_addresses()
+            _fit_height()
             _update_stats()
             stats_timer.start()
 
@@ -679,6 +727,92 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     btn_pair.clicked.connect(_pair)
     inp_addr.returnPressed.connect(_pair)
 
+    def _select_discovered(item: QListWidgetItem | None) -> None:
+        if item is not None:
+            inp_addr.setText(str(item.data(Qt.ItemDataRole.UserRole)))
+
+    def _pair_discovered(item: QListWidgetItem) -> None:
+        _select_discovered(item)
+        _pair()
+
+    discovery_list.itemClicked.connect(_select_discovered)
+    discovery_list.keyboard_selected.connect(_select_discovered)
+    discovery_list.itemDoubleClicked.connect(_pair_discovered)
+    discovery_list.pair_requested.connect(_pair_discovered)
+    discovered: list[DiscoveredPeer] = []
+    discovering = False
+
+    def _show_discovered(peers: list[DiscoveredPeer]) -> None:
+        nonlocal discovering, discovered
+        discovering = False
+        if not state["open"]:
+            return
+        peers = sorted(peers, key=lambda peer: (peer.name.casefold(), peer.host, peer.port, peer.device_id))
+        if peers == discovered:
+            return
+        discovered = peers
+        previous = discovery_list.currentItem()
+        selected_address = previous.data(Qt.ItemDataRole.UserRole) if previous is not None else None
+        with QSignalBlocker(discovery_list):
+            discovery_list.clear()
+            for peer in peers:
+                address = format_address(peer.host, peer.port)
+                item = QListWidgetItem(f"{peer.name}  ({address})")
+                item.setData(Qt.ItemDataRole.UserRole, address)
+                discovery_list.addItem(item)
+                if address == selected_address:
+                    discovery_list.setCurrentItem(item)
+            if peers:
+                rows_height = sum(discovery_list.sizeHintForRow(row) for row in range(min(3, len(peers))))
+                discovery_list.setFixedHeight(min(100, rows_height + 2 * discovery_list.frameWidth()))
+            discovery_list.setVisible(bool(peers))
+            if (selected := discovery_list.currentItem()) is not None:
+                discovery_list.scrollToItem(selected)
+        discovery_hint.setVisible(not peers)
+        _fit_height()
+
+    def _refresh_discovery() -> None:
+        nonlocal discovering
+        if discovering or not state["open"] or state["preparing"] or win._closing_pending:
+            return
+        if (srv := server_box[0]) is not None:
+            activity = srv.activity
+            if activity.pending_pair_id or (activity.state == "syncing" and not _interrupted(activity)):
+                return
+        discovering = True
+
+        def _read_addresses() -> tuple[list[NetworkInterface], list[str]]:
+            try:
+                interfaces = list_network_interfaces()
+            except Exception as exc:
+                logging.debug("Could not read LAN sync addresses: %s", exc)
+                interfaces = []
+            ips = list(dict.fromkeys(interface.ip for interface in interfaces)) if interfaces else get_local_ips()
+            return interfaces, ips
+
+        def _addresses_ready(result: tuple[list[NetworkInterface], list[str]]) -> None:
+            nonlocal local_ips
+            if not state["open"] or win._closing_pending:
+                return
+            interfaces, ips = result
+            if ips != local_ips:
+                local_ips = ips
+                _show_local_addresses()
+                _fit_height()
+            worker = SteamOpWorker(lambda: discover_peers(interfaces=interfaces))
+            win._track_worker(worker)
+            worker.finished_ok.connect(_show_discovered)
+            worker.failed.connect(lambda _err: _show_discovered([]))
+            worker.start()
+
+        worker = SteamOpWorker(_read_addresses)
+        win._track_worker(worker)
+        worker.finished_ok.connect(_addresses_ready)
+        worker.failed.connect(lambda _err: _addresses_ready(([], [])))
+        worker.start()
+
+    discovery_timer.timeout.connect(_refresh_discovery)
+
     def _connect_and_sync() -> None:
         if state["preparing"]:
             return
@@ -755,6 +889,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     def _on_finished(_result: int) -> None:
         state["open"] = False
+        discovery_timer.stop()
         client_prompt.cancel_on_close()
         srv = server_box[0]
         recv = srv.stats[1] if srv is not None else 0
@@ -767,4 +902,6 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     dlg.finished.connect(_on_finished)
     QTimer.singleShot(0, _start_share)
     _load_peers()
+    _refresh_discovery()
+    discovery_timer.start()
     dlg.exec()
