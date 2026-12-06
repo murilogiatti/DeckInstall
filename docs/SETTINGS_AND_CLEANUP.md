@@ -8,7 +8,7 @@
 
 1. Click **Check now** to compare your installed versions with GitHub Releases. home2play checks components in parallel, caches results and waits at least 60 seconds between checks. If GitHub is unavailable or rate-limited, it can show cached versions. Use **Release notes** to see what changed.
 2. Select the updates you want, then click **Update selected**. home2play updates the runtimes first and the AppImage last. From 0.48.0, it requires a signed `release.json` (`release.json.sig`) verified by home2play itself (no `ssh-keygen` needed), checks the version, architecture and SHA-256 before replacing the AppImage, and shows a summary. App update downloads show progress and can be cancelled.
-3. On the desktop, you can restart from the summary. In Gaming Mode, close and reopen home2play yourself.
+3. Restart home2play from the summary.
 
 Enable **Check once a day when home2play opens** to look for updates in the background. A successful check starts a 24-hour interval. When updates are available, the app shows a badge and a **See updates** banner. Downloads start when you choose to update. Untick the option or set `HOME2PLAY_NO_UPDATE_CHECK=1` to disable automatic checks.
 
@@ -28,7 +28,7 @@ Use **Download** to install missing Standalone components and **Updates** to upd
 
 In **Preferences**, choose a **Theme** of Auto, Dark or Light. Auto follows the desktop or Qt color scheme. The **Language** list includes English, Brazilian Portuguese and any additional translations in `locales/`. Restart to apply a language change.
 
-Set **Interface size** to Automatic, 100% or 125%. Automatic uses 125% in SteamOS Gaming Mode. Restart home2play to apply the change. The scale applies to home2play's interface.
+Set **Interface size** to Automatic, 100% or 125%. Restart home2play to apply the change. The scale applies to home2play's interface.
 
 Add a **SteamGridDB API key** to use **Artwork** or **Fetch missing artwork** in the Library. home2play saves the key in `~/.config/home2play/steamgriddb.key` with `0600` permissions and keeps it out of the game environment.
 
@@ -62,7 +62,7 @@ Inspection-only rows cannot be selected for deletion. **1-Click Safe Clean** ski
 
 After you confirm, home2play moves each eligible item to a hidden discard folder on the same filesystem, then deletes it. On the next launch, it finishes deleting items already in discard. Items that cannot be moved are deleted directly after the same safety checks and marked accordingly in the receipt. If a disk is unavailable, reconnect it and reopen home2play to retry recovery.
 
-Click **History** in the Cleanup card to see the latest 100 installation, cleanup and uninstall receipts, newest first. Each receipt lists when the operation finished, the paths affected and their sizes. The history is stored locally in `$XDG_DATA_HOME/home2play/receipts.json` (by default `~/.local/share/home2play/receipts.json`).
+Click **History** in the **Cleanup Candidates** card to see the latest 100 installation, cleanup and uninstall receipts, newest first. Each receipt lists when the operation finished, the paths affected and their sizes. The history is stored locally in `$XDG_DATA_HOME/home2play/receipts.json` (by default `~/.local/share/home2play/receipts.json`).
 
 ## Game streaming
 

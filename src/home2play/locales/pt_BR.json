@@ -1266,5 +1266,6 @@
   "library.problem_configure": "Configurar…",
   "library.problem_exe_filter": "Programas do Windows (*.exe *.bat *.msi);;Todos os arquivos (*)",
   "library.problem_fix_failed": "Não foi possível trocar o arquivo do jogo: {err}",
-  "library.problem_fixed": "{name} agora inicia pelo novo arquivo."
+  "library.problem_fixed": "{name} agora inicia pelo novo arquivo.",
+  "app.desktop_only_banner": "O home2play foi feito para o desktop: use-o no Modo Desktop, em tela cheia. O Modo de Jogo (Gamescope), o Big Picture e similares não são suportados, então algumas janelas podem não funcionar aqui. Os jogos instalados continuam rodando no Modo de Jogo pela Steam."
 }

@@ -14,7 +14,9 @@ chmod +x home2play-*-x86_64.AppImage
 
 You only need `chmod` once. After that you can double-click the AppImage in your file manager. home2play updates itself from the **Updates** card in **Settings**, so you don't have to download new versions by hand.
 
-> On SteamOS, put the AppImage in `~/Applications/`. To open it from Gaming Mode, add it to Steam as a non-Steam game. home2play scales itself to 125% in Gaming Mode. Steam shortcut changes made while Steam is running wait in a queue until you close Steam.
+> home2play is a desktop app: open it on the Linux desktop (on a Steam Deck, in Desktop Mode) and use it full screen. Gaming Mode (Gamescope), Big Picture and similar are not supported. The games you install still play from Gaming Mode through Steam.
+>
+> On SteamOS, put the AppImage in `~/Applications/`. Steam shortcut changes made while Steam is running wait in a queue until you close Steam.
 >
 > If the AppImage complains about `fuse` or `fusermount`, see the FUSE section in [Troubleshooting](TROUBLESHOOTING.md).
 

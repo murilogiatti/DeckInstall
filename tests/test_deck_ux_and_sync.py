@@ -518,3 +518,17 @@ def test_tech_walk_reaches_code_folders_past_a_huge_root(tmp_path: Path) -> None
     exe.write_bytes(b"MZ")
     tree = gameinfo._Tree(game, max_depth=3, max_entries=60)
     assert "unityplayer.dll" in tree.files
+
+
+@pytest.mark.parametrize("gaming_mode", [True, False])
+def test_desktop_only_notice_shows_only_in_gaming_mode(tmp_path: Path, monkeypatch, gaming_mode: bool) -> None:
+    from home2play import ui_pages
+
+    monkeypatch.setattr(ui_pages, "is_gamescope_session", lambda: gaming_mode)
+    win = _make_offscreen_window(tmp_path, monkeypatch)
+    try:
+        assert win.desktop_only_banner.isHidden() is not gaming_mode
+        assert "Desktop Mode" in win.desktop_only_banner.text()
+    finally:
+        win.close()
+        win.deleteLater()

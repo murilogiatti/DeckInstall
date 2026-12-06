@@ -1266,5 +1266,6 @@
   "library.problem_configure": "Configure…",
   "library.problem_exe_filter": "Windows programs (*.exe *.bat *.msi);;All files (*)",
   "library.problem_fix_failed": "Could not change the game file: {err}",
-  "library.problem_fixed": "{name} now starts from the new file."
+  "library.problem_fixed": "{name} now starts from the new file.",
+  "app.desktop_only_banner": "home2play is made for the desktop: use it in Desktop Mode, full screen. Gaming Mode (Gamescope), Big Picture and similar are not supported, so some windows may not work here. Your installed games still play from Gaming Mode through Steam."
 }

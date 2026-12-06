@@ -11,6 +11,8 @@ A Windows game installer for Linux and Steam Deck, powered by Proton.
 
 Already have the Windows installer for a game? Start there. home2play helps you install and launch it on Linux, using the Proton setup that fits your system. Whether you're on a Linux desktop or a Steam Deck, you follow the same straightforward flow. home2play takes care of the differences behind the scenes.
 
+home2play is a desktop app, made to be used full screen on the Linux desktop (on a Steam Deck, in Desktop Mode). Gaming Mode (Gamescope), Big Picture and similar are not supported; the games you install still play from Gaming Mode through Steam.
+
 home2play is built for games you already have an installer for. It isn't another storefront or a replacement for Proton — it's the tool that installs, organizes, and launches your Windows games on Linux.
 
 **Current version:** `0.52.0`
@@ -52,7 +54,7 @@ Manages UMU-Proton, `umu-launcher` (`umu-run`), MangoHud, and OptiScaler, with c
 
 ### Safe by design
 
-home2play never changes your Steam games or the system's Proton. Every game lives in its own prefix. Every change is recorded in **Settings > Cleanup > History**, and an install interrupted halfway is rolled back on the next start.
+home2play never changes your Steam games or the system's Proton. Every game lives in its own prefix. Every change is recorded in **Settings > Cleanup Candidates > History**, and an install interrupted halfway is rolled back on the next start.
 
 ## Screenshots
 
@@ -171,6 +173,8 @@ Released under the [MIT License](LICENSE).
 
 **home2play — Seus jogos de Windows, em casa no Linux.**
 
+O home2play é um app de desktop, feito para usar em tela cheia no desktop do Linux (no Steam Deck, no Modo Desktop). O Modo de Jogo (Gamescope), o Big Picture e similares não são suportados; os jogos instalados continuam rodando no Modo de Jogo pela Steam.
+
 O home2play instala, organiza e inicia seus jogos de Windows no Linux e no Steam Deck usando Proton. Você escolhe uma pasta de jogo ou um instalador Windows (GOG, repacks, Inno Setup, NSIS, MSI) e roda tudo no modo Steam (atalho não-Steam com o Proton, capa e overlay da Steam) ou no modo Standalone (com `umu-run` e UMU-Proton, sem precisar da Steam), além de poder adotar jogos já instalados no Heroic, Lutris ou Bottles.
 
-Sua biblioteca reúne capas, favoritos e tempo de jogo, com snapshots automáticos de saves e sincronização por pasta local, microSD ou rede local/Tailscale (pareamento por código de 6 dígitos e TLS 1.3) sem sobrescrever progresso offline. O app cuida dos componentes (UMU-Proton, `umu-run`, MangoHud, OptiScaler) com atualizações assinadas e diagnóstico via `home2play --doctor`, sem nunca alterar seus jogos da Steam nem o Proton do sistema: cada jogo fica em seu próprio prefixo, toda alteração é registrada em **Configurações > Histórico** e instalações interrompidas pela metade são revertidas na próxima inicialização.
+Sua biblioteca reúne capas, favoritos e tempo de jogo, com snapshots automáticos de saves e sincronização por pasta local, microSD ou rede local/Tailscale (pareamento por código de 6 dígitos e TLS 1.3) sem sobrescrever progresso offline. O app cuida dos componentes (UMU-Proton, `umu-run`, MangoHud, OptiScaler) com atualizações assinadas e diagnóstico via `home2play --doctor`, sem nunca alterar seus jogos da Steam nem o Proton do sistema: cada jogo fica em seu próprio prefixo, toda alteração é registrada em **Configurações > O que dá para limpar > Histórico** e instalações interrompidas pela metade são revertidas na próxima inicialização.

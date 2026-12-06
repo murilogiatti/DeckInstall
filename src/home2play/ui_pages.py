@@ -48,6 +48,7 @@ from .runtime_manager import check_ntsync, enable_ntsync
 from .standalone import (
     uses_library_layout,
 )
+from .steam_paths import is_gamescope_session
 from .ui_cards import (
     SHORTCUT_DESKTOP_KEY,
     SHORTCUT_MENU_KEY,
@@ -580,6 +581,13 @@ def build_library_page(win: MainWindow) -> QWidget:
     win.unavailable_banner.setObjectName("UnavailableBanner")
     win.unavailable_banner.setVisible(False)
     lib_layout.addWidget(win.unavailable_banner)
+
+    # home2play is a desktop app (Desktop Mode, full screen); Gaming Mode/Big Picture is not supported.
+    win.desktop_only_banner = QLabel(tr("app.desktop_only_banner"))
+    win.desktop_only_banner.setWordWrap(True)
+    win.desktop_only_banner.setObjectName("UnavailableBanner")
+    win.desktop_only_banner.setVisible(is_gamescope_session())
+    lib_layout.addWidget(win.desktop_only_banner)
 
     win.vdf_queue_banner = QFrame()
     win.vdf_queue_banner.setObjectName("VdfQueueBanner")

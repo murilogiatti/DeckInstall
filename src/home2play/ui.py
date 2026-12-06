@@ -216,6 +216,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     steam_account_combo: QComboBox
     theme_combo: QComboBox
     unavailable_banner: QLabel
+    desktop_only_banner: QLabel
     vdf_error_banner: QLabel
     vdf_queue_banner: QFrame
     _maint_candidates: list[CleanupCandidate]
