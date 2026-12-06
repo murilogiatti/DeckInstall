@@ -28,8 +28,6 @@ Use **Download** to install missing Standalone components and **Updates** to upd
 
 In **Preferences**, choose a **Theme** of Auto, Dark or Light. Auto follows the desktop or Qt color scheme. The **Language** list includes English, Brazilian Portuguese and any additional translations in `locales/`. Restart to apply a language change.
 
-Set **Interface size** to Automatic, 100% or 125%. Restart home2play to apply the change. The scale applies to home2play's interface.
-
 Add a **SteamGridDB API key** to use **Artwork** or **Fetch missing artwork** in the Library. home2play saves the key in `~/.config/home2play/steamgriddb.key` with `0600` permissions and keeps it out of the game environment.
 
 In **System**, check the selected Steam installation (native or Flatpak) and use **Re-detect Steam** if it changes. Set `HOME2PLAY_STEAM_ROOT` to choose a specific installation. If several Steam accounts are available, use **Steam account** to choose where shortcuts and artwork go.

@@ -881,8 +881,6 @@ def update_sgdb_state(win: MainWindow) -> None:
 
 def build_settings_page(win: MainWindow) -> QWidget:
     """Settings > General: preferences (look, artwork) and the system (Steam, this PC, the app)."""
-    from .ui_scale import SCALE_KEY
-
     page, layout = section_page()
 
     win.theme_combo = QComboBox()
@@ -898,19 +896,6 @@ def build_settings_page(win: MainWindow) -> QWidget:
     if lidx >= 0:
         win.lang_combo.setCurrentIndex(lidx)
     win.lang_combo.currentIndexChanged.connect(win._on_language_changed)
-    win.scale_combo = QComboBox()
-    win.scale_combo.addItem(tr("settings.scale_auto"), "auto")
-    win.scale_combo.addItem(tr("settings.scale_100"), "1")
-    win.scale_combo.addItem(tr("settings.scale_125"), "1.25")
-    sidx = win.scale_combo.findData(str(win.settings.value(SCALE_KEY, "auto") or "auto"))
-    win.scale_combo.setCurrentIndex(max(0, sidx))
-
-    def _on_scale_changed(_idx: int) -> None:
-        win.settings.setValue(SCALE_KEY, win.scale_combo.currentData())
-        win.message_bar.show_message(tr("settings.scale_restart"), "info", key="scale")
-
-    win.scale_combo.currentIndexChanged.connect(_on_scale_changed)
-
     # Artwork: the SteamGridDB key (never shown, only whether one is saved).
     win.lbl_sgdb_state = note_label()
     btn_sgdb = QPushButton(tr("sgdb.btn"))
@@ -928,7 +913,6 @@ def build_settings_page(win: MainWindow) -> QWidget:
     form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
     form.addRow(tr("header.theme"), win.theme_combo)
     form.addRow(tr("header.language"), win.lang_combo)
-    form.addRow(tr("settings.scale"), win.scale_combo)
     form.addRow(tr("settings.art_label"), sgdb_row)
     prefs_layout.addLayout(form)
     prefs_layout.addWidget(note_label(tr("settings.prefs_hint")))

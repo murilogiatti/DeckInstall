@@ -241,7 +241,6 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     library_empty_state: QWidget
     library_no_results_state: QWidget
     message_bar: MessageBar
-    scale_combo: QComboBox
     busy_bar: QProgressBar
     library_grid: LibraryGridView
     _library_search_timer: QTimer
@@ -1606,13 +1605,7 @@ def main() -> int:
 
         return doctor_main(args)
     qInstallMessageHandler(_qt_message_handler)
-    from .ui_scale import SCALE_KEY, clear_scale_env, resolve_scale, set_scale_env
-
-    settings = open_settings(QSettings)
-    scale_choice = str(settings.value(SCALE_KEY, "auto") or "auto")
-    scale_set = set_scale_env(resolve_scale(scale_choice, gaming_mode=is_gamescope_session(), env=os.environ))
     app = QApplication(sys.argv)
-    clear_scale_env(scale_set)
     app.setDesktopFileName("home2play")
     app.setOrganizationName(__app_name__)
     app.setApplicationName(__app_name__)

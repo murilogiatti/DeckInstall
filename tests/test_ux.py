@@ -102,31 +102,12 @@ def test_reload_buttons_do_not_say_update_in_portuguese() -> None:
         assert pt[key] == "Recarregar"
 
 
-def test_ui_scale_choice_resolution() -> None:
-    from home2play.ui_scale import resolve_scale
-
-    assert resolve_scale("auto", gaming_mode=True, env={}) == "1.25"
-    assert resolve_scale("auto", gaming_mode=False, env={}) is None
-    assert resolve_scale("1", gaming_mode=True, env={}) is None
-    assert resolve_scale("1.25", gaming_mode=False, env={}) == "1.25"
-    assert resolve_scale("1.5", gaming_mode=True, env={}) == "1.25"  # unknown value: Auto
-    assert resolve_scale("1.25", gaming_mode=True, env={"QT_SCALE_FACTOR": "2"}) is None  # the user's own
 
 
-def test_ui_scale_env_is_set_only_around_the_qapplication() -> None:
-    from home2play.ui_scale import clear_scale_env, set_scale_env
-
-    env: dict[str, str] = {}
-    assert set_scale_env("1.25", env) and env == {"QT_SCALE_FACTOR": "1.25"}
-    clear_scale_env(True, env)
-    assert env == {}
-    env = {"QT_SCALE_FACTOR": "2"}
-    assert not set_scale_env(None, env)
-    clear_scale_env(False, env)
-    assert env == {"QT_SCALE_FACTOR": "2"}  # never removes the user's variable
 
 
-def test_main_applies_the_scale_and_children_do_not_inherit_it(monkeypatch) -> None:
+def test_main_never_scales_the_interface_even_in_gaming_mode(monkeypatch) -> None:
+    """The interface is always 100%: no QT_SCALE_FACTOR is set for the app or its children."""
     import os
     import sys
 
@@ -149,20 +130,8 @@ def test_main_applies_the_scale_and_children_do_not_inherit_it(monkeypatch) -> N
         mock.patch.object(ui, "MainWindow", return_value=fake_win),
     ):
         assert ui.main() == 0
-    assert seen["during"] == "1.25"  # Auto in Gaming Mode
+    assert seen["during"] is None
     assert "QT_SCALE_FACTOR" not in os.environ
-
-
-def test_scale_combo_saves_and_says_it_needs_a_restart() -> None:
-    app = _app()
-    with tempfile.TemporaryDirectory() as tmp:
-        win = _window(app, tmp)
-        try:
-            win.scale_combo.setCurrentIndex(win.scale_combo.findData("1.25"))
-            assert win.settings.value("ui/scale") == "1.25"
-            assert not win.message_bar.isHidden()
-        finally:
-            _close(app, win)
 
 
 def test_notify_uses_the_bar_and_a_box_only_over_our_open_dialog() -> None:
