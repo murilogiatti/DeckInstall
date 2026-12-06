@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import shiboken6
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -119,16 +118,11 @@ def build_launch_options(
     if proton_control is not None:
         quick.addRow(tr("configure.lbl_current_proton"), proton_control)
     layout.addLayout(quick)
-    more_button = QToolButton(pane)
-    more_button.setText(tr("launch.more_options"))
-    more_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-    more_button.setArrowType(Qt.ArrowType.RightArrow)
-    more_button.setCheckable(True)
-    layout.addWidget(more_button)
+    # Every section is always shown, one card after another; the dialog scrolls.
     details = QWidget(pane)
     details_layout = QVBoxLayout(details)
     details_layout.setContentsMargins(0, 0, 0, 0)
-    details.hide()
+    details_layout.setSpacing(10)
     layout.addWidget(details)
     current: dict[str, QVBoxLayout] = {}
 
@@ -549,14 +543,7 @@ def build_launch_options(
     suggestions: QWidget | None = None
 
     def refresh_recommendations() -> None:
-        nonlocal suggestions
-        if more_button.isChecked():
-            _load_recommendations()
-        elif suggestions is not None:
-            details_layout.removeWidget(suggestions)
-            suggestions.hide()
-            suggestions.deleteLater()
-            suggestions = None
+        _load_recommendations()
 
     def read_raw_edit() -> None:
         opts = raw_edit.text()
@@ -590,19 +577,7 @@ def build_launch_options(
         details_layout.insertWidget(0, suggestions)
         more(suggestions, suggestions_layout, editor)
 
-    compact_height = dlg.height()
-
-    def _toggle_more(opened: bool) -> None:
-        nonlocal compact_height
-        if opened:
-            compact_height = dlg.height()
-        details.setVisible(opened)
-        dlg.resize(dlg.width(), max(compact_height, 560) if opened else compact_height)
-        more_button.setArrowType(Qt.ArrowType.DownArrow if opened else Qt.ArrowType.RightArrow)
-        if opened and suggestions is None:
-            _load_recommendations()
-
-    more_button.toggled.connect(_toggle_more)
+    _load_recommendations()
     return editor
 
 

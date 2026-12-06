@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QTableWidget,
-    QToolButton,
     QVBoxLayout,
 )
 
@@ -816,8 +815,7 @@ def test_launch_presets_applies_checkbox_with_real_dialog(
     def edit(dialog: QDialog) -> bool:
         apply = dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply)
         assert not apply.isEnabled()
-        assert not dialog.findChild(QLineEdit, "gameLaunchOptions").isVisible()
-        next(b for b in dialog.findChildren(QToolButton) if b.text() == tr("launch.more_options")).click()
+        assert dialog.findChild(QLineEdit, "gameLaunchOptions").isVisibleTo(dialog)  # every section shown
         checkbox = next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log"))
         checkbox.click()
         assert apply.isEnabled()
@@ -859,10 +857,7 @@ def test_configure_applies_proton_and_options_together_for_steam(
             return False
         apply = _button(dialog, "rec.apply")
         assert not apply.isEnabled()
-        assert not dialog.findChild(QLineEdit, "gameLaunchOptions").isVisible()
-        more = next(b for b in dialog.findChildren(QToolButton) if b.text() == tr("launch.more_options"))
-        assert more.visibleRegion().boundingRect() == more.rect()
-        more.click()
+        assert dialog.findChild(QLineEdit, "gameLaunchOptions").isVisibleTo(dialog)  # every section shown
         next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log")).click()
         proton.setCurrentIndex(proton.findData("proton_experimental"))
         apply.click()
@@ -1099,7 +1094,7 @@ def test_relocation_runs_after_real_target_and_confirmation_dialogs(
 
 
 def _open_more(dialog: QDialog) -> None:
-    next(b for b in dialog.findChildren(QToolButton) if b.text() == tr("launch.more_options")).click()
+    """Every section is always shown now; kept so the tests below read the same."""
 
 
 def test_launch_editor_drops_old_mangohud_in_steam_mode(window: ui.MainWindow) -> None:
@@ -1177,8 +1172,6 @@ def test_configure_shows_optiscaler_options_in_the_list(
     monkeypatch.setattr(prefix_tools_dialogs, "recommend_proxy", lambda *_a: ("dxgi", []))
 
     def check(dialog: QDialog) -> bool:
-        more = next(b for b in dialog.findChildren(QToolButton) if b.text() == tr("launch.more_options"))
-        more.click()
         install = _button(dialog, "optiscaler.btn_install")
         assert install.isVisibleTo(dialog)
         proxy = next(c for c in dialog.findChildren(QComboBox) if c.findData("dxgi") >= 0 and c.count() > 1)

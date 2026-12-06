@@ -13,9 +13,9 @@ The dialog starts with **Runs with** and **Executable**. The first row shows the
 - **Run with Steam…** removes the Standalone menu and desktop launchers, links `compatdata/<appid>` to the existing prefix and adds the Steam shortcut.
 - **Run standalone…** removes the Steam shortcut and creates the menu or desktop launchers you choose. home2play keeps the `compatdata` link if another Steam account still uses it.
 
-Your game files, prefix and saves stay in place when you switch modes. In Standalone mode, use **More options > Mode and shortcuts** to show or hide the menu and desktop launchers.
+Your game files, prefix and saves stay in place when you switch modes. In Standalone mode, use **Mode and shortcuts** to show or hide the menu and desktop launchers.
 
-For a managed game, pick another detected `.exe` from **Executable**. home2play saves the choice immediately and automatically queues a shortcut repair when you change the executable from the game's managed Steam shortcut. Close Steam to let home2play apply the queued change. To inspect the game folder, open **More options** and use **Open folder** in **Game files**.
+For a managed game, pick another detected `.exe` from **Executable**. home2play saves the choice immediately and automatically queues a shortcut repair when you change the executable from the game's managed Steam shortcut. Close Steam to let home2play apply the queued change. To inspect the game folder, use **Open folder** in **Game files**.
 
 ## Proton
 
@@ -25,7 +25,7 @@ There is no GPU setting. On a laptop with integrated and dedicated graphics, Dir
 
 ## OptiScaler and launch options
 
-Expand **More options** to see the game-specific settings.
+All the game-specific settings are listed below the header, one section after another; scroll to reach them.
 
 ### OptiScaler (DLSS, FSR, XeSS)
 

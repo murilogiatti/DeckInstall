@@ -145,7 +145,7 @@ def test_recommended_for_this_pc() -> None:
 
 def test_presets_window_follows_the_gpu_the_game_runs_on() -> None:
     from PySide6.QtCore import QTimer
-    from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QToolButton, QWidget
+    from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QWidget
 
     from home2play.hardware import Gpu, HardwareProfile
     from home2play.i18n import tr
@@ -163,7 +163,6 @@ def test_presets_window_follows_the_gpu_the_game_runs_on() -> None:
         if dlg is None:
             QTimer.singleShot(10, inspect)
             return
-        next(b for b in dlg.findChildren(QToolButton) if b.text() == tr("launch.more_options")).click()
         boxes = {c.text(): c for c in dlg.findChildren(QCheckBox)}
         nvapi_off, as_amd = boxes[tr("opt.disable_nvapi")], boxes[tr("opt.hide_nvidia_gpu")]
         assert tr("opt.wined3d") in boxes and not any("DLSS" in text for text in boxes)

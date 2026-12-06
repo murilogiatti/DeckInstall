@@ -429,13 +429,14 @@ def open_configure_game_dialog(win: MainWindow) -> None:
     dlg.setWindowTitle(tr("configure.title", name=title_name))
     from ..ui_cards import clamp_dialog_size
 
-    clamp_dialog_size(dlg, 620, 560, dlg.parentWidget())
+    clamp_dialog_size(dlg, 680, 720, dlg.parentWidget())  # all sections shown: as tall as the screen allows
     dlg_alive = _dialog_guard(dlg)
     root_lay = QVBoxLayout(dlg)
 
     scroll = QScrollArea(dlg)
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     body = QWidget(scroll)
     body_layout = QVBoxLayout(body)
     scroll.setWidget(body)

@@ -74,7 +74,7 @@ def add_game_recommendations(
     editor: LaunchOptions,
     target: Target,
 ) -> None:
-    """Load suggestions when More options is opened. Each change is explicit."""
+    """Load suggestions when Configure opens. Each change is explicit."""
     del editor
     from .ui_workers import SteamOpWorker
 
