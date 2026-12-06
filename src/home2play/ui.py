@@ -256,6 +256,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     updates_grid: QGridLayout
     _update_results: dict
     _update_checks: dict
+    _app_update_ready: tuple[str, Path, int] | None
     _updates_checking: bool
     _updates_cooldown: QTimer
     # Runtimes tab (ui_runtimes.py)

@@ -1293,5 +1293,6 @@
   "install.inno_done": "Completed in {path}",
   "install.inno_failed": "innoextract failed for {name} (code {code}).",
   "install.inno_no_files": "innoextract produced no files for {name}.",
-  "install.moving_installed": "Game installed in {source}; moving it to {target}"
+  "install.moving_installed": "Game installed in {source}; moving it to {target}",
+  "updates.app_ready_restart": "downloaded: restart home2play to use it"
 }

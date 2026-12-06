@@ -115,6 +115,7 @@ def _flow_win(selected: dict[str, bool]) -> mock.Mock:
         "umu": updates._entry("1.4.3", "1.4.4", True),
     }
     win._update_checks = {k: mock.Mock(isChecked=mock.Mock(return_value=v)) for k, v in selected.items()}
+    win._app_update_ready = None
     return win
 
 
@@ -262,3 +263,33 @@ def test_errors_are_classified_for_friendly_text() -> None:
     assert updates.error_kind(requests.HTTPError("403 rate limit", response=resp)) == "rate_limit"
     assert updates.error_kind(requests.ConnectionError("down")) == "offline"
     assert updates.error_kind(RuntimeError("odd")) == "odd"
+
+
+def test_declined_restart_then_update_again_reuses_the_download(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(ui_updates, "check_updates", mock.Mock())
+    new = tmp_path / "home2play.AppImage"
+    new.write_bytes(b"new build")
+    win = _flow_win({"app": True, "umu": False})
+    ui_updates.apply_selected_updates(win)
+    win._download_app_update.call_args.args[1](new, "")  # downloaded; the user then says No to the restart
+    win._download_app_update.reset_mock()
+    win._after_app_update.reset_mock()
+    ui_updates.apply_selected_updates(win)  # Update again
+    win._download_app_update.assert_not_called()
+    assert win._after_app_update.call_args.args[1] == new  # the restart is offered again
+    assert ui_updates._ready_appimage(win, "0.29.0") is None  # another version is downloaded anew
+
+
+def test_a_replaced_file_is_downloaded_again(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(ui_updates, "check_updates", mock.Mock())
+    new = tmp_path / "home2play.AppImage"
+    new.write_bytes(b"new build")
+    win = _flow_win({"app": True, "umu": False})
+    win._app_update_ready = ("0.28.0", new, new.stat().st_mtime_ns - 1)  # the file changed since
+    ui_updates.apply_selected_updates(win)
+    win._download_app_update.assert_called_once()
+    new.unlink()
+    win._app_update_ready = ("0.28.0", new, 0)
+    assert ui_updates._ready_appimage(win, "0.28.0") is None

@@ -1293,5 +1293,6 @@
   "install.inno_done": "Concluído em {path}",
   "install.inno_failed": "O innoextract falhou ao extrair {name} (código {code}).",
   "install.inno_no_files": "O innoextract não extraiu nenhum arquivo de {name}.",
-  "install.moving_installed": "Jogo instalado em {source}; movendo para {target}"
+  "install.moving_installed": "Jogo instalado em {source}; movendo para {target}",
+  "updates.app_ready_restart": "baixada: reinicie o home2play para usar"
 }
