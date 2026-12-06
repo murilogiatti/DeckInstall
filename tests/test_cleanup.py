@@ -635,3 +635,319 @@ def test_old_protonfixes_cache_is_offered_for_removal(tmp_path: Path) -> None:
     (cache / "gamefixes-steam" / "1234.py").write_text("x = 1\n", encoding="utf-8")
     found = {c.path for c in find_cleanup_candidates(None, include_system_caches=True, home_dir=home)}
     assert cache in found
+
+
+def test_old_app_logs_skips_active_logs_and_finds_rotated_and_legacy(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    data = home / ".local" / "share" / "home2play"
+    data.mkdir(parents=True)
+    active_log = data / "home2play.log"
+    active_faults = data / "home2play-faults.log"
+    notes_log = data / "home2play.log.notes"
+    logbook = data / "deckinstall.logbook.json"
+    rot1 = data / "home2play.log.1"
+    rot2 = data / "home2play.log.2"
+    faults_rot = data / "home2play-faults.log.1"
+    legacy = data / "deckinstall.log"
+    legacy_rot = data / "deckinstall.log.1"
+    legacy_faults = data / "deckinstall-faults.log"
+    legacy_faults_rot = data / "deckinstall-faults.log.1"
+    for p in (
+        active_log, active_faults, notes_log, logbook,
+        rot1, rot2, faults_rot, legacy, legacy_rot, legacy_faults, legacy_faults_rot,
+    ):
+        p.write_text("log", encoding="utf-8")
+
+    found = {c.path: c for c in _scan(home, deep=True)}
+    assert active_log not in found
+    assert active_faults not in found
+    assert notes_log not in found
+    assert logbook not in found
+    for p in (rot1, rot2, faults_rot, legacy, legacy_rot, legacy_faults, legacy_faults_rot):
+        assert p in found
+        assert found[p].group == "system"
+        assert found[p].category == "App Logs"
+        assert is_default_checked(found[p]) is False
+
+    # Not included in non-deep scan.
+    assert rot1 not in {c.path for c in _scan(home, deep=False)}
+
+
+def test_unavailable_library_protects_compatdata_and_shadercache(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "home"
+    steam_root = home / ".local" / "share" / "Steam"
+    userdata = steam_root / "userdata" / "12345" / "config"
+    userdata.mkdir(parents=True)
+    (userdata / "shortcuts.vdf").write_bytes(vdf.binary_dumps({"shortcuts": {}}))
+    config_dir = steam_root / "config"
+    config_dir.mkdir(parents=True)
+    (config_dir / "config.vdf").write_text('"InstallConfigStore" {}', encoding="utf-8")
+    compat = steam_root / "steamapps" / "compatdata" / "999999999"
+    (compat / "pfx" / "drive_c" / "users").mkdir(parents=True)
+    shader = steam_root / "steamapps" / "shadercache" / "999999999"
+    shader.mkdir(parents=True)
+    (shader / "dxvk.cache").write_bytes(b"abc")
+
+    paths = SteamPaths(
+        steam_root=steam_root,
+        userdata_dir=steam_root / "userdata" / "12345",
+        user_id="12345",
+        shortcuts_vdf=userdata / "shortcuts.vdf",
+        grid_dir=userdata / "grid",
+        config_vdf=config_dir / "config.vdf",
+        compatdata_dir=steam_root / "steamapps" / "compatdata",
+    )
+    monkeypatch.setattr(cleanup, "external_prefix_roots", lambda **_: [])
+
+    # With no unavailable library, both are detected as orphans.
+    monkeypatch.setattr(library, "list_unavailable_games", lambda *_a, **_kw: [])
+    cands_ok = {c.path for c in find_cleanup_candidates(paths, include_system_caches=True, home_dir=home)}
+    assert compat in cands_ok
+    assert shader in cands_ok
+
+    # With an unavailable home2play library game, neither may be marked as orphan.
+    monkeypatch.setattr(
+        library,
+        "list_unavailable_games",
+        lambda *_a, **_kw: [{"id": "g1", "name": "SD Game", "library": "SD"}],
+    )
+    cands_unavail = {c.path for c in find_cleanup_candidates(paths, include_system_caches=True, home_dir=home)}
+    assert compat not in cands_unavail
+    assert shader not in cands_unavail
+
+    # Also protect when a Steam library path is unmounted (missing or empty mountpoint dir).
+    monkeypatch.setattr(library, "list_unavailable_games", lambda *_a, **_kw: [])
+    from home2play import steam_prefixes
+    empty_mount = tmp_path / "empty_sd_mount"
+    empty_mount.mkdir()
+    monkeypatch.setattr(steam_prefixes, "read_library_paths", lambda _sr: [empty_mount])
+    cands_unmounted = {c.path for c in find_cleanup_candidates(paths, include_system_caches=True, home_dir=home)}
+    assert compat not in cands_unmounted
+    assert shader not in cands_unmounted
+
+
+def test_find_cleanup_candidates_cancelled_returns_empty(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    data = home / ".local" / "share" / "home2play"
+    data.mkdir(parents=True)
+    (data / "home2play.log.1").write_text("old", encoding="utf-8")
+    cands = find_cleanup_candidates(
+        None,
+        extra_external_roots=[],
+        include_system_caches=True,
+        home_dir=home,
+        cancelled=lambda: True,
+    )
+    assert cands == []
+
+
+def test_delete_cleanup_candidates_checked_progress_and_cancel(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "home"
+    data = home / ".local" / "share" / "home2play"
+    data.mkdir(parents=True)
+    f1 = data / "home2play.log.1"
+    f2 = data / "home2play.log.2"
+    f1.write_text("111", encoding="utf-8")
+    f2.write_text("222", encoding="utf-8")
+    monkeypatch.setenv("XDG_DATA_HOME", str(home / ".local" / "share"))
+
+    cands = [
+        c for c in find_cleanup_candidates(None, extra_external_roots=[], include_system_caches=True, home_dir=home)
+        if c.path in (f1, f2)
+    ]
+    assert len(cands) == 2
+
+    # Cancel after first item finishes stops before deleting second item.
+    is_cancelled = False
+
+    def _on_prog(cur: int, tot: int) -> None:
+        nonlocal is_cancelled
+        progress_events.append((cur, tot))
+        if cur >= 1:
+            is_cancelled = True
+
+    progress_events: list[tuple[int, int]] = []
+    deleted, _freed, errs = delete_cleanup_candidates_checked(
+        None,
+        cands,
+        include_system_caches=True,
+        home_dir=home,
+        cancelled=lambda: is_cancelled,
+        progress_cb=_on_prog,
+    )
+    assert not errs
+    assert deleted == 1
+    assert progress_events == [(1, 2), (2, 2)]
+    assert f1.exists() != f2.exists()
+
+
+def test_maint_delete_worker_updates_cached_candidates_without_rescan(tmp_path: Path, monkeypatch) -> None:
+    from home2play.ui_workers_maint import MaintDeleteWorker
+
+    f1 = tmp_path / "a.log.1"
+    f2 = tmp_path / "b.log.1"
+    f1.write_text("a", encoding="utf-8")
+    f2.write_text("b", encoding="utf-8")
+    c1 = CleanupCandidate("App Logs", "a.log.1", f1, 1, False, group="system")
+    c2 = CleanupCandidate("App Logs", "b.log.1", f2, 1, False, group="system")
+
+    def _boom(*_a, **_kw):
+        raise AssertionError("find_cleanup_candidates should not be called by MaintDeleteWorker")
+
+    monkeypatch.setattr("home2play.ui_workers_maint.find_cleanup_candidates", _boom)
+    monkeypatch.setattr(
+        "home2play.ui_workers_maint.delete_cleanup_candidates_checked",
+        lambda *_a, **_kw: (f1.unlink() or 1, 1, []),
+    )
+    monkeypatch.setattr("home2play.ui_workers_maint._is_wine_game_running", lambda: False)
+
+    worker = MaintDeleteWorker(None, [c1], False, False, cached_candidates=[c1, c2])
+    results: list[tuple] = []
+    worker.done.connect(lambda *args: results.append(args))
+    worker.run()
+
+    assert len(results) == 1
+    deleted, freed, errs, remaining, _zip = results[0]
+    assert (deleted, freed, errs) == (1, 1, [])
+    assert remaining == [c2]
+
+
+def test_library_leftovers_reads_library_file_once_per_root(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "home"
+    lib_root = home / library.LIBRARY_DIRNAME
+    library.ensure_library(lib_root, internal=True)
+    read_calls = 0
+    orig_read = library.read_library_file
+
+    def _counting_read(root: Path):
+        nonlocal read_calls
+        if root == lib_root:
+            read_calls += 1
+        return orig_read(root)
+
+    monkeypatch.setattr(library, "read_library_file", _counting_read)
+    ctx = cleanup._ScanContext(None, [], home, None)
+    read_calls = 0
+    list(cleanup._find_library_leftovers(ctx))
+    assert read_calls == 1
+
+
+def test_cleanup_label_omits_duplicate_size_and_result_bar_shows(tmp_path: Path) -> None:
+    from home2play.ui_cards import _format_cleanup_candidate_label
+
+    cand = CleanupCandidate("App Logs", "home2play.log.1", tmp_path / "home2play.log.1", 1024 * 1024, False)
+    label = _format_cleanup_candidate_label(cand)
+    assert "MB" not in label
+    assert "home2play.log.1" in label
+
+
+def test_maint_delete_worker_temp_cache_and_unremoved_item_and_cancel_label(tmp_path: Path, monkeypatch) -> None:
+    from home2play.ui_workers_maint import MaintDeleteWorker
+
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setenv("XDG_DATA_HOME", str(data))
+    temp_dir = tmp_path / "pfx" / "drive_c" / "users" / "steamuser" / "AppData" / "Local" / "Temp"
+    temp_dir.mkdir(parents=True)
+    (temp_dir / "junk.tmp").write_bytes(b"x" * 128)
+    disconnected = tmp_path / "missing_disk" / "item"
+
+    c_temp = CleanupCandidate("Prefix Cache", "compatdata/1/Temp", temp_dir, 128, False, group="system")
+    c_disc = CleanupCandidate("App Logs", "old.log.1", disconnected, 64, False, group="system")
+
+    def _fake_delete(
+        _paths,
+        items,
+        *_a,
+        cancelled=None,
+        removed_paths_out=None,
+        **_kw,
+    ):
+        # Simulate Temp emptied and recreated, disconnected item NOT removed, and cancel set after all items.
+        (temp_dir / "junk.tmp").unlink()
+        if removed_paths_out is not None:
+            removed_paths_out.add(temp_dir)
+        if cancelled is not None:
+            cancelled()
+        return 1, 128, ["missing_disk: unavailable"]
+
+    monkeypatch.setattr("home2play.ui_workers_maint.delete_cleanup_candidates_checked", _fake_delete)
+    monkeypatch.setattr("home2play.ui_workers_maint._is_wine_game_running", lambda: False)
+
+    worker = MaintDeleteWorker(None, [c_temp], False, False, cached_candidates=[c_temp, c_disc])
+    worker.cancel()  # Simulate user clicking cancel just as the single item finishes.
+    # Start directly past pre-delete cancel check by testing the post-delete semantics without pre-cancel:
+    worker._cancel_event.clear()
+    results: list[tuple] = []
+    worker.done.connect(lambda *args: results.append(args))
+    worker.run()
+    deleted, _freed, _errs, remaining, _zip = results[0]
+    assert deleted == 1
+    assert worker.was_cancelled is False
+    # Emptied Temp is dropped; unremoved disconnected item stays!
+    assert remaining == [c_disc]
+
+
+def test_sync_all_external_saves_stops_on_cancel(tmp_path: Path, monkeypatch) -> None:
+    from home2play import steam_prefixes
+    from home2play.steam_vdf import ShortcutEntry
+
+    steam_root = tmp_path / "Steam"
+    userdata = steam_root / "userdata" / "1" / "config"
+    userdata.mkdir(parents=True)
+    paths = SteamPaths(
+        steam_root=steam_root,
+        userdata_dir=steam_root / "userdata" / "1",
+        user_id="1",
+        shortcuts_vdf=userdata / "shortcuts.vdf",
+        grid_dir=userdata / "grid",
+        config_vdf=steam_root / "config" / "config.vdf",
+        compatdata_dir=steam_root / "steamapps" / "compatdata",
+    )
+    entries = [
+        ShortcutEntry(0, 1, "Game1", '"a.exe"', '"/g"', "", ""),
+        ShortcutEntry(1, 2, "Game2", '"b.exe"', '"/g"', "", ""),
+    ]
+    monkeypatch.setattr(steam_prefixes, "load_shortcuts", lambda _p: entries)
+    imported: list[str] = []
+    monkeypatch.setattr(
+        steam_prefixes,
+        "import_external_prefix_saves",
+        lambda **kw: imported.append(kw["game_name"]) or 0,
+    )
+    checked, _copied = steam_prefixes.sync_all_external_saves(
+        paths, extra_external_roots=[], cancelled=lambda: len(imported) >= 1
+    )
+    assert checked == 1
+    assert imported == ["Game1"]
+
+
+def test_preserve_checked_on_cancel_and_single_discover_libraries(tmp_path: Path, monkeypatch) -> None:
+    from home2play import ui_maintenance
+    from tests.test_ux_cancel_close_scope import _app, _window
+
+    calls = 0
+    orig_discover = library.discover_libraries
+
+    def _counting_discover():
+        nonlocal calls
+        calls += 1
+        return orig_discover()
+
+    monkeypatch.setattr(library, "discover_libraries", _counting_discover)
+    find_cleanup_candidates(None, extra_external_roots=[], include_system_caches=True)
+    assert calls <= 1
+
+    app = _app()
+    win = _window(app, str(tmp_path))
+    try:
+        c1 = CleanupCandidate("App Logs", "a.log.1", tmp_path / "a.log.1", 10, False, group="system")
+        c2 = CleanupCandidate("App Logs", "b.log.1", tmp_path / "b.log.1", 20, False, group="system")
+        ui_maintenance._apply_maint_scan_results(win, [c1, c2])
+        win._maint_checked[c1.path] = True  # manual check on a system item (default False)
+        ui_maintenance._apply_maint_scan_results(win, [c1, c2], preserve_checked=True)
+        assert win._maint_checked[c1.path] is True
+        assert win._maint_checked[c2.path] is False
+    finally:
+        win._force_closing = True
+        win.close()

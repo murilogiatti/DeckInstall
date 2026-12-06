@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 import shutil
+import threading
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -22,7 +24,13 @@ from .runtime_manager import (
     is_steamrt4_valid,
     list_default_proton_dirs,
 )
-from .steam_paths import SteamPaths, dir_size_bytes_many, find_proton_binary, find_steam_root
+from .steam_paths import (
+    SteamPaths,
+    dir_size_bytes_many,
+    find_proton_binary,
+    find_steam_root,
+    measured_dir_size_bytes,
+)
 from .steam_prefixes import (
     _prefix_has_unconventional_saves,
     backup_prefix_candidates_to_zip,
@@ -208,21 +216,44 @@ class MaintScanWorker(QThread):
     outside their prefix are copied in first, so prefixes whose saves are kept show as safe."""
 
     found = Signal(list, int)  # candidates, saves copied
+    cancelled = Signal()
     failed = Signal(str)
 
     def __init__(self, paths: SteamPaths | None) -> None:
         super().__init__()
         self._paths = paths
+        self._cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+        self.requestInterruption()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set() or self.isInterruptionRequested()
 
     def run(self) -> None:
         try:
+            if self.is_cancelled():
+                self.cancelled.emit()
+                return
             copied = 0
             if self._paths is not None and not _is_wine_game_running():
                 try:
-                    copied = sync_all_external_saves(self._paths)[1]
+                    copied = sync_all_external_saves(self._paths, cancelled=self.is_cancelled)[1]
                 except Exception:
                     logging.exception("Could not copy external saves before the cleanup scan")
-            self.found.emit(find_cleanup_candidates(self._paths, include_system_caches=True), copied)
+            if self.is_cancelled():
+                self.cancelled.emit()
+                return
+            cands = find_cleanup_candidates(
+                self._paths,
+                include_system_caches=True,
+                cancelled=self.is_cancelled,
+            )
+            if self.is_cancelled():
+                self.cancelled.emit()
+                return
+            self.found.emit(cands, copied)
         except Exception as exc:
             self.failed.emit(_format_worker_error(exc))
 
@@ -231,6 +262,7 @@ class MaintDeleteWorker(QThread):
     """Delete selected cleanup candidates with optional unverified save backup."""
 
     done = Signal(int, object, list, list, str)  # freed bytes as object (can pass 2 GiB)
+    progress = Signal(int, int)
     failed = Signal(str)
 
     def __init__(
@@ -239,15 +271,31 @@ class MaintDeleteWorker(QThread):
         target_items: list[CleanupCandidate],
         allow_unverified: bool,
         do_backup_unverified: bool,
+        *,
+        cached_candidates: list[CleanupCandidate] | None = None,
     ) -> None:
         super().__init__()
         self._paths = paths
         self._items = target_items
         self._allow_unverified = allow_unverified
         self._backup_unverified = do_backup_unverified
+        self._cached_candidates = cached_candidates
+        self._cancel_event = threading.Event()
+        self.was_cancelled = False
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+        self.requestInterruption()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set() or self.isInterruptionRequested()
 
     def run(self) -> None:
         try:
+            if self.is_cancelled():
+                self.was_cancelled = True
+                self.done.emit(0, 0, [], list(self._cached_candidates or []), "")
+                return
             if _is_wine_game_running():
                 raise RuntimeError(tr("cleanup.wine_running"))
             backup_zip_str = ""
@@ -263,22 +311,69 @@ class MaintDeleteWorker(QThread):
                         for item in unverified_items
                     ):
                         raise RuntimeError(tr("cleanup.backup_incomplete"))
-                    zip_path, games_backed, files_backed = backup_prefix_candidates_to_zip(unverified_items)
+                    try:
+                        zip_path, games_backed, files_backed = backup_prefix_candidates_to_zip(
+                            unverified_items, cancelled=self.is_cancelled
+                        )
+                    except InterruptedError:
+                        self.was_cancelled = True
+                        self.done.emit(0, 0, [], list(self._cached_candidates or []), "")
+                        return
+                    if self.is_cancelled():
+                        zip_path.unlink(missing_ok=True)
+                        self.was_cancelled = True
+                        self.done.emit(0, 0, [], list(self._cached_candidates or []), "")
+                        return
                     with ZipFile(zip_path) as archive:
                         if not files_backed or games_backed != len(unverified_items) or archive.testzip() is not None:
                             raise RuntimeError(tr("cleanup.backup_incomplete"))
                     backup_zip_str = str(zip_path)
                     backed_up_paths.update(item.path.resolve() for item in unverified_items)
+            if self.is_cancelled():
+                self.was_cancelled = True
+                self.done.emit(0, 0, [], list(self._cached_candidates or []), backup_zip_str)
+                return
             if _is_wine_game_running():
                 raise RuntimeError(tr("cleanup.wine_running"))
+            cancel_triggered = False
+
+            def _check_cancel() -> bool:
+                nonlocal cancel_triggered
+                if self.is_cancelled():
+                    cancel_triggered = True
+                    return True
+                return False
+
+            removed_paths: set[Path] = set()
             deleted, freed, errs = delete_cleanup_candidates_checked(
                 self._paths,
                 self._items,
                 include_system_caches=True,
                 allow_unverified_saves=self._allow_unverified,
                 backed_up_paths=backed_up_paths,
+                cancelled=_check_cancel,
+                progress_cb=self.progress.emit,
+                removed_paths_out=removed_paths,
             )
-            new_cands = find_cleanup_candidates(self._paths, include_system_caches=True)
+            self.was_cancelled = cancel_triggered and deleted < len(self._items)
+            cached = list(self._cached_candidates or [])
+            if removed_paths:
+                new_cands: list[CleanupCandidate] = []
+                for c in cached:
+                    if c.path not in removed_paths:
+                        new_cands.append(c)
+                    elif c.category == "Prefix Cache" and c.path.name.lower() == "temp" and c.path.is_dir():
+                        sz = measured_dir_size_bytes(c.path) or 0
+                        if sz > 0:
+                            new_cands.append(replace(c, size_bytes=sz))
+            elif deleted > 0:
+                target_paths = {item.path for item in self._items}
+                new_cands = [
+                    c for c in cached
+                    if c.path not in target_paths or c.path.exists() or c.path.is_symlink()
+                ]
+            else:
+                new_cands = cached
             self.done.emit(deleted, freed, errs, new_cands, backup_zip_str)
         except Exception as exc:
             self.failed.emit(_format_worker_error(exc))

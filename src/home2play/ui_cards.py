@@ -349,7 +349,6 @@ def _format_worker_error(exc: Exception) -> str:
 
 def _format_cleanup_candidate_label(cand: CleanupCandidate) -> str:
     """Format a human-readable list label for a CleanupCandidate."""
-    size_str = format_size_bytes(cand.size_bytes)
     if cand.saves_verified_migrated:
         save_tag = tr("cleanup.tag_verified", game=cand.matched_game)
     elif cand.has_saves:
@@ -388,10 +387,11 @@ def _format_cleanup_candidate_label(cand: CleanupCandidate) -> str:
         "Imported Save Backup": tr("cleanup.cat_imported_backup"),
         "Duplicate Save Snapshot": tr("cleanup.cat_duplicate_snapshot"),
         "Orphan Desktop": tr("maint.cat_orphan_desktop"),
+        "App Logs": tr("cleanup.cat_app_logs"),
     }
     cat_disp = cat_map.get(cand.category, cand.category)
     hint = f" ({cand.game_hint})" if cand.game_hint else ""
-    return f"[{cat_disp}] {cand.label}{hint} — {size_str}{save_tag}"
+    return f"[{cat_disp}] {cand.label}{hint}{save_tag}"
 
 
 def shortcut_target_button(label: str, selected: bool = False) -> QPushButton:

@@ -237,6 +237,8 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
     lbl_maint_mangohud: QLabel
     lbl_maint_disk: QLabel
     lbl_maint_summary: QLabel
+    maint_result_bar: QWidget
+    lbl_maint_result: QLabel
     btn_update_runtimes: QPushButton
     library_empty_state: QWidget
     library_no_results_state: QWidget
