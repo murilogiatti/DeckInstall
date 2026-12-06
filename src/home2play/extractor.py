@@ -992,7 +992,7 @@ def _adopt_installed_elsewhere(
     if any(target_dir.iterdir()):
         return False
     if on_log:
-        on_log(f"Game installed in {found}; moving it to {target_dir}")
+        on_log(tr("install.moving_installed", source=str(found), target=str(target_dir)))
     target_dir.rmdir()
     move_dir_safely(found, target_dir)
     return True
@@ -1203,7 +1203,7 @@ def extract_gog_installer(
     dest_root.mkdir(parents=True, exist_ok=True)
     with extraction_workspace(dest_root, "deckinstall_gog_") as tmp_path:
         if on_progress:
-            on_progress(5, f"Unpacking {installer.name} with innoextract...")
+            on_progress(5, tr("install.inno_unpacking", name=installer.name))
         cmd = [tool, "--gog", "--exclude-temp", "--silent", "--output-dir", str(tmp_path), str(installer)]
         proc = subprocess.Popen(
             cmd,
@@ -1220,18 +1220,18 @@ def extract_gog_installer(
 
         rc = _drain_stream_lines(proc, cancel_flag, _line, "Extraction cancelled by user.")
         if rc != 0:
-            raise RuntimeError(f"innoextract failed for {installer.name} (code {rc}).")
+            raise RuntimeError(tr("install.inno_failed", name=installer.name, code=rc))
         root = tmp_path / "app" if (tmp_path / "app").is_dir() else tmp_path
         for junk in ("tmp", "__redist", "commonappdata"):
             junk_dir = root / junk
             if junk_dir.is_dir() and not junk_dir.is_symlink():
                 shutil.rmtree(junk_dir, ignore_errors=True)
         if not any(root.iterdir()):
-            raise RuntimeError(f"innoextract produced no files for {installer.name}.")
+            raise RuntimeError(tr("install.inno_no_files", name=installer.name))
         if on_progress:
-            on_progress(96, "Organizing files...")
+            on_progress(96, tr("install.inno_organizing"))
         _strip_symlinks_and_specials(root)
         _unwrap_single_folder(root, final_dir)
     if on_progress:
-        on_progress(100, f"Completed in {final_dir}")
+        on_progress(100, tr("install.inno_done", path=str(final_dir)))
     return final_dir
