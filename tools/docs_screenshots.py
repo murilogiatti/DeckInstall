@@ -450,6 +450,7 @@ def shoot_main(out: Path) -> None:
         win._show_page(page)
         ui._wait_for_workers(app, win, 30.0)
         if page == ui.PAGE_INSTALL:
+            win._set_install_stage("folder")  # the tab opens on the three cards; the guides show this step
             _select_named(win.games_list, "Lumen Harbor")
             ui._wait_for_workers(app, win, 30.0)
         pump(1.0)
@@ -498,6 +499,7 @@ def shoot_extras(app, win, out: Path) -> None:  # type: ignore[no-untyped-def]
 
     _non_blocking_dialogs()
     win._show_page(ui.PAGE_INSTALL)
+    win._set_install_stage("folder")
     _select_named(win.games_list, "Lumen Harbor")
     ui._wait_for_workers(app, win, 30.0)
     win.chk_keep_in_place.setChecked(False)  # the usual case: copy into the library

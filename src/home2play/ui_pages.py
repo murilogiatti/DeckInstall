@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -52,6 +53,9 @@ from .steam_paths import is_gamescope_session
 from .ui_cards import (
     SHORTCUT_DESKTOP_KEY,
     SHORTCUT_MENU_KEY,
+    STAGE_CHOICE,
+    STAGE_FOLDER,
+    STAGE_INSTALLER,
     DropZoneFrame,
     FlowLayout,
     ShownWhenEnabledButton,
@@ -75,10 +79,100 @@ if TYPE_CHECKING:
     from .ui import MainWindow
 
 
+def _intent_card(title: str, desc: str, tip: str = "") -> QPushButton:
+    """A big clickable card: what the person has (title) and what happens next (desc)."""
+    btn = QPushButton()
+    btn.setObjectName("IntentCard")
+    btn.setAccessibleName(title)
+    btn.setAccessibleDescription(desc)
+    btn.setToolTip(tip or desc)
+    btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+    btn.setMinimumHeight(132)
+    lay = QVBoxLayout(btn)
+    lay.setContentsMargins(18, 14, 18, 14)
+    lay.setSpacing(6)
+    for text, name in ((title, "SectionTitle"), (desc, "MutedText")):
+        lbl = QLabel(text)
+        lbl.setObjectName(name)
+        lbl.setWordWrap(True)
+        lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        lay.addWidget(lbl)
+    lay.addStretch(1)
+    return btn
+
+
 def build_extract_page(win: MainWindow) -> QWidget:
     page, layout = page_layout(tr("install.page_title"), tr("install.page_subtitle"))
+    win._install_stage = STAGE_CHOICE
+    win._install_gen = 0
+    win._extract_src_ok = ""
+    win._extract_src_dirty = False
+    win._install_mismatch_path = ""
+    win._install_mismatch_target = ""
+    win.install_stack = QStackedWidget()
+
+    # Start screen: what do you have? Dropping a file or folder here opens the right step.
+    choice = DropZoneFrame()
+    choice.file_dropped.connect(win._set_extract_source)
+    win.install_choice_page = choice
+    choice_lay = QVBoxLayout(choice)
+    choice_lay.setContentsMargins(18, 16, 18, 16)
+    choice_lay.setSpacing(12)
+    choice_title = QLabel(tr("install.choice_title"))
+    choice_title.setObjectName("SectionTitle")
+    choice_lay.addWidget(choice_title)
+    cards_row = QHBoxLayout()
+    cards_row.setSpacing(12)
+    win.btn_choice_installer = _intent_card(
+        tr("install.choice_installer_title"), tr("install.choice_installer_desc")
+    )
+    win.btn_choice_installer.clicked.connect(lambda _=False: win._set_install_stage(STAGE_INSTALLER))
+    win.btn_choice_folder = _intent_card(
+        tr("install.choice_folder_title"), tr("install.choice_folder_desc")
+    )
+    win.btn_choice_folder.clicked.connect(lambda _=False: win._set_install_stage(STAGE_FOLDER))
+    # Games already installed elsewhere (Heroic, Lutris, Bottles, Wine prefixes...) go through the adopt wizard.
+    win.btn_adopt_games = _intent_card(
+        tr("install.choice_adopt_title"), tr("install.choice_adopt_desc"), tr("adopt.btn_open_tip")
+    )
+    win.btn_adopt_games.clicked.connect(win._open_adopt_wizard)
+    for card in (win.btn_choice_installer, win.btn_choice_folder, win.btn_adopt_games):
+        cards_row.addWidget(card, 1)
+    choice_lay.addLayout(cards_row)
+    choice_lay.addWidget(note_label(tr("install.choice_footer")))
+    choice_lay.addStretch(1)
+    win.install_stack.addWidget(choice)
+
+    # Steps: back to the cards, a warning when the chosen path fits the other step, then the step itself.
+    work = DropZoneFrame()
+    work.setObjectName("InstallWork")  # accepts drops, without the dashed card look
+    work.file_dropped.connect(win._set_extract_source)
+    work_lay = QVBoxLayout(work)
+    work_lay.setContentsMargins(0, 0, 0, 0)
+    work_lay.setSpacing(12)
+    top_row = QHBoxLayout()
+    win.btn_install_back = QPushButton(tr("install.back"))
+    win.btn_install_back.setAccessibleName(tr("install.back"))
+    win.btn_install_back.setAccessibleDescription(tr("install.back_desc"))
+    win.btn_install_back.clicked.connect(lambda _=False: win._set_install_stage(STAGE_CHOICE))
+    win.lbl_install_stage = QLabel()
+    win.lbl_install_stage.setObjectName("SectionTitle")
+    top_row.addWidget(win.btn_install_back)
+    top_row.addWidget(win.lbl_install_stage, 1)
+    work_lay.addLayout(top_row)
+    win.install_mismatch_box = QWidget()
+    mismatch_lay = QHBoxLayout(win.install_mismatch_box)
+    mismatch_lay.setContentsMargins(0, 0, 0, 0)
+    win.lbl_install_mismatch = note_label("", "WarningText")
+    win.btn_install_mismatch = QPushButton()
+    win.btn_install_mismatch.clicked.connect(lambda _=False: win._switch_stage_from_mismatch())
+    mismatch_lay.addWidget(win.lbl_install_mismatch, 1)
+    mismatch_lay.addWidget(win.btn_install_mismatch)
+    win.install_mismatch_box.setVisible(False)
+    work_lay.addWidget(win.install_mismatch_box)
 
     drop_card = DropZoneFrame()
+    win.install_source_card = drop_card
     drop_card.file_dropped.connect(win._set_extract_source)
     drop_layout = QVBoxLayout(drop_card)
     drop_layout.setContentsMargins(18, 16, 18, 16)
@@ -97,6 +191,8 @@ def build_extract_page(win: MainWindow) -> QWidget:
     win.extract_src.setPlaceholderText(tr("install.source_placeholder"))
     win.extract_src.setAccessibleName(tr("install.source_title"))
     win.extract_src.setAccessibleDescription(tr("install.source_hint"))
+    win.extract_src.textEdited.connect(win._on_extract_src_text_edited)
+    win.extract_src.editingFinished.connect(win._on_extract_src_edited)
     btn_src = QPushButton(tr("install.browse"))
     btn_src.setAccessibleName(tr("install.browse"))
     btn_src.setAccessibleDescription(tr("install.source_hint"))
@@ -125,7 +221,11 @@ def build_extract_page(win: MainWindow) -> QWidget:
     btn_row.addWidget(win.btn_extract)
     btn_row.addWidget(win.btn_cancel_extract)
     btn_row.addWidget(win.btn_use_extracted)
-    drop_layout.addLayout(btn_row)
+    # The installer step ends with its button, after the name and the library (set below the source).
+    win.install_run_box = QWidget()
+    run_box_lay = QVBoxLayout(win.install_run_box)
+    run_box_lay.setContentsMargins(0, 0, 0, 0)
+    run_box_lay.addLayout(btn_row)
 
 
     # Progress and log appear in the Source step once an extraction/setup starts.
@@ -143,10 +243,15 @@ def build_extract_page(win: MainWindow) -> QWidget:
     win.extract_log.setMaximumHeight(140)
     win.extract_log.setPlaceholderText(tr("install.log_placeholder"))
     details_lay.addWidget(win.extract_log)
-    drop_layout.addWidget(win.extract_details_box)
+    run_box_lay.addWidget(win.extract_details_box)
 
-    layout.addWidget(drop_card)
-    layout.addWidget(win._build_add_page(), 1)
+    work_lay.addWidget(drop_card)
+    win.install_add_page = win._build_add_page()
+    work_lay.addWidget(win.install_add_page, 1)
+    work_lay.addWidget(win.install_run_box)
+    work_lay.addStretch(0)  # the installer step stays at the top; the folder step fills the page
+    win.install_stack.addWidget(work)
+    layout.addWidget(win.install_stack, 1)
     return page
 
 
@@ -167,17 +272,22 @@ def build_add_page(win: MainWindow) -> QWidget:
     win._update_scan_folders_label()
     btn_browse_exe = QPushButton(tr("install.pick_exe"))
     btn_browse_exe.clicked.connect(win._pick_manual_exe)
-    # Games already installed elsewhere (Heroic, Lutris, Hydra, old Steam shortcuts...) come in here.
-    win.btn_adopt_games = QPushButton(tr("adopt.btn_open"))
-    win.btn_adopt_games.setToolTip(tr("adopt.btn_open_tip"))
-    win.btn_adopt_games.clicked.connect(win._open_adopt_wizard)
+    win.btn_pick_folder = QPushButton(tr("install.pick_folder"))
+    win.btn_pick_folder.setAccessibleName(tr("install.pick_folder"))
+    win.btn_pick_folder.setAccessibleDescription(tr("install.pick_folder_desc"))
+    win.btn_pick_folder.clicked.connect(win._pick_game_folder)
     scan_row.addWidget(lbl_det)
     scan_row.addWidget(win.lbl_scan_folders_count)
     scan_row.addStretch()
     scan_row.addWidget(win.btn_scan_folders)
+    scan_row.addWidget(win.btn_pick_folder)
     scan_row.addWidget(btn_browse_exe)
-    scan_row.addWidget(win.btn_adopt_games)
-    list_layout.addLayout(scan_row)
+    # The folder step's list (header, table, decisions) sits in one box so the installer step can hide it.
+    win.install_list_box = QWidget()
+    list_box_lay = QVBoxLayout(win.install_list_box)
+    list_box_lay.setContentsMargins(0, 0, 0, 0)
+    list_box_lay.setSpacing(10)
+    list_box_lay.addLayout(scan_row)
 
     win.games_list = QTableWidget(1, 3)
     win.games_list.setAccessibleName(tr("install.detected_title"))
@@ -208,7 +318,7 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.games_list.currentCellChanged.connect(
         lambda row, _column, _previous_row, _previous_column: win._on_game_selected(row)
     )
-    list_layout.addWidget(win.games_list, 1)
+    list_box_lay.addWidget(win.games_list, 1)
     # Only games are listed; other programs found (tools, installers...) stay one tick away.
     win.chk_show_other_programs = QCheckBox()
     win.chk_show_other_programs.setVisible(False)
@@ -224,7 +334,8 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.btn_scan_ignore.setEnabled(False)
     win.btn_scan_ignore.clicked.connect(lambda: win._decide_selected_game(ignore=True))
     decisions_row.addWidget(win.btn_scan_ignore)
-    list_layout.addLayout(decisions_row)
+    list_box_lay.addLayout(decisions_row)
+    list_layout.addWidget(win.install_list_box, 1)
 
     # Step 2 (Game): which folder and exe, its name, the Steam match and the cover preview.
     cfg_split = QSplitter(Qt.Orientation.Horizontal)
@@ -281,6 +392,8 @@ def build_add_page(win: MainWindow) -> QWidget:
     art_row.addWidget(win.steam_search_input, 2)
     art_row.addWidget(btn_search)
     form.addRow(tr("add.match_label"), art_row)
+    win._add_form = form
+    win._steam_art_row = art_row
 
     # Step 3 (where and how it runs) has its own card: library, mode, presets, shortcuts.
     run_form = QFormLayout()
@@ -383,10 +496,13 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.chk_restart.setAccessibleName(tr("add.reopen_steam"))
     win.chk_restart.setAccessibleDescription(tr("add.reopen_steam_tooltip"))
     run_form.addRow("", win.chk_restart)
+    # The installer step only needs the library; these rows belong to adding the game.
+    win._add_run_form = run_form
+    win._run_extra_rows = (win.chk_keep_in_place, mode_box, win.lbl_add_presets, targets_box)
 
     cfg_split.addWidget(form_widget)
 
-    preview_wrap = QWidget()
+    preview_wrap = win.install_preview_box = QWidget()
     preview_lay = QVBoxLayout(preview_wrap)
     preview_lay.setContentsMargins(8, 0, 0, 0)
     win.preview_label = QLabel(tr("install.art_preview_empty"))
@@ -422,7 +538,11 @@ def build_add_page(win: MainWindow) -> QWidget:
     win.btn_remove_existing.clicked.connect(win._remove_existing_from_add)
     win.btn_remove_existing.setVisible(False)
     actions_row.addWidget(win.btn_remove_existing)
-    run_layout.addLayout(actions_row)
+    win.install_actions_box = QWidget()
+    actions_box_lay = QVBoxLayout(win.install_actions_box)
+    actions_box_lay.setContentsMargins(0, 0, 0, 0)
+    actions_box_lay.addLayout(actions_row)
+    run_layout.addWidget(win.install_actions_box)
     layout.addWidget(run_card)
     win._reset_add_launch_options()
     win._apply_install_mode_ui(follow_default=True)
@@ -492,7 +612,7 @@ def _build_library_empty_state(win: MainWindow) -> QWidget:
     row.addStretch(1)
     install = QPushButton(tr("library.empty_install"))
     install.setObjectName("primaryBtn")
-    install.clicked.connect(lambda: win._show_page(_page_install()))
+    install.clicked.connect(lambda: win._open_install_cards())
     adopt = QPushButton(tr("adopt.btn_open"))
     adopt.clicked.connect(win._open_adopt_wizard)
     row.addWidget(install)

@@ -831,7 +831,7 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             else:
                 target = self.library_search_input
         elif idx == PAGE_INSTALL:
-            target = self.add_name
+            target = self._install_focus_target()
         elif idx == PAGE_SAVES:
             target = getattr(self, "btn_save_sync", None)
         elif idx == PAGE_SETTINGS:
@@ -1457,7 +1457,8 @@ class MainWindow(InstallFlow, LibraryFlow, SavesFlow, SettingsFlow, QMainWindow)
             self.act_bulk_proton,
         ):
             w.setEnabled(lib_idle)
-        for w in (self.btn_install, self.btn_adopt_games):
+        for w in (self.btn_install, self.btn_adopt_games, self.btn_install_back, self.btn_choice_installer,
+                  self.btn_choice_folder):
             w.setEnabled(install_idle)
         for name in ("btn_extract",):
             widget = getattr(self, name, None)

@@ -253,7 +253,7 @@ def test_main_window_has_one_adopt_entry(app: QApplication, tmp_path: Path) -> N
     ):
         win = ui.MainWindow(app)
         try:
-            assert win.btn_adopt_games.text() == tr("adopt.btn_open")
+            assert win.btn_adopt_games.accessibleName() == tr("install.choice_adopt_title")
             for gone in ("act_export_standalone", "act_ext_to_standalone"):
                 assert not hasattr(win, gone)
             seen: dict[str, object] = {}

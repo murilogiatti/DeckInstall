@@ -12,15 +12,19 @@ from typing import TYPE_CHECKING, Any, cast
 from PySide6.QtCore import QSettings, Qt, QThread, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QFormLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QProgressBar,
     QProgressDialog,
     QPushButton,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -63,7 +67,11 @@ from .standalone import (
 from .steam_paths import SteamPaths
 from .steam_vdf import ShortcutEntry
 from .ui_cards import (
+    STAGE_CHOICE,
+    STAGE_FOLDER,
+    STAGE_INSTALLER,
     _dialog_parent,
+    _pick_dir_async,
     _pick_file_async,
     _setting_bool,
     ask_yes_no,
@@ -118,6 +126,32 @@ class InstallFlow:
         _add_launch_options: str
         _install_probe: int
         extract_src: QLineEdit
+        _install_stage: str
+        _install_gen: int
+        _extract_src_ok: str
+        _extract_src_dirty: bool
+        install_choice_page: QWidget
+        _install_mismatch_path: str
+        _install_mismatch_target: str
+        install_stack: QStackedWidget
+        btn_choice_installer: QPushButton
+        btn_choice_folder: QPushButton
+        btn_install_back: QPushButton
+        btn_pick_folder: QPushButton
+        lbl_install_stage: QLabel
+        install_mismatch_box: QWidget
+        lbl_install_mismatch: QLabel
+        btn_install_mismatch: QPushButton
+        install_source_card: QWidget
+        install_run_box: QWidget
+        install_add_page: QWidget
+        install_list_box: QWidget
+        install_preview_box: QWidget
+        install_actions_box: QWidget
+        _add_form: QFormLayout
+        _steam_art_row: QHBoxLayout
+        _add_run_form: QFormLayout
+        _run_extra_rows: tuple[QWidget, ...]
         add_name: QLineEdit
         extract_details_box: QWidget
         btn_use_extracted: QPushButton
@@ -167,6 +201,7 @@ class InstallFlow:
         def _end_busy(self, scope: str = "global") -> None: ...
         def _check_standalone_runtime_online(self, *, require_umu: bool = True) -> bool: ...
         def _switch_library_subview(self, idx: int) -> None: ...
+        def _scope_busy(self, scope: str) -> bool: ...
         def _refresh_shortcuts(
             self, *, on_done: Callable[[], None] | None = None, refresh_libraries: bool = True,
         ) -> None: ...
@@ -396,7 +431,7 @@ class InstallFlow:
         self.lbl_shortcuts_note.setText(shortcuts_note)
         self.lbl_shortcuts_note.setVisible(bool(shortcuts_note))
         self.chk_restart.setEnabled(mode == STEAM)
-        self.chk_restart.setVisible(mode == STEAM)
+        self.chk_restart.setVisible(mode == STEAM and self._install_stage != STAGE_INSTALLER)
         if feature_note("mangohud", mode) and active_flags(self._add_launch_options).count("mangohud"):
             try:  # Steam mode: Steam's own performance overlay replaces MangoHud
                 self._add_launch_options = apply_presets(self._add_launch_options, mangohud=False)
@@ -420,10 +455,87 @@ class InstallFlow:
         worker.failed.connect(self._on_background_failed)
         worker.start()
 
+    def _set_install_stage(self, stage: str) -> None:
+        """Show the three cards (choice) or one of the two steps; both steps share one page."""
+        if stage != self._install_stage and self._scope_busy("install"):
+            return  # Cancel, the progress and the log stay on screen while an install runs
+        self._install_stage = stage
+        self._install_gen += 1  # any analysis still running was started for another screen
+        self.install_mismatch_box.setVisible(False)
+        if stage == STAGE_CHOICE:
+            self.install_stack.setCurrentIndex(0)
+            self.btn_choice_installer.setFocus()
+            return
+        installer = stage == STAGE_INSTALLER
+        self.lbl_install_stage.setText(tr("install.stage_installer") if installer else tr("install.stage_folder"))
+        # The installer step needs the source, the name and the library; the folder step the rest.
+        self.install_source_card.setVisible(installer)
+        self.install_run_box.setVisible(installer)
+        work = self.install_add_page.parentWidget()
+        work_lay = work.layout() if work is not None else None
+        if isinstance(work_lay, QBoxLayout):
+            work_lay.setStretchFactor(self.install_add_page, 0 if installer else 1)
+        self.install_list_box.setVisible(not installer)
+        self.install_preview_box.setVisible(not installer)
+        self.install_actions_box.setVisible(not installer)
+        self._add_form.setRowVisible(self.add_exe_combo, not installer)
+        self._add_form.setRowVisible(self._steam_art_row, not installer)
+        for widget in self._run_extra_rows:
+            self._add_run_form.setRowVisible(widget, not installer)
+        self._apply_install_mode_ui()
+        self.install_stack.setCurrentIndex(1)
+        self._install_focus_target().setFocus()
+
+    def _install_focus_target(self) -> QWidget:
+        if self._install_stage == STAGE_INSTALLER:
+            return self.extract_src
+        if self._install_stage == STAGE_FOLDER:
+            return self.add_name
+        return self.btn_choice_installer
+
+    def _show_install_mismatch(self, path: Path, target: str) -> None:
+        """The path fits the other step: say so and offer the switch; never switch silently."""
+        self._install_mismatch_path = str(path)
+        self._install_mismatch_target = target
+        to_installer = target == STAGE_INSTALLER
+        self.lbl_install_mismatch.setText(
+            tr("install.mismatch_to_installer") if to_installer else tr("install.mismatch_to_folder")
+        )
+        self.btn_install_mismatch.setText(
+            tr("install.mismatch_btn_installer") if to_installer else tr("install.mismatch_btn_folder")
+        )
+        self.install_mismatch_box.setVisible(True)
+        self.btn_install_mismatch.setFocus()
+
+    def _switch_stage_from_mismatch(self) -> None:
+        path, target = self._install_mismatch_path, self._install_mismatch_target
+        if not path:
+            return
+        self._set_install_stage(target)
+        self._set_extract_source(path)
+
+    def _open_install_cards(self) -> None:
+        """"Install game" from the Library: start from the cards (unless an install is running)."""
+        from .ui import PAGE_INSTALL
+
+        self._set_install_stage(STAGE_CHOICE)
+        self._show_page(PAGE_INSTALL)
+
+    def _pick_game_folder(self) -> None:
+        _pick_dir_async(
+            cast("MainWindow", self),
+            tr("install.pick_folder_title"),
+            Path.home(),
+            lambda path: self._set_extract_source(path) if path else None,
+        )
+
     def _set_extract_source(self, path_str: str) -> None:
         from .ui import PAGE_INSTALL
 
+        if self._scope_busy("install"):
+            return  # an install is running: its screen must stay as it is
         path = Path(path_str)
+        gen = self._install_gen
 
         def _inspect() -> tuple[classify.SourceInfo, bool, DetectedGame | None]:
             info = classify.classify_source(path)
@@ -433,8 +545,8 @@ class InstallFlow:
             return info, is_dir, game
 
         def _ready(result: object) -> None:
-            if not isinstance(result, tuple):
-                return
+            if not isinstance(result, tuple) or gen != self._install_gen:
+                return  # the step changed while the path was being analysed
             info, is_dir, game = result
             if info.kind == classify.NATIVE_LINUX:
                 self.extract_src.clear()
@@ -452,7 +564,16 @@ class InstallFlow:
                 self.status_label.setText(msg)
                 self.notify(msg, "info")
                 return
+            is_installer = info.needs_install and info.installer is not None
+            target = STAGE_INSTALLER if is_installer else STAGE_FOLDER
+            if self._install_stage == STAGE_CHOICE:
+                self._set_install_stage(target)  # dropped on the cards: open the step that fits
+            elif self._install_stage != target:
+                self._show_install_mismatch(path, target)
+                return
+            self.install_mismatch_box.setVisible(False)
             if info.needs_install and info.installer is not None:
+                self._extract_src_ok = str(info.installer)
                 self.extract_src.setText(str(info.installer))
                 self.add_name.setText(classify.suggest_install_name(info))
                 self.extract_details_box.setVisible(True)
@@ -464,6 +585,8 @@ class InstallFlow:
             elif path.is_file():
                 self._populate_manual_exe(path, game)
                 self._show_page(PAGE_INSTALL)
+            else:
+                self.notify(tr("install.folder_no_game"), "warning")
 
         self._probe_install_source(_inspect, _ready)
 
@@ -484,9 +607,27 @@ class InstallFlow:
             lambda path: self._set_extract_source(path) if path else None,
         )
 
+    def _on_extract_src_text_edited(self, _text: str) -> None:
+        self._extract_src_dirty = True
+
+    def _on_extract_src_edited(self) -> None:
+        """A typed or pasted path goes through the same check as a dropped one."""
+        text = self.extract_src.text().strip()
+        if self._extract_src_dirty and text:
+            self._extract_src_dirty = False
+            self._set_extract_source(text)
+
     def _start_extract(self) -> None:
         if self._steam_busy or self._extract_worker is not None:
             return
+        text = self.extract_src.text().strip()
+        if text and text != self._extract_src_ok and Path(text).exists():
+            info = classify.classify_source(Path(text))  # typed or pasted: check it again before running
+            if not (info.needs_install and info.installer is not None):
+                self._set_extract_source(text)  # a game folder or exe, an archive...: explain, offer the switch
+                return
+            self.extract_src.setText(str(info.installer))
+            self._extract_src_ok = str(info.installer)
         src = Path(self.extract_src.text().strip())
         if not src.is_file():
             QMessageBox.warning(_dialog_parent(cast("MainWindow", self)), __app_name__, tr("install.invalid_file"))
@@ -568,12 +709,30 @@ class InstallFlow:
         if not isinstance(target, Path) or not target.is_dir():
             return
 
+        gen = self._install_gen
+
         def _ready(result: object) -> None:
+            if gen != self._install_gen:
+                return  # the person went back or changed step meanwhile
             if isinstance(result, DetectedGame):
                 self._populate_game_form(result, from_extract=True)
+            else:
+                # Nothing detectable in the output: never keep the previous game's exe next to this name.
+                self._clear_game_form()
+                self.notify(tr("add.no_games_detected"), "warning")
+            self._set_install_stage(STAGE_FOLDER)
             self._switch_library_subview(1)
 
         self._probe_install_source(lambda: scan_game_folder(target), _ready)
+
+    def _clear_game_form(self) -> None:
+        self._auto_art_timer.stop()
+        self._search_req_id += 1
+        self.add_exe_combo.clear()
+        self.steam_match_combo.clear()
+        self.steam_search_input.clear()
+        self.preview_label.setText(tr("add.art_placeholder"))
+        self._update_remove_existing_state()
 
     def _load_scan_folders(self) -> tuple[list[tuple[Path, bool]], list[dict[str, object]]]:
         """Return the current default and custom scan folders."""
@@ -884,14 +1043,8 @@ class InstallFlow:
         self._update_remove_existing_state()
 
     def _on_manual_exe_picked(self, path: str) -> None:
-        if not path:
-            return
-        exe = Path(path)
-
-        def _ready(result: object) -> None:
-            self._populate_manual_exe(exe, result if isinstance(result, DetectedGame) else None)
-
-        self._probe_install_source(lambda: scan_game_folder(exe.parent), _ready)
+        if path:  # same check as a drop: an installer here gets the wrong-step warning
+            self._set_extract_source(path)
 
     def _populate_manual_exe(self, exe: Path, game: DetectedGame | None) -> None:
         self._auto_art_timer.stop()

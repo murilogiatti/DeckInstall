@@ -1,17 +1,26 @@
 # Installing and adopting games
 
-The **Install game** tab does two jobs:
+The **Install game** tab opens on one question, **What do you have?**, with three cards:
 
-- It installs new games from extracted folders or Windows installers.
-- It adopts games you already installed with other launchers, so home2play can manage them.
+| Card | Use it when | What happens |
+|---|---|---|
+| **I have an installer** | You have a `setup.exe` or `.msi` (GOG, Inno Setup, NSIS, repacks). | The installer runs in a Proton prefix, then you add the installed game to the library. |
+| **I have the game folder ready** | The game is already extracted and its `.exe` is inside. | The folder is added to the library without an installer: copied, moved or used where it is. |
+| **It is already installed in another app** | Heroic, Lutris, Bottles or an existing Wine prefix has it. | The adopt wizard opens (see [Adopting games](#2-adopting-games-you-already-have)). |
+
+You can also drop an installer or a folder on the page, and home2play opens the matching card. `.zip`, `.rar` and `.7z` files are not opened: extract them with your file manager first. Each card opens a step with **← Back** to return to the cards. If the path you pick fits the other card (a folder in the installer step, or an installer in the folder step), home2play shows a warning with a button to switch. It never decides on its own.
 
 If you just want the short version, see step 3 of [Getting started](GETTING_STARTED.md). This guide explains every option.
 
-## 1. The 3-step install
+## 1. The install steps
 
 ![home2play Install game tab](screenshots/install_game.png)
 
-### Step 1: pick the source
+### Installer step and folder step
+
+The installer step needs a source, a name and a library; click **Install** to run it. The folder step adds the game list, the executable and the options below; click **Add to library** to finish. After an installer finishes, home2play opens the folder step with the installed game ready.
+
+### Folder step: pick the game folder
 
 home2play scans for games on its own after the Library finishes loading, but only in the folders listed in **Scan Folders…**. By default that's your Downloads folder (the one your desktop sets, whatever its name in your language) and `~/Games`, if they exist. Each folder can hold game folders, or be a game folder itself. Scanning skips hidden folders, prefixes and caches, and has time limits; if a scan hits a limit, results are marked as partial.
 
@@ -22,11 +31,11 @@ home2play scans for games on its own after the Library finishes loading, but onl
 
 ![The Scan Folders dialog](screenshots/scan_folders.png)
 
-You can also click **Browse…** or drag a game folder or Windows installer (`.exe` or `.msi`) onto the page.
+You can also click **Choose folder…** to pick a game folder, **Pick an executable…** for a single `.exe`, or drag a game folder or Windows installer (`.exe` or `.msi`) onto the page.
 
-- Extract `.zip`, `.rar` and `.7z` archives with your file manager first.
+- home2play does not open `.zip`, `.rar` and `.7z` files. Extract them with your file manager first.
 - Only Windows games work. Native Linux binaries and `.sh` installers are refused, and home2play tells you why.
-- If you pick an installer, click **Run Setup / Install**. It unpacks or runs the installer into the library you chose in step 3, and then you finish setting up the game.
+- In the installer step, click **Install**. It unpacks or runs the installer into the library you chose there, and then you finish adding the game.
 
 ### Supported Windows installers
 
@@ -39,7 +48,7 @@ You can also click **Browse…** or drag a game folder or Windows installer (`.e
 
 You can install `innoextract` from the **Components** card in **Settings** if it's missing. It's listed there as the tool for GOG installers.
 
-### Step 2: game and warnings
+### Game and warnings
 
 - Check the **Game name** and **Executable**. If home2play picked the wrong `.exe`, use **Pick an executable…**. You can change it later too, from the header at the top of **Configure**.
 - If the title or a `steam_appid.txt` file matches a Steam Store game, you see a preview of its artwork.
@@ -47,12 +56,12 @@ You can install `innoextract` from the **Components** card in **Settings** if it
 - If the game ships files from a known kernel or Windows anti-cheat, home2play warns you before installing. These games often won't run on Linux.
 - If home2play already has a save snapshot or an imported Ludusavi backup for the game, it offers to restore it after the install. *No* is the default.
 
-### Step 3: where and how it runs
+### Where and how it runs
 
 ![Step 3 of the Install game tab](screenshots/install_step3.png)
 
 - **Library.** Pick internal storage (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). Existing `~/DeckInstall` and `<disk>/DeckInstall` libraries stay in place and continue to work. On `exFAT` or `NTFS`, game files go on the external disk and the Wine prefix stays on internal storage.
-- **Keep in current folder.** Leaves an extracted folder where it is instead of moving or copying it into `Games/`. The button then reads **Install (keep files where they are)**.
+- **Keep in current folder.** Leaves an extracted folder where it is instead of moving or copying it into `Games/`. The button then reads **Add to library (keep files where they are)**.
 - **Runs with.** Steam mode uses Steam's own Proton by default. Standalone mode uses UMU-Proton by default. SteamOS only offers Steam mode, and systems without Steam only offer Standalone mode. In Standalone mode, if UMU-Proton or `umu-launcher` is missing and internet cannot be confirmed, home2play warns you and lets you **Continue anyway** (*Cancel* is the default). Local Proton (GE or Steam) and GOG installers unpacked with `innoextract` do not need internet.
 - **Progress and cancellation.** Standalone file copies show progress and can be cancelled. Cancelling before completion leaves the source intact; after the point of no return the operation finishes and reports completion. Closing home2play while a write operation is running asks first.
 - **Launch.** Shows the launch options the game starts with: the general preferences from your last install (see below). Change them later in **Library > Configure**.
@@ -73,11 +82,11 @@ To save you clicks, a new install starts with the general preferences you used l
 - MangoHud (FPS and hardware overlay)
 - shader cache
 
-Per-game compatibility workarounds, such as NVAPI, fsync or OpenGL switches, and DLL overrides are never carried over. They fix one specific game and could break the next one. The step 3 summary shows which options will be applied, and you can change any of them later in **Configure**.
+Per-game compatibility workarounds, such as NVAPI, fsync or OpenGL switches, and DLL overrides are never carried over. They fix one specific game and could break the next one. The summary under **Launch** shows which options will be applied, and you can change any of them later in **Configure**.
 
 ## 2. Adopting games you already have
 
-Click **Adopt games…** on the **Install game** tab to bring in games installed somewhere else.
+Choose **It is already installed in another app** on the **Install game** tab to bring in games installed somewhere else.
 
 ![The Adopt games wizard listing two Heroic games](screenshots/adopt_games.png)
 
