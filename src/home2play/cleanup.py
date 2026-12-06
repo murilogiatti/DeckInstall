@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -25,7 +26,7 @@ from .library import LIBRARY_DIRNAMES
 from .manifest import find_manifest, new_uid
 from .operations import ReceiptItem, journal_dir, journal_lock, path_identity, record_receipt, write_journal
 from .steam_compat import get_compat_tool_map
-from .steam_paths import SteamPaths, _read_compat_tool_id, dir_size_bytes
+from .steam_paths import SteamPaths, _read_compat_tool_id, measured_dir_size_bytes
 from .steam_prefixes import (
     _active_compat_tools,
     _add_manifest_prefix,
@@ -74,6 +75,25 @@ _PREFIX_SAFE_CACHE_RELPATHS = (
     "AppData/Local/AMD/DxCache",
     "AppData/Local/D3DSCache",
 )
+
+_OLD_APP_LOG_RE = re.compile(
+    r"^(?:home2play(?:-faults)?\.log\.[0-9]+|deckinstall(?:-faults)?\.log(?:\.[0-9]+)?)$"
+)
+
+
+def _steam_library_accessible(lib_root: Path) -> bool:
+    """Return True only if a declared Steam library is mounted and holds Steam metadata/manifests."""
+    if not lib_root.is_dir():
+        return False
+    steamapps = lib_root / "steamapps"
+    if not steamapps.is_dir():
+        return False
+    return (
+        (lib_root / "libraryfolder.vdf").is_file()
+        or (steamapps / "libraryfolder.vdf").is_file()
+        or next(steamapps.glob("appmanifest_*.acf"), None) is not None
+    )
+
 
 # A finder yields (candidate, min_size): min_size None = size already known,
 # otherwise the directory is sized later and dropped if smaller than min_size.
@@ -254,6 +274,14 @@ class _ScanContext:
         else:
             self.prefix_roots = list(external_prefix_roots(include_configured=False)) + [self.standalone_prefixes_dir]
         self.seen_prefixes: set[Path] = set()
+        from . import library as lib
+        from .steam_prefixes import read_library_paths
+
+        self.libraries = lib.discover_libraries() if not self._custom_home else []
+        self.unavailable_games = lib.list_unavailable_games(self.libraries)
+        self.unmounted_steam_library = (
+            paths is not None and any(not _steam_library_accessible(p) for p in read_library_paths(paths.steam_root))
+        )
 
         self._lock = threading.Lock()
         self._sha256_cache: dict[Path, tuple[int, int, str]] = {}
@@ -715,6 +743,8 @@ def _find_orphan_compatdata(ctx: _ScanContext) -> Iterator[_Found]:
     paths = ctx.paths
     if paths is None or not ctx.shortcuts_readable:
         return
+    if ctx.unavailable_games or ctx.unmounted_steam_library:
+        return
     for child in _compatdata_children(ctx):
         if _is_active_appid_dir(ctx, child) is not False:
             continue
@@ -752,6 +782,8 @@ def _find_orphan_compatdata(ctx: _ScanContext) -> Iterator[_Found]:
 def _find_orphan_shadercache(ctx: _ScanContext) -> Iterator[_Found]:
     if ctx.paths is None or not ctx.shortcuts_readable:
         return
+    if ctx.unavailable_games or ctx.unmounted_steam_library:
+        return
     shadercache_dir = ctx.paths.steam_root / "steamapps" / "shadercache"
     if not shadercache_dir.is_dir():
         return
@@ -787,12 +819,7 @@ def _find_orphan_desktop_files(ctx: _ScanContext) -> Iterator[_Found]:
     apps_dir = ctx.data_home / "applications"
     if not apps_dir.is_dir() or apps_dir.is_symlink():
         return
-    try:
-        from .library import discover_libraries
-
-        absent_roots = [lib.root for lib in discover_libraries() if not lib.available]
-    except Exception:
-        absent_roots = []
+    absent_roots = [lib.root for lib in ctx.libraries if not lib.available]
     for child in apps_dir.iterdir():
         if child.is_symlink() or not child.is_file():
             continue
@@ -808,13 +835,14 @@ def _find_orphan_desktop_files(ctx: _ScanContext) -> Iterator[_Found]:
 
 def _find_old_compat_tools(ctx: _ScanContext) -> Iterator[_Found]:
     """Find superseded compatibility tools that have no current or rollback reference."""
-    from .library import list_unavailable_games
     from .proton_policy import newest_default_proton
     from .runtime_manager import superseded_managed_compat_tools
     from .steam_paths import find_steam_root
 
     steam_root = ctx.paths.steam_root if ctx.paths else find_steam_root()
-    if list_unavailable_games() or (steam_root is not None and (ctx.paths is None or not ctx.shortcuts_readable)):
+    if ctx.unavailable_games or ctx.unmounted_steam_library or (
+        steam_root is not None and (ctx.paths is None or not ctx.shortcuts_readable)
+    ):
         return
     try:
         mappings = get_compat_tool_map(ctx.paths.config_vdf, strict=True) if ctx.paths else {}
@@ -894,6 +922,30 @@ def _find_old_protonfixes_cache(ctx: _ScanContext) -> Iterator[_Found]:
             yield _plain("Runtime Data", cache.name, cache), 0
 
 
+def _find_old_app_logs(ctx: _ScanContext) -> Iterator[_Found]:
+    """Offer rotated home2play logs and legacy deckinstall logs, never the active logs."""
+    fixed = data_dir(home=ctx.home)
+    roots = (fixed,) if ctx._custom_home else (data_dir(), fixed)
+    for root in dict.fromkeys(roots):
+        if not _safe_scan_root(root):
+            continue
+        try:
+            entries = list(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_symlink() or not entry.is_file():
+                continue
+            name = entry.name
+            if not _OLD_APP_LOG_RE.match(name):
+                continue
+            try:
+                sz = entry.stat().st_size
+            except OSError:
+                continue
+            yield _plain("App Logs", name, entry, sz), None
+
+
 def _find_library_leftovers(ctx: _ScanContext) -> Iterator[_Found]:
     """Inspect the managed library layout and protect every known game reference."""
     from . import library as lib
@@ -901,7 +953,7 @@ def _find_library_leftovers(ctx: _ScanContext) -> Iterator[_Found]:
 
     if not ctx.shortcuts_readable:
         return
-    libraries = lib.discover_libraries() if not ctx._custom_home else []
+    libraries = ctx.libraries
     roots = {item.root for item in libraries if item.available}
     if ctx._custom_home:
         roots.update(ctx.home / name for name in LIBRARY_DIRNAMES)
@@ -910,14 +962,15 @@ def _find_library_leftovers(ctx: _ScanContext) -> Iterator[_Found]:
     games = ctx.custom_home_games if ctx._custom_home else ctx.standalone_games
     game_dirs = {game.game_dir.resolve() for game in games}
     other_paths = ctx.standalone_prefix_paths | ctx.active_external_prefixes
-    live_ids = {item["id"] for item in lib.list_unavailable_games(libraries) if item["id"]}
+    live_ids = {item["id"] for item in ctx.unavailable_games if item["id"]}
     for entry in ctx.all_user_entries:
         try:
             game_dirs.add(shortcut_game_dir(entry).resolve())
         except (OSError, ValueError) as exc:
             logging.debug("Cleanup: could not resolve game dir for shortcut %s: %s", entry.app_name, exc)
+    lib_data_by_root = {root: lib.read_library_file(root) for root in roots}
     for root in roots:
-        data = lib.read_library_file(root)
+        data = lib_data_by_root.get(root)
         if data is None:
             continue
         for entry in data.get("games") or []:
@@ -934,7 +987,7 @@ def _find_library_leftovers(ctx: _ScanContext) -> Iterator[_Found]:
             live_ids.add(game.cache_dir.name)
 
     logs = data_dir(home=ctx.home) / "logs" if ctx._custom_home else game_logs_root()
-    game_roots = {r / lib.GAMES for r in roots if lib.read_library_file(r) is not None}
+    game_roots = {r / lib.GAMES for r in roots if lib_data_by_root.get(r) is not None}
     if not ctx._custom_home and get_games_dir() != ctx.games_dir:
         game_roots.add(get_games_dir())
     for games_root in game_roots:
@@ -956,7 +1009,7 @@ def _find_library_leftovers(ctx: _ScanContext) -> Iterator[_Found]:
                 yield replace(_plain("Unregistered Game Folder", folder.name, folder), review_only=True), 0
 
     for root in roots:
-        if lib.read_library_file(root) is None:
+        if lib_data_by_root.get(root) is None:
             continue
         prefixes = root / lib.PREFIXES
         if not _safe_scan_root(prefixes):
@@ -1007,6 +1060,7 @@ RULES: tuple[CleanupRule, ...] = (
     CleanupRule("orphan_shadercache", "games", _find_orphan_shadercache),
     CleanupRule("orphan_game_caches", "games", _find_orphan_game_caches),
     CleanupRule("steam_logs", "system", _find_steam_logs),
+    CleanupRule("old_app_logs", "system", _find_old_app_logs, deep=True),
     CleanupRule("orphan_desktop", "games", _find_orphan_desktop_files),
     CleanupRule("old_compat_tools", "runtimes", _find_old_compat_tools, deep=True),
     CleanupRule("runtime_leftovers", "runtimes", _find_runtime_leftovers, deep=True),
@@ -1025,15 +1079,22 @@ def find_cleanup_candidates(
     home_dir: Path | None = None,
     *,
     selected_paths: set[Path] | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> list[CleanupCandidate]:
     """Run every cleanup rule and return candidates sorted by size (largest first)."""
+    if cancelled is not None and cancelled():
+        return []
     ctx = _ScanContext(paths, extra_external_roots, home_dir, selected_paths)
     candidates: list[CleanupCandidate] = []
     pending_sized: list[tuple[CleanupCandidate, int]] = []
     for rule in RULES:
+        if cancelled is not None and cancelled():
+            return []
         if rule.deep and not include_system_caches:
             continue
         for cand, min_size in rule.finder(ctx):
+            if cancelled is not None and cancelled():
+                return []
             if selected_paths is not None and cand.path not in selected_paths:
                 continue
             cand = replace(cand, group=rule.group)
@@ -1043,14 +1104,19 @@ def find_cleanup_candidates(
                 pending_sized.append((cand, min_size))
 
     if pending_sized:
+        def _size_dir(target: Path) -> int:
+            return measured_dir_size_bytes(target, cancelled=cancelled) or 0
+
         unique_dirs = list({cand.path for cand, _ in pending_sized})
         dir_sizes: dict[Path, int] = {}
         if len(unique_dirs) == 1:
-            dir_sizes[unique_dirs[0]] = dir_size_bytes(unique_dirs[0])
+            dir_sizes[unique_dirs[0]] = _size_dir(unique_dirs[0])
         else:
             with ThreadPoolExecutor(max_workers=min(8, len(unique_dirs))) as pool:
-                for p, sz in zip(unique_dirs, pool.map(dir_size_bytes, unique_dirs), strict=True):
+                for p, sz in zip(unique_dirs, pool.map(_size_dir, unique_dirs), strict=True):
                     dir_sizes[p] = sz
+        if cancelled is not None and cancelled():
+            return []
         for cand, min_size in pending_sized:
             sz = dir_sizes.get(cand.path, 0)
             if sz >= min_size:
@@ -1082,6 +1148,9 @@ def delete_cleanup_candidates_checked(
     allow_unverified_saves: bool = False,
     *,
     backed_up_paths: set[Path] | None = None,
+    cancelled: Callable[[], bool] | None = None,
+    progress_cb: Callable[[int, int], None] | None = None,
+    removed_paths_out: set[Path] | None = None,
 ) -> tuple[int, int, list[str]]:
     """Revalidate each candidate immediately before deleting it and return (deleted, freed, errors)."""
     if not candidates:
@@ -1121,9 +1190,15 @@ def delete_cleanup_candidates_checked(
                 include_system_caches=include_system_caches,
                 home_dir=home_dir,
                 selected_paths={item.path for item in selected.values()},
+                cancelled=cancelled,
             )
         }
+        if cancelled is not None and cancelled():
+            return 0, 0, []
+        total_items = len(selected)
         for path, item in selected.items():
+            if cancelled is not None and cancelled():
+                break
             if not path.exists():
                 continue
             try:
@@ -1145,7 +1220,13 @@ def delete_cleanup_candidates_checked(
                 errors.append(f"{item.label}: {exc}")
 
         if journal.exists():
-            for entry in state["items"]:
+            staged_total = len(state["items"])
+            for idx, entry in enumerate(state["items"], start=1):
+                if cancelled is not None and cancelled():
+                    _restore_staged_cleanup_item(journal, state, entry)
+                    if progress_cb is not None:
+                        progress_cb(idx, max(total_items, staged_total))
+                    continue
                 try:
                     _finish_cleanup_item(journal, state, entry)
                 except (OSError, ValueError) as exc:
@@ -1153,6 +1234,13 @@ def delete_cleanup_candidates_checked(
                 if entry["status"] == "removed":
                     deleted += 1
                     freed += entry["bytes"]
+                    if removed_paths_out is not None:
+                        removed_paths_out.add(Path(entry["path"]))
+                        for orig_item in selected.values():
+                            if orig_item.label == entry["label"]:
+                                removed_paths_out.add(orig_item.path)
+                if progress_cb is not None:
+                    progress_cb(idx, max(total_items, staged_total))
             _complete_cleanup(journal, state)
     return deleted, freed, errors
 
@@ -1219,6 +1307,26 @@ def _stage_cleanup_item(
         remove_compat_tool(item.path, managed_only=True, discard=discard)
     else:
         discard(lambda target: remove_path_or_tree(target, ignore_errors=False))
+
+
+def _restore_staged_cleanup_item(journal: Path, state: dict[str, Any], entry: dict[str, Any]) -> None:
+    """Restore an item still in staging back to its original path when the user cancels."""
+    if entry["status"] != "staged":
+        return
+    path, trash = Path(entry["path"]), Path(entry["trash"])
+    staged = trash / "item"
+    try:
+        if staged.exists() and not path.exists():
+            entry["status"] = "restoring"
+            write_journal(journal, state, "discarding")
+            staged.rename(path)
+            if trash.is_dir() and not trash.is_symlink():
+                trash.rmdir()
+            fsync_directory(path.parent)
+            entry["status"] = "skipped"
+            write_journal(journal, state, "discarding")
+    except OSError:
+        pass
 
 
 def _finish_cleanup_item(journal: Path, state: dict[str, Any], entry: dict[str, Any]) -> None:

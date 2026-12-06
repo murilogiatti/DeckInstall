@@ -604,6 +604,8 @@ def _entry_steam_appid(entry: ShortcutEntry) -> int | None:
 def sync_all_external_saves(
     paths: SteamPaths,
     extra_external_roots: list[Path] | None = None,
+    *,
+    cancelled: Callable[[], bool] | None = None,
 ) -> tuple[int, int]:
     """Import any pending/newer saves from external prefixes into all matching active shortcuts.
 
@@ -613,6 +615,8 @@ def sync_all_external_saves(
     checked = 0
     copied = 0
     for entry in entries:
+        if cancelled is not None and cancelled():
+            break
         exe_clean = _strip_vdf_quotes(entry.exe)
         if not exe_clean.lower().endswith(".exe") and not (
             paths.compatdata_dir / str(entry.appid_u32)
@@ -837,6 +841,8 @@ def _write_prefix_saves_to_zip(
 def backup_prefix_candidates_to_zip(
     candidates: list[CleanupCandidate],
     dest_root: Path | None = None,
+    *,
+    cancelled: Callable[[], bool] | None = None,
 ) -> tuple[Path, int, int]:
     """Create a ZIP backup of saves found inside the given cleanup prefix candidates."""
     root = dest_root or (DEFAULT_SAVES_DIR / "backups")
@@ -853,6 +859,8 @@ def backup_prefix_candidates_to_zip(
     try:
         with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for cand in candidates:
+                if cancelled is not None and cancelled():
+                    raise InterruptedError("cancelled")
                 if not cand.path.is_dir():
                     continue
                 slug_base = re.sub(r"[^a-zA-Z0-9._-]+", "-", cand.label).strip("-") or "prefix"

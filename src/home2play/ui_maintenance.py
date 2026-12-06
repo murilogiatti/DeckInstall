@@ -130,8 +130,9 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
     win.maint_list.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
     win.maint_list.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     win.maint_list.horizontalHeader().setSectionResizeMode(
-        0, QHeaderView.ResizeMode.ResizeToContents
+        0, QHeaderView.ResizeMode.Interactive
     )
+    win.maint_list.setColumnWidth(0, 340)
     win.maint_list.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
     win.maint_list.horizontalHeader().setSectionResizeMode(
         2, QHeaderView.ResizeMode.ResizeToContents
@@ -154,7 +155,8 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
     row_actions.addStretch()
     clean_layout.addLayout(row_actions)
 
-    footer = QHBoxLayout()
+    footer = QVBoxLayout()
+    footer.setSpacing(6)
     win.lbl_maint_summary = QLabel()
     win.lbl_maint_summary.setWordWrap(True)
     win.btn_maint_clean_safe = QPushButton()
@@ -163,10 +165,25 @@ def build_maintenance_page(win: MainWindow) -> QWidget:
     win.btn_maint_delete_selected = QPushButton()
     win.btn_maint_delete_selected.setObjectName("dangerBtn")
     win.btn_maint_delete_selected.clicked.connect(lambda: maint_delete_selected(win))
-    footer.addWidget(win.lbl_maint_summary, 1)
-    footer.addWidget(win.btn_maint_clean_safe)
-    footer.addWidget(win.btn_maint_delete_selected)
+    footer.addWidget(win.lbl_maint_summary)
+    footer_btns = FlowLayout(spacing=8)
+    footer_btns.addWidget(win.btn_maint_clean_safe)
+    footer_btns.addWidget(win.btn_maint_delete_selected)
+    footer.addLayout(footer_btns)
     clean_layout.addLayout(footer)
+
+    win.maint_result_bar = QWidget()
+    result_row = QHBoxLayout(win.maint_result_bar)
+    result_row.setContentsMargins(0, 4, 0, 0)
+    result_row.setSpacing(8)
+    win.lbl_maint_result = QLabel()
+    win.lbl_maint_result.setWordWrap(True)
+    btn_result_history = QPushButton(tr("maint.history"))
+    btn_result_history.clicked.connect(lambda: _show_maintenance_history(win))
+    result_row.addWidget(win.lbl_maint_result, 1)
+    result_row.addWidget(btn_result_history)
+    win.maint_result_bar.setVisible(False)
+    clean_layout.addWidget(win.maint_result_bar)
     layout.addWidget(clean_card, 1)
 
     # Last and apart: undo everything home2play changed on this PC.
@@ -362,12 +379,21 @@ def _update_maint_summary(win: MainWindow) -> None:
 
 
 def _apply_maint_scan_results(
-    win: MainWindow, candidates: list[CleanupCandidate]
+    win: MainWindow,
+    candidates: list[CleanupCandidate],
+    *,
+    preserve_checked: bool = False,
 ) -> None:
+    prev_checked = dict(win._maint_checked) if preserve_checked else {}
     win._maint_scanned = True
     win._maint_candidates = candidates
     win._maint_checked = {
-        c.path: _cleanup_candidate_auto_check(c) for c in candidates
+        c.path: (
+            prev_checked.get(c.path, _cleanup_candidate_auto_check(c))
+            if preserve_checked
+            else _cleanup_candidate_auto_check(c)
+        )
+        for c in candidates
     }
     _populate_maint_list(win)
     refresh_maintenance_health(win)
@@ -402,6 +428,8 @@ def offer_maintenance_review(
 def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None) -> None:
     """Scan for cleanup candidates in the background."""
     win._begin_busy("maint")
+    if hasattr(win, "maint_result_bar"):
+        win.maint_result_bar.setVisible(False)
     win.status_label.setText(tr("cleanup.scanning"))
     if win.maint_list.rowCount() == 0:
         win.maint_list.setRowCount(1)
@@ -410,7 +438,26 @@ def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None)
         loading_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
         win.maint_list.setItem(0, 0, loading_item)
 
+    prog_dlg = QProgressDialog(
+        tr("cleanup.scanning"),
+        tr("install.btn_cancel"),
+        0,
+        0,
+        _dialog_parent(win),
+    )
+    prog_dlg.setWindowTitle(__app_name__)
+    prog_dlg.setWindowModality(Qt.WindowModality.WindowModal)
+    prog_dlg.setAutoClose(False)
+    prog_dlg.setAutoReset(False)
+    prog_dlg.setMinimumDuration(0)
+    prog_dlg.show()
+
+    def _close_prog() -> None:
+        prog_dlg.close()
+        prog_dlg.deleteLater()
+
     def _on_found(candidates: list[CleanupCandidate], copied: int) -> None:
+        _close_prog()
         win._end_busy("maint")
         win.maint_list.clearSpans()
         if win._closing_pending:
@@ -428,7 +475,17 @@ def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None)
             else tr("cleanup.none_found") if not candidates else tr("status.ready")
         )
 
+    def _on_cancelled() -> None:
+        _close_prog()
+        win._end_busy("maint")
+        win.maint_list.clearSpans()
+        if win._closing_pending:
+            return
+        _populate_maint_list(win)
+        win.status_label.setText(tr("cleanup.scan_cancelled"))
+
     def _on_failed(err: str) -> None:
+        _close_prog()
         win._end_busy("maint")
         win.maint_list.clearSpans()
         win.maint_list.setRowCount(0)
@@ -439,8 +496,10 @@ def scan_maintenance_cleanup(win: MainWindow, *, appids: set[int] | None = None)
         QMessageBox.critical(_dialog_parent(win), __app_name__, msg)
 
     worker = MaintScanWorker(win.paths)
+    prog_dlg.canceled.connect(worker.cancel)
     win._track_worker(worker)
     worker.found.connect(_on_found)
+    worker.cancelled.connect(_on_cancelled)
     worker.failed.connect(_on_failed)
     worker.start()
 
@@ -529,6 +588,31 @@ def _run_maint_delete(
     win._begin_busy("maint_write")
     win.status_label.setText(tr("cleanup.deleting", count=len(items)))
 
+    total_items = max(1, len(items))
+    prog_dlg = QProgressDialog(
+        tr("cleanup.deleting_progress", current=0, total=total_items),
+        tr("install.btn_cancel"),
+        0,
+        total_items,
+        _dialog_parent(win),
+    )
+    prog_dlg.setWindowTitle(__app_name__)
+    prog_dlg.setWindowModality(Qt.WindowModality.WindowModal)
+    prog_dlg.setAutoClose(False)
+    prog_dlg.setAutoReset(False)
+    prog_dlg.setMinimumDuration(0)
+    prog_dlg.setValue(0)
+    prog_dlg.show()
+
+    def _close_prog() -> None:
+        prog_dlg.close()
+        prog_dlg.deleteLater()
+
+    def _on_progress(cur: int, tot: int) -> None:
+        prog_dlg.setMaximum(max(1, tot))
+        prog_dlg.setValue(cur)
+        prog_dlg.setLabelText(tr("cleanup.deleting_progress", current=cur, total=tot))
+
     def _on_deleted(
         deleted: int,
         freed: int,
@@ -536,22 +620,32 @@ def _run_maint_delete(
         new_cands: list[CleanupCandidate],
         backup_zip_str: str,
     ) -> None:
+        _close_prog()
         win._end_busy("maint_write")
         if win._closing_pending:
             return
-        _apply_maint_scan_results(win, new_cands)
-        msg = tr("cleanup.deleted", deleted=deleted, size=format_size_bytes(freed))
+        _apply_maint_scan_results(win, new_cands, preserve_checked=True)
+        msg = (
+            tr("cleanup.delete_cancelled", deleted=deleted, size=format_size_bytes(freed))
+            if worker.was_cancelled
+            else tr("cleanup.deleted", deleted=deleted, size=format_size_bytes(freed))
+        )
         if backup_zip_str:
             msg += "\n" + tr("maint.backup_created_note", path=backup_zip_str)
         if errs:
             msg += tr("cleanup.delete_warnings", errs="\n".join(errs[:10]))
-        win.status_label.setText(msg.splitlines()[0])
+        summary_line = msg.splitlines()[0]
+        win.status_label.setText(summary_line)
+        if hasattr(win, "lbl_maint_result") and hasattr(win, "maint_result_bar"):
+            win.lbl_maint_result.setText(summary_line)
+            win.maint_result_bar.setVisible(True)
         if errs:
             QMessageBox.warning(_dialog_parent(win), __app_name__, msg)
         else:
             win.notify(msg, "success")
 
     def _on_failed(err: str) -> None:
+        _close_prog()
         win._end_busy("maint_write")
         if win._closing_pending:
             return
@@ -560,9 +654,15 @@ def _run_maint_delete(
         QMessageBox.critical(_dialog_parent(win), __app_name__, msg)
 
     worker = MaintDeleteWorker(
-        win.paths, items, allow_unverified_saves, backup_unverified
+        win.paths,
+        items,
+        allow_unverified_saves,
+        backup_unverified,
+        cached_candidates=list(win._maint_candidates),
     )
+    prog_dlg.canceled.connect(worker.cancel)
     win._track_worker(worker)
+    worker.progress.connect(_on_progress)
     worker.done.connect(_on_deleted)
     worker.failed.connect(_on_failed)
     worker.start()
