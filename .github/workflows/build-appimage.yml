@@ -190,7 +190,7 @@ jobs:
           enable-cache: false
 
       # Caches written from the default branch are readable by tag and manual runs.
-      - name: Cache ccache and Nuitka module cache
+      - name: Cache ccache (Nuitka and OpenSSL) and Nuitka module cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |

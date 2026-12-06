@@ -20,6 +20,8 @@ fi
 printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
 tar -xzf "$archive"
 cd "openssl-$version"
+# ccache (when present, as in CI) turns the ~2 min compile into seconds once its cache is warm.
+if command -v ccache >/dev/null 2>&1; then export CC="ccache ${CC:-gcc}"; fi
 perl Configure linux-x86_64 shared no-tests --prefix=/opt/home2play-openssl --openssldir=/etc/ssl --libdir=lib
 make -j "${HOME2PLAY_BUILD_JOBS:-$(nproc)}" build_sw
 make DESTDIR="$scratch/stage" install_sw
