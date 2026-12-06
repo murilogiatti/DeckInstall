@@ -2089,3 +2089,23 @@ def test_lan_sync_logs_lifecycle_pairing_and_sync_totals(
     for sas in seen_sas:
         assert sas not in joined
     assert srv.cert_fp not in joined
+
+
+def test_server_falls_back_to_a_free_port_when_the_default_is_taken(tmp_path: Path) -> None:
+    """Another program may hold the port (error 98): the sync window must still open."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen(1)
+        taken = busy.getsockname()[1]
+        with lan_sync.LanSyncServer(
+            tmp_path / "repo", "Host", bind_host="127.0.0.1", port=taken,
+            trusted_path=tmp_path / "trusted.json", discovery_port=None,
+        ) as srv:
+            assert srv.port not in (0, taken)
+            with socket.create_connection(("127.0.0.1", srv.port), timeout=2):
+                pass
+
+
+def test_default_port_is_outside_the_linux_ephemeral_range() -> None:
+    assert 1024 < lan_sync.DEFAULT_PORT < 32768
+    assert lan_sync.DISCOVERY_PORT == lan_sync.DEFAULT_PORT

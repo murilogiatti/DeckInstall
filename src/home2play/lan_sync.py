@@ -41,8 +41,10 @@ from .i18n import tr
 if TYPE_CHECKING:
     from .save_sync import SyncGameTarget
 
-DEFAULT_PORT = 47842
-DISCOVERY_PORT = 47842
+# Below Linux's ephemeral range (32768-60999 by default), so an outgoing connection of another
+# program never holds the port; if it is still taken, the server falls back to a free port.
+DEFAULT_PORT = 28842
+DISCOVERY_PORT = 28842
 _DISCOVERY_MAX_BYTES = 256
 # Receive a whole UDP datagram so oversize packets can be rejected on every platform.
 _DISCOVERY_RECV_BYTES = 65535
@@ -1799,11 +1801,20 @@ class LanSyncServer:
             _clean_revision_temps(self.repo_root)
             identity = _ensure_device_tls(self.trusted_path)
             self.cert_fp = identity[2]
-            httpd = _SyncHTTPServer(
-                (self._bind_host, self._requested_port),
-                self.repo_root, self.device_name, self.device_id, identity,
-                trusted_path=self.trusted_path, running_slugs=self.running_slugs,
-            )
+            def make(port: int) -> _SyncHTTPServer:
+                return _SyncHTTPServer(
+                    (self._bind_host, port),
+                    self.repo_root, self.device_name, self.device_id, identity,
+                    trusted_path=self.trusted_path, running_slugs=self.running_slugs,
+                )
+
+            try:
+                httpd = make(self._requested_port)
+            except OSError as exc:
+                if exc.errno != errno.EADDRINUSE or self._requested_port == 0:
+                    raise
+                logging.warning("LAN sync port %s is in use; using a free port instead", self._requested_port)
+                httpd = make(0)
             try:
                 threading.Thread(
                     target=httpd.serve_forever, kwargs={"poll_interval": 0.1},

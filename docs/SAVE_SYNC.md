@@ -26,9 +26,9 @@ Both devices must run the same version of home2play and be able to reach each ot
 
 **Step 2. On the Deck, click Enable pairing mode.** Pairing mode stays open for up to two minutes. Devices on the same local network find each other automatically. Automatic discovery also works for online peers on Tailscale when both devices have the `tailscale` command installed.
 
-**Step 3. On the PC, select the Deck under Devices in pairing mode and click Pair device.** The list refreshes automatically while idle. If the Deck does not appear, enter one of the addresses shown on the Deck or its hostname. If you omit the port, home2play uses TCP port `47842`.
+**Step 3. On the PC, select the Deck under Devices in pairing mode and click Pair device.** The list refreshes automatically while idle. If the Deck does not appear, enter one of the addresses shown on the Deck or its hostname. If you omit the port, home2play uses TCP port `28842`.
 
-If you use a firewall, allow incoming UDP port `47842` for discovery and TCP port `47842` for pairing and sync.
+If you use a firewall, allow incoming UDP port `28842` for discovery and TCP port `28842` for pairing and sync.
 
 **Step 4. Compare the six digits on both screens.** The Deck also shows the source IP of the request. If the digits match, click **The codes match** on both devices. If they differ, click **Cancel** on both. After both confirmations, each device appears in the other’s **Saved devices** list. Pairings from older releases need to be made again.
 
