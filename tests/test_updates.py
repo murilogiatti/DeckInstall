@@ -13,14 +13,14 @@ import requests
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QCheckBox
 
-from deckinstall import runtime_manager as rm
-from deckinstall import ui, ui_updates, updates
+from home2play import runtime_manager as rm
+from home2play import ui, ui_flow_install, ui_updates, updates
 
 
 def _app_info(**kw: object) -> SimpleNamespace:
     base = dict(
         current_version="0.27.1", latest_version="0.28.0", has_update=True, can_self_update=True,
-        cannot_update_reason="", html_url="https://github.com/murilogiatti/DeckInstall/releases/tag/v0.28.0",
+        cannot_update_reason="", html_url="https://github.com/murilogiatti/home2play/releases/tag/v0.28.0",
     )
     base.update(kw)
     return SimpleNamespace(**base)
@@ -185,7 +185,7 @@ def _window(app: QApplication, tmp: str) -> ui.MainWindow:
         mock.patch.object(ui, "find_steam_root", return_value=None),
         mock.patch.object(ui, "list_standalone_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
     ):
         return ui.MainWindow(app)
 
@@ -208,7 +208,7 @@ def test_card_rows_badge_and_banner_follow_the_check(monkeypatch: pytest.MonkeyP
             assert win.btn_update_runtimes.isEnabled() and win.btn_update_runtimes.text().endswith("(2)")
             boxes = {c: w for c, w in win._update_checks.items() if isinstance(w, QCheckBox)}
             assert boxes["app"].isChecked() and not boxes["umu_proton"].isEnabled()
-            assert not win.message_bar.isHidden() and "DeckInstall" in win.message_bar.text()
+            assert not win.message_bar.isHidden() and "home2play" in win.message_bar.text()
             assert not win.btn_updates_check.isEnabled()  # a minute before asking GitHub again
             boxes["app"].setChecked(False)
             boxes["umu"].setChecked(False)
@@ -243,7 +243,7 @@ class _FakeWorker:
 
 
 def test_app_check_uses_the_cached_release_when_github_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
-    body = {"tag_name": "v99.0.0", "assets": [], "html_url": "https://github.com/murilogiatti/DeckInstall/releases"}
+    body = {"tag_name": "v99.0.0", "assets": [], "html_url": "https://github.com/murilogiatti/home2play/releases"}
     monkeypatch.setattr(rm, "_read_github_cache", lambda url: {"etag": "x", "body": body})
     monkeypatch.setattr(rm.time, "sleep", lambda _s: None)
 

@@ -7,8 +7,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from deckinstall import gameinfo
-from deckinstall.gameinfo import detect_game_tech
+from home2play import gameinfo
+from home2play.gameinfo import detect_game_tech
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
 
@@ -219,7 +219,7 @@ def test_old_unity_maindata(tmp_path: Path) -> None:
 
 def test_breadth_first_walk_reaches_binaries(tmp_path: Path, monkeypatch) -> None:
     """A huge content folder must not hide Engine/ and Binaries/ from the walk."""
-    import deckinstall.gameinfo as gi
+    import home2play.gameinfo as gi
 
     monkeypatch.setattr(gi, "_MAX_ENTRIES", 50)
     content = tmp_path / "AAContent" / "deep"
@@ -235,7 +235,7 @@ def test_breadth_first_walk_reaches_binaries(tmp_path: Path, monkeypatch) -> Non
 
 
 def test_container_folder_is_not_walked(tmp_path: Path) -> None:
-    from deckinstall.gameinfo import safe_scan_root
+    from home2play.gameinfo import safe_scan_root
 
     games = Path.home() / "Games"
     exe = games / "A" / "a.exe"
@@ -284,3 +284,43 @@ def test_gameinfo_cache_key_includes_root_and_detects_utf16_dlls(tmp_path: Path)
     gfx2, eng2 = gameinfo.detect_game_tech(exe, root_a)
     assert eng2.startswith("Unity")
     assert (gfx1, eng1) != (gfx2, eng2)
+
+
+def _fresh_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gameinfo, "_cache", {})
+    monkeypatch.setattr(gameinfo, "_disk_state", {"path": None, "dirty": False})
+
+
+def test_tech_results_survive_a_restart_through_the_disk_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    game = tmp_path / "Game"
+    (game / "G_Data").mkdir(parents=True)
+    (game / "G.exe").write_bytes(PE)
+    (game / "UnityPlayer.dll").write_bytes(b"x")
+    (game / "d3d11.dll").write_bytes(b"x")
+    _fresh_memory(monkeypatch)
+    first = detect_game_tech(game / "G.exe", game)
+    gameinfo.save_tech_cache()
+    assert gameinfo._disk_cache_path().is_file()
+
+    _fresh_memory(monkeypatch)  # a new start: nothing in memory
+    monkeypatch.setattr(gameinfo, "_detect_game_tech", Mock(side_effect=AssertionError("files read again")))
+    assert detect_game_tech(game / "G.exe", game) == first
+
+    (game / "G.exe").write_bytes(PE + b"\x00")  # the exe changed: detect again
+    _fresh_memory(monkeypatch)
+    monkeypatch.setattr(gameinfo, "_detect_game_tech", Mock(return_value=(("Vulkan", "Other"), False)))
+    assert detect_game_tech(game / "G.exe", game) == ("Vulkan", "Other")
+
+
+def test_tech_cache_from_another_app_version_is_ignored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    exe = tmp_path / "x.exe"
+    exe.write_bytes(PE)
+    _fresh_memory(monkeypatch)
+    detect_game_tech(exe, None)
+    gameinfo.save_tech_cache()
+    _fresh_memory(monkeypatch)
+    monkeypatch.setattr(gameinfo, "_disk_cache_stamp", lambda: "1:999.0.0")
+    detector = Mock(return_value=(("-", "Other"), False))
+    monkeypatch.setattr(gameinfo, "_detect_game_tech", detector)
+    detect_game_tech(exe, None)
+    assert detector.called

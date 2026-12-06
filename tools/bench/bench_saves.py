@@ -76,7 +76,7 @@ if phase == "make":
         (sub / f"chunk{j}.dat").write_bytes((f"slot {j} ".encode() * (per // 8 + 1))[:per])
     out["files"] = tree_digest(d)[1:]
 elif phase == "push":
-    from deckinstall import save_sync
+    from home2play import save_sync
 
     folder.mkdir(parents=True, exist_ok=True)
     try:
@@ -86,7 +86,7 @@ elif phase == "push":
     except Exception as exc:
         out["result"] = f"{type(exc).__name__}: {str(exc)[:160]}"
 elif phase == "pull":
-    from deckinstall import save_sync
+    from home2play import save_sync
 
     try:
         n, _snap = save_sync.pull_game_saves(GAME, prefix_b, folder)
@@ -96,22 +96,23 @@ elif phase == "pull":
     except Exception as exc:
         out["result"] = f"{type(exc).__name__}: {str(exc)[:160]}"
 elif phase == "lan":
-    from deckinstall import lan_sync
+    from home2play import lan_sync
 
     dest = case / "lan_dest"
     dest.mkdir(parents=True, exist_ok=True)
     t_srv, t_cli = case / "t_srv.json", case / "t_cli.json"
     for p in (t_srv, t_cli):
         p.unlink(missing_ok=True)
-    with lan_sync.LanSyncServer(folder, "PC", bind_host="127.0.0.1", broadcast=False, trusted_path=t_srv) as srv:
+    with lan_sync.LanSyncServer(folder, "PC", bind_host="127.0.0.1", port=0, trusted_path=t_srv) as srv:
 
         def confirm(_device: str, sas: str) -> bool:
             a = srv.activity
             return sas == a.pending_sas and srv.confirm_pairing(a.pending_pair_id, True)
 
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
+        srv.open_pairing()
         try:
-            res = lan_sync.sync_with_peer(peer, srv.formatted_code, dest, trusted_path=t_cli, confirm_sas=confirm)
+            peer_id = lan_sync.pair_with_peer(f"127.0.0.1:{srv.port}", confirm, trusted_path=t_cli)
+            res = lan_sync.sync_with_peer(peer_id, dest, trusted_path=t_cli)
             out["result"] = "ok"
             out["pulled"] = res.pulled
             out["failures"] = [list(f) for f in getattr(res, "failures", ())]

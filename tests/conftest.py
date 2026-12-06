@@ -15,7 +15,7 @@ SRC = Path(__file__).resolve().parent.parent / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from deckinstall import (  # noqa: E402
+from home2play import (  # noqa: E402
     external_actions,
     hardware,
     i18n,
@@ -24,11 +24,9 @@ from deckinstall import (  # noqa: E402
     play_monitor,
     runtime_manager,
     save_sources,
-    save_sync,
     scanner,
     standalone,
     steam_paths,
-    steam_vdf,
     system_changes,
     ui_cards,
     ui_hardware,
@@ -86,11 +84,8 @@ def _isolated_libraries(tmp_path_factory: pytest.TempPathFactory, monkeypatch: p
     monkeypatch.setattr(save_sources, "default_home", lambda: base / "home")
     # Never read or write the real saved Steam edit queue.
     monkeypatch.setattr(vdf_queue, "default_queue_file", lambda: base / "data" / "vdf_queue.json")
-    monkeypatch.setattr(save_sync, "DEFAULT_SNAPSHOTS_DIR", base / "home" / "Games" / "saves" / "snapshots")
-    monkeypatch.setattr(save_sync, "DEFAULT_SYNC_DIR", base / "home" / "Games" / "saves" / "sync")
-    monkeypatch.setattr(steam_vdf, "DEFAULT_SAVES_DIR", base / "home" / "Games" / "saves")
     monkeypatch.setattr(external_actions, "_PRESETS_FALLBACK_FILE", base / "data" / "launch_presets.json")
-    # Cleanup scans default to Path.home() (~/Games/saves/backups etc.): use the empty test home.
+    # Cleanup scans default to Path.home() (~/home2play/saves/backups etc.): use the empty test home.
     monkeypatch.setenv("HOME", str(base / "home"))
     runtime_dir = base / "runtime-session"
     runtime_dir.mkdir(mode=0o700)
@@ -104,8 +99,8 @@ def _isolated_libraries(tmp_path_factory: pytest.TempPathFactory, monkeypatch: p
         monkeypatch.setenv(variable, str(base / "home" / relative))
     monkeypatch.delenv("STEAM_EXTRA_COMPAT_TOOLS_PATHS", raising=False)
     # A window open for more than a few seconds must not ask GitHub for updates by itself.
-    monkeypatch.setenv("DECKINSTALL_NO_UPDATE_CHECK", "1")
-    monkeypatch.setenv("DECKINSTALL_NO_WELCOME", "1")
+    monkeypatch.setenv("HOME2PLAY_NO_UPDATE_CHECK", "1")
+    monkeypatch.setenv("HOME2PLAY_NO_WELCOME", "1")
     monkeypatch.setenv("XDG_DATA_DIRS", str(base / "system-data"))
     monkeypatch.setenv("XDG_CONFIG_DIRS", str(base / "system-config"))
     for variable in (

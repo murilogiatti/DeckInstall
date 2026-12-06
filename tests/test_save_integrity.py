@@ -10,8 +10,8 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from deckinstall import save_sync, steam_vdf
-from deckinstall.steam_paths import SteamPaths
+from home2play import save_sync, sdcard_compat
+from home2play.steam_paths import SteamPaths
 
 
 def _steam_paths(root: Path) -> SteamPaths:
@@ -49,7 +49,7 @@ class SaveIntegrityTests(unittest.TestCase):
             source = paths.compatdata_dir / "42"
             (source / "pfx" / "drive_c").mkdir(parents=True)
             with self.assertRaisesRegex(ValueError, "inside the source"):
-                steam_vdf.migrate_compatdata_to_microsd(paths, 42, source / "nested", verify_mounted=False)
+                sdcard_compat.migrate_compatdata_to_microsd(paths, 42, source / "nested", verify_mounted=False)
             self.assertFalse((source / "nested").exists())
             self.assertFalse(source.is_symlink())
 
@@ -64,7 +64,7 @@ class SaveIntegrityTests(unittest.TestCase):
             link = paths.compatdata_dir / "42"
             link.symlink_to(unrelated)
             with self.assertRaisesRegex(ValueError, "not a migrated game prefix"):
-                steam_vdf.restore_compatdata_from_microsd(paths, 42)
+                sdcard_compat.restore_compatdata_from_microsd(paths, 42)
             self.assertTrue(link.is_symlink())
             self.assertEqual(marker.read_bytes(), b"keep-me")
 
@@ -87,21 +87,21 @@ class SaveIntegrityTests(unittest.TestCase):
                 return result
 
             target_root = root / "microsd" / "compatdata"
-            with mock.patch.object(steam_vdf.shutil, "copytree", side_effect=corrupt_copy):
+            with mock.patch.object(sdcard_compat.shutil, "copytree", side_effect=corrupt_copy):
                 with self.assertRaisesRegex(RuntimeError, "verification failed"):
-                    steam_vdf.migrate_compatdata_to_microsd(paths, 42, target_root, verify_mounted=False)
+                    sdcard_compat.migrate_compatdata_to_microsd(paths, 42, target_root, verify_mounted=False)
             self.assertEqual(save.read_bytes(), b"good")
             self.assertFalse(source.is_symlink())
             self.assertFalse((target_root / "42").exists())
 
-            target = steam_vdf.migrate_compatdata_to_microsd(paths, 42, target_root, verify_mounted=False)
+            target = sdcard_compat.migrate_compatdata_to_microsd(paths, 42, target_root, verify_mounted=False)
             self.assertTrue(source.is_symlink())
-            with mock.patch.object(steam_vdf.shutil, "copytree", side_effect=corrupt_copy):
+            with mock.patch.object(sdcard_compat.shutil, "copytree", side_effect=corrupt_copy):
                 with self.assertRaisesRegex(RuntimeError, "verification failed"):
-                    steam_vdf.restore_compatdata_from_microsd(paths, 42)
+                    sdcard_compat.restore_compatdata_from_microsd(paths, 42)
             self.assertTrue(source.is_symlink())
             self.assertEqual((target / save_rel).read_bytes(), b"good")
-            steam_vdf.restore_compatdata_from_microsd(paths, 42)
+            sdcard_compat.restore_compatdata_from_microsd(paths, 42)
             self.assertFalse(source.is_symlink())
             self.assertEqual(save.read_bytes(), b"good")
             self.assertTrue((source / "pfx" / "drive_c" / "link").is_symlink())

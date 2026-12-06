@@ -6,9 +6,12 @@ import hashlib
 import http.client
 import io
 import json
+import logging
 import os
 import re
-import secrets
+import socket
+import ssl
+import subprocess
 import threading
 import time
 import tracemalloc
@@ -18,13 +21,13 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from queue import Queue
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock, call
 
 import pytest
 
-from deckinstall import lan_sync, play_monitor, save_sync
-from deckinstall.i18n import tr
-from deckinstall.ui_dialogs import lan_sync_dialog, save_sync_dialog
+from home2play import lan_sync, play_monitor, save_sync
+from home2play.i18n import tr
+from home2play.ui_dialogs import lan_sync_dialog, save_sync_dialog
 
 
 def _make_rev(repo_root: Path, game: str, rev_id: str, payload: bytes) -> Path:
@@ -49,27 +52,553 @@ def _confirm_codes(srv: lan_sync.LanSyncServer) -> Callable[[str, str], bool]:
     return confirm
 
 
-def _token_credentials(srv: lan_sync.LanSyncServer, client_path: Path) -> tuple[str, bytes]:
-    token = lan_sync.list_trusted_peers(client_path)[srv.device_id]["token"]
-    return lan_sync.get_self_device_id(client_path), bytes.fromhex(token)
+def _address(server: lan_sync.LanSyncServer) -> str:
+    return f"127.0.0.1:{server.port}"
 
 
-def _pair_request(
-    srv: lan_sync.LanSyncServer, action: str, payload: object
-) -> tuple[int, bytes]:
+def _pair(server: lan_sync.LanSyncServer, client_state: Path, *, local_port: int = lan_sync.DEFAULT_PORT) -> str:
+    server.open_pairing()
+    return lan_sync.pair_with_peer(
+        _address(server), _confirm_codes(server), trusted_path=client_state, local_port=local_port,
+    )
+
+
+def _credentials(client_path: Path) -> tuple[str, ssl.SSLContext]:
+    return lan_sync.get_self_device_id(client_path), lan_sync._client_ssl_context(
+        lan_sync._ensure_device_tls(client_path),
+    )
+
+
+def _offer(client_state: Path, nonce: bytes) -> dict[str, str | int]:
+    cert, _, fingerprint = lan_sync._ensure_device_tls(client_state)
+    return {
+        "device_id": lan_sync.get_self_device_id(client_state),
+        "device": "Client",
+        "cert": cert.read_text(),
+        "cert_fp": fingerprint,
+        "port": lan_sync.DEFAULT_PORT,
+        "commitment": hashlib.sha256(nonce).hexdigest(),
+    }
+
+
+def _post_pair(
+    server: lan_sync.LanSyncServer, payload: dict[str, object], context: ssl.SSLContext | None = None,
+) -> tuple[int, dict[str, object]]:
     status, body, *_ = lan_sync._https_request(
-        "127.0.0.1", srv.port, "POST", f"/pair/{action}", key=srv.key,
-        expected_fp=srv.cert_fp, body=json.dumps(payload).encode(),
+        "127.0.0.1", server.port, "POST", "/pair", context=context,
+        expected_fp=server.cert_fp, body=json.dumps(payload).encode(),
     )
-    return status, body
+    return status, json.loads(body)
 
 
-def _start_pair(srv: lan_sync.LanSyncServer, client_fp: str = "a" * 64) -> dict[str, str]:
-    status, body = _pair_request(
-        srv, "start", {"device_id": "b" * 32, "device": "Cliente", "cert_fp": client_fp}
+def _discovery_query(**overrides: object) -> bytes:
+    fields = {"proto": lan_sync.PROTO_VERSION, "type": "discover", "nonce": "a" * 32, **overrides}
+    return json.dumps(fields).encode().ljust(256)
+
+
+def test_discovery_reply_requires_open_pairing_lan_source_and_padding() -> None:
+    httpd = Mock(
+        stopped=False, pairing_until=time.monotonic() + 10, device_name="🎮" * 64,
+        device_id="a" * 64, server_address=("0.0.0.0", 65535), lock=threading.Lock(),
     )
-    assert status == 200
-    return json.loads(body)
+    query = _discovery_query()
+    assert lan_sync._discovery_reply(query, "8.8.8.8", httpd) is None
+    assert lan_sync._discovery_reply(query.rstrip(), "127.0.0.1", httpd) is None
+    reply = lan_sync._discovery_reply(query, "100.64.1.2", httpd)
+    assert reply is not None and len(reply) <= len(query)
+    assert 1 <= len(json.loads(reply)["device"]) <= 64
+    httpd.device_name = " " * 64 + "Deck"
+    reply = lan_sync._discovery_reply(query, "127.0.0.1", httpd)
+    assert reply is not None and json.loads(reply)["device"] == "home2play"
+    httpd.pairing_until = time.monotonic() - 1
+    assert lan_sync._discovery_reply(query, "127.0.0.1", httpd) is None
+
+
+def test_discovery_validates_and_sends_outside_http_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    lock = threading.Lock()
+    httpd = Mock(
+        stopped=False, pairing_until=time.monotonic() + 10, device_name="Deck",
+        device_id="a" * 32, server_address=("127.0.0.1", 1234), lock=MagicMock(),
+    )
+    httpd.lock.__enter__.side_effect = lock.acquire
+    httpd.lock.__exit__.side_effect = lambda *_: lock.release()
+    udp = MagicMock()
+    origin = ("127.0.0.1", 4567)
+    query = _discovery_query()
+    udp.recvfrom.side_effect = [
+        (query + b" ", origin), (query, ("8.8.8.8", 4567)), (b"{", origin),
+        (_discovery_query(nonce="bad"), origin), (query, origin), OSError(),
+    ]
+
+    def outside_lock(fn: Callable) -> Callable:
+        def checked(*args: object):
+            assert not lock.locked()
+            return fn(*args)
+
+        return Mock(side_effect=checked)
+
+    for name in ("_discovery_source_allowed", "_discovery_json", "_pair_field", "_discovery_packet"):
+        monkeypatch.setattr(lan_sync, name, outside_lock(getattr(lan_sync, name)))
+    udp.sendto.side_effect = outside_lock(lambda *_: None)
+    lan_sync._serve_discovery(udp, httpd, threading.Event())
+    httpd.lock.__enter__.assert_called_once()
+    udp.sendto.assert_called_once()
+    assert udp.sendto.call_args.args[1] == origin
+
+
+def test_discovery_limits_parsing_after_invalid_packet_flood(monkeypatch: pytest.MonkeyPatch) -> None:
+    udp = MagicMock()
+    query = _discovery_query()
+    origin = ("127.0.0.1", 4567)
+    packets = iter([(10.0, b"{"), (10.1, b"["), (10.2, query + b" "), (10.3, query), (11.3, query)])
+    clock = Mock(return_value=10.0)
+
+    def receive(_size: int) -> tuple[bytes, tuple[str, int]]:
+        try:
+            now, packet = next(packets)
+        except StopIteration:
+            raise OSError from None
+        clock.return_value = now
+        return packet, origin
+
+    udp.recvfrom.side_effect = receive
+    monkeypatch.setattr(lan_sync, "time", Mock(monotonic=clock))
+    monkeypatch.setattr(lan_sync, "_DISCOVERY_QUERIES_PER_SECOND", 3)
+    parse = Mock(wraps=lan_sync._discovery_json)
+    monkeypatch.setattr(lan_sync, "_discovery_json", parse)
+    httpd = Mock(
+        stopped=False, pairing_until=20.0, device_name="Deck",
+        device_id="a" * 32, server_address=("127.0.0.1", 1234), lock=threading.Lock(),
+    )
+    lan_sync._serve_discovery(udp, httpd, threading.Event())
+    assert parse.call_args_list == [call(b"{"), call(b"["), call(query)]
+    udp.sendto.assert_called_once()
+
+
+@pytest.mark.parametrize("udp_start_fails", [False, True])
+def test_discovery_bind_is_exclusive_and_repeated_start_reuses_listener(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, udp_start_fails: bool,
+) -> None:
+    httpd = Mock(server_address=("127.0.0.1", 1234), lock=threading.Lock())
+    tcp = Mock(return_value=httpd)
+    udp = Mock()
+    udp.getsockname.return_value = ("127.0.0.1", 5678)
+    udp_socket = Mock(return_value=udp)
+    tcp_thread, udp_thread = Mock(), Mock()
+    if udp_start_fails:
+        udp_thread.start.side_effect = RuntimeError("Unable to start worker")
+    thread = Mock(side_effect=[tcp_thread, udp_thread])
+    server = lan_sync.LanSyncServer(
+        tmp_path / "repo", bind_host="127.0.0.1", discovery_port=0, trusted_path=tmp_path / "host.json",
+    )
+    monkeypatch.setattr(lan_sync, "_SyncHTTPServer", tcp)
+    monkeypatch.setattr(lan_sync, "_ensure_device_tls", lambda _: (Path(), Path(), "fp"))
+    monkeypatch.setattr(lan_sync.socket, "socket", udp_socket)
+    monkeypatch.setattr(lan_sync, "threading", Mock(wraps=threading, Thread=thread))
+
+    with server:
+        server.start()
+        assert server.discovery_port == (None if udp_start_fails else 5678)
+        tcp.assert_called_once()
+        udp_socket.assert_called_once()
+        udp.bind.assert_called_once_with(("127.0.0.1", 0))
+        udp.setsockopt.assert_not_called()
+        tcp_thread.start.assert_called_once()
+        udp_thread.start.assert_called_once()
+    httpd.shutdown.assert_called_once()
+    httpd.server_close.assert_called_once()
+    if udp_start_fails:
+        udp.close.assert_called_once()
+        udp_thread.join.assert_not_called()
+    else:
+        udp_thread.join.assert_called_once()
+    assert server.discovery_port is None
+
+
+def test_discover_and_pair_with_open_device(tmp_path: Path) -> None:
+    client = tmp_path / "client.json"
+    host = tmp_path / "host.json"
+    with lan_sync.LanSyncServer(
+        tmp_path / "repo", "Steam Deck", bind_host="127.0.0.1", discovery_port=0, trusted_path=host,
+    ) as server:
+        udp_port = server.discovery_port
+        assert udp_port
+
+        def search() -> list[lan_sync.DiscoveredPeer]:
+            return lan_sync.discover_peers(0.3, targets=["127.0.0.1"], port=udp_port, trusted_path=client)
+
+        assert search() == []
+        server.open_pairing()
+        expected = lan_sync.DiscoveredPeer("Steam Deck", server.device_id, "127.0.0.1", server.port)
+        found = search()
+        assert found == [expected]
+        assert not lan_sync.list_trusted_peers(client)
+        address = lan_sync.format_address(found[0].host, found[0].port)
+        assert lan_sync.pair_with_peer(address, _confirm_codes(server), trusted_path=client) == expected.device_id
+        assert lan_sync.list_trusted_peers(client)[expected.device_id]["address"] == address
+        server.close_pairing()
+        assert search() == []
+    assert server.discovery_port is None
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+        udp.bind(("0.0.0.0", udp_port))
+
+
+def test_discovery_ignores_invalid_queries_and_limits_replies(tmp_path: Path) -> None:
+    with (
+        lan_sync.LanSyncServer(
+            tmp_path / "repo", "🎮" * 64, bind_host="127.0.0.1", discovery_port=0,
+            trusted_path=tmp_path / "host.json",
+        ) as server,
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp,
+    ):
+        assert server.discovery_port
+        addr = ("127.0.0.1", server.discovery_port)
+        server.open_pairing()
+        query = _discovery_query()
+
+        invalid = [
+            b"{", query + b" ", _discovery_query(nonce="!" * 32), _discovery_query(proto="wrong"),
+            _discovery_query(type="here"), _discovery_query(extra=True), query.rstrip(),
+            b'{"nonce":"bad",' + query.rstrip()[1:],
+        ]
+        for data in invalid:
+            udp.sendto(data, addr)
+        udp.settimeout(0.15)
+        with pytest.raises(socket.timeout):
+            udp.recvfrom(65535)
+
+        udp.sendto(query, addr)
+        udp.sendto(query, addr)
+        udp.settimeout(1)
+        reply, _ = udp.recvfrom(65535)
+        assert len(reply) <= len(query)
+        assert json.loads(reply)["device"].startswith("🎮")
+        assert json.loads(reply)["nonce"] == "a" * 32
+        udp.settimeout(0.15)
+        with pytest.raises(socket.timeout):
+            udp.recvfrom(65535)
+
+
+def _ip_interface(name: str, ip: str, prefix: int, *flags: str, **address: str) -> dict[str, object]:
+    return {
+        "ifname": name,
+        "flags": list(flags),
+        "addr_info": [{"family": "inet", "local": ip, "prefixlen": prefix, **address}],
+    }
+
+
+def test_network_interfaces_use_live_link_flags_and_prefixes(monkeypatch: pytest.MonkeyPatch) -> None:
+    initial = [
+        _ip_interface("mesh", "100.70.1.2", 32, "UP", "LOWER_UP", "POINTOPOINT"),
+        _ip_interface("wired", "172.20.4.5", 16, "UP", "LOWER_UP", "BROADCAST"),
+        _ip_interface("radio", "192.168.5.10", 24, "UP", "LOWER_UP", "BROADCAST", broadcast="192.168.5.250"),
+        _ip_interface("short31", "192.168.7.10", 31, "UP", "LOWER_UP", "BROADCAST", broadcast="192.168.7.11"),
+        _ip_interface("short32", "192.168.7.12", 32, "UP", "LOWER_UP", "BROADCAST"),
+        _ip_interface("carrier-lost", "10.1.0.1", 24, "UP", "BROADCAST"),
+        _ip_interface("disabled", "10.2.0.1", 24, "LOWER_UP", "BROADCAST"),
+        _ip_interface("local", "127.0.0.1", 8, "UP", "LOWER_UP", "LOOPBACK"),
+    ]
+    changed = [_ip_interface("other", "192.168.6.18", 25, "UP", "LOWER_UP", "BROADCAST")]
+    capture = Mock(side_effect=map(json.dumps, [initial, initial, changed, []]))
+    monkeypatch.setattr(lan_sync.subprocess, "check_output", capture)
+    assert lan_sync.list_network_interfaces() == [
+        lan_sync.NetworkInterface("wired", "172.20.4.5", 16, "172.20.255.255", False),
+        lan_sync.NetworkInterface("radio", "192.168.5.10", 24, "192.168.5.250", False),
+        lan_sync.NetworkInterface("mesh", "100.70.1.2", 32, None, True),
+        lan_sync.NetworkInterface("short31", "192.168.7.10", 31, None, True),
+        lan_sync.NetworkInterface("short32", "192.168.7.12", 32, None, True),
+    ]
+    assert lan_sync.get_local_ips() == ["172.20.4.5", "192.168.5.10", "100.70.1.2", "192.168.7.10", "192.168.7.12"]
+    assert lan_sync.get_local_ips() == ["192.168.6.18"]
+    assert lan_sync.get_local_ips() == []
+    assert [entry.args[0] for entry in capture.call_args_list] == [["ip", "-j", "-4", "addr", "show", "up"]] * 4
+
+
+def test_network_interfaces_text_fallback_checks_carrier_and_uses_reported_prefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    capture = Mock(side_effect=[
+        "invalid JSON",
+        "4: cable inet 10.24.1.5/20 scope global cable\n"
+        "7: tunnel inet 100.70.1.2 peer 100.70.1.3/30 scope global tunnel\n"
+        "8: disconnected inet 10.25.1.5/20 scope global disconnected\n",
+        "4: cable: <BROADCAST,UP,LOWER_UP> mtu 1500\n"
+        "7: tunnel: <POINTOPOINT,UP,LOWER_UP> mtu 1280\n"
+        "8: disconnected: <BROADCAST,UP,NO-CARRIER> mtu 1500\n",
+    ])
+    monkeypatch.setattr(lan_sync.subprocess, "check_output", capture)
+    assert lan_sync.list_network_interfaces() == [
+        lan_sync.NetworkInterface("cable", "10.24.1.5", 20, "10.24.15.255", False),
+        lan_sync.NetworkInterface("tunnel", "100.70.1.2", 30, None, True),
+    ]
+    assert [entry.args[0] for entry in capture.call_args_list] == [
+        ["ip", "-j", "-4", "addr", "show", "up"],
+        ["ip", "-4", "-o", "addr", "show"],
+        ["ip", "-o", "link", "show", "up"],
+    ]
+
+
+def test_network_interfaces_hostname_fallback_has_no_broadcast(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lan_sync.subprocess, "check_output", Mock(side_effect=FileNotFoundError))
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_: [
+        (socket.AF_INET, socket.SOCK_DGRAM, 0, "", (ip, 0))
+        for ip in ("127.2.3.4", "10.3.4.5", "10.3.4.5")
+    ])
+    assert lan_sync.list_network_interfaces() == [lan_sync.NetworkInterface(None, "10.3.4.5", None, None, False)]
+
+
+@pytest.mark.parametrize("tailscale", ["absent", "timeout", "error", "bad-json"])
+def test_discovery_rechecks_networks_when_tailscale_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch, tailscale: str,
+) -> None:
+    udp = MagicMock()
+    udp.__enter__.return_value = udp
+    monkeypatch.setattr(lan_sync.socket, "socket", Mock(return_value=udp))
+    which = Mock(return_value=None if tailscale == "absent" else "/mock/tailscale")
+    monkeypatch.setattr(lan_sync.shutil, "which", which)
+
+    def output(args: list[str], **kwargs: object) -> str:
+        if args[0] == "ip":
+            return next(networks)
+        assert args == ["/mock/tailscale", "status", "--json"]
+        assert kwargs["timeout"] == 2
+        if tailscale == "timeout":
+            raise subprocess.TimeoutExpired(args, 2)
+        if tailscale == "error":
+            raise subprocess.CalledProcessError(1, args)
+        assert tailscale == "bad-json"
+        return "invalid JSON"
+
+    networks = iter(json.dumps([_ip_interface("radio", ip, 16, "UP", "LOWER_UP", "BROADCAST")])
+                    for ip in ("172.20.1.2", "172.21.1.2"))
+    monkeypatch.setattr(lan_sync.subprocess, "check_output", output)
+    udp.recvfrom.side_effect = TimeoutError
+    assert lan_sync.discover_peers() == lan_sync.discover_peers() == []
+    assert [entry.args[1][0] for entry in udp.sendto.call_args_list] == [
+        "255.255.255.255", "172.20.255.255", "255.255.255.255", "172.21.255.255",
+    ]
+    assert which.call_args_list == [call("tailscale"), call("tailscale")]
+
+
+def test_discover_uses_source_host_and_rejects_forged_fields(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = tmp_path / "client.json"
+    own_id = lan_sync.get_self_device_id(client)
+    remote_id = "b" * 32
+    udp = MagicMock()
+    udp.__enter__.return_value = udp
+    monkeypatch.setattr(lan_sync.socket, "socket", Mock(return_value=udp))
+    monkeypatch.setattr(lan_sync.shutil, "which", Mock(return_value="/mock/tailscale"))
+    interfaces = [
+        _ip_interface("radio", "192.168.1.2", 24, "UP", "LOWER_UP", "BROADCAST"),
+        _ip_interface("wired", "172.20.1.3", 16, "UP", "LOWER_UP", "BROADCAST"),
+        _ip_interface("mesh", "100.70.1.2", 24, "UP", "LOWER_UP", "POINTOPOINT"),
+    ]
+    status = {
+        "Self": {"ID": "local", "TailscaleIPs": ["100.70.1.2"]},
+        "Peer": {
+            "local-by-id": {"ID": "local", "TailscaleIPs": ["100.70.1.3"], "Online": True},
+            "local-by-ip": {"TailscaleIPs": ["100.70.1.2"], "Online": True},
+            "offline": {"TailscaleIPs": ["100.70.1.4"], "Online": False},
+            "ipv6-only": {"TailscaleIPs": ["fd7a::5"], "Online": True},
+            "online": {"TailscaleIPs": ["fd7a::6", "100.70.1.6", "100.70.1.7"], "Online": True},
+        },
+    }
+    capture = Mock(side_effect=map(json.dumps, [interfaces, status]))
+    monkeypatch.setattr(lan_sync.subprocess, "check_output", capture)
+
+    def reply(query: bytes, _target: tuple[str, int]) -> None:
+        request = json.loads(query)
+        assert request == {"proto": lan_sync.PROTO_VERSION, "type": "discover", "nonce": request["nonce"]}
+        assert re.fullmatch(r"[a-f0-9]{32}", request["nonce"]) and len(query) == 256
+        wrong_nonce = ("1" if request["nonce"][0] == "0" else "0") + request["nonce"][1:]
+        msg = {
+            "proto": lan_sync.PROTO_VERSION, "type": "here", "nonce": request["nonce"],
+            "device": "Deck", "device_id": remote_id, "port": 1234, "host": "192.168.7.8",
+        }
+        udp.recvfrom.side_effect = [
+            (json.dumps({**msg, **override}).encode(), ("192.168.1.5", 5678))
+            for override in (
+                {"nonce": wrong_nonce}, {"device_id": own_id}, {"device_id": "bad"}, {"type": "discover"},
+                {"proto": "wrong"}, {"port": True}, {"port": 0}, {"port": 65536}, {"device": ""},
+                {"device": "x" * 65}, {"device": "Deck\n"}, {}, {"device": "Duplicate", "port": 5555},
+            )
+        ] + [TimeoutError()]
+
+    udp.sendto.side_effect = reply
+    assert lan_sync.discover_peers(trusted_path=client) == [
+        lan_sync.DiscoveredPeer("Deck", remote_id, "192.168.1.5", 1234),
+    ]
+    udp.setsockopt.assert_called_once_with(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    query = udp.sendto.call_args.args[0]
+    assert udp.sendto.call_args_list == [
+        call(query, (host, lan_sync.DISCOVERY_PORT))
+        for host in ("255.255.255.255", "192.168.1.255", "172.20.255.255", "100.70.1.6")
+    ]
+    assert capture.call_args.args[0] == ["/mock/tailscale", "status", "--json"]
+
+
+def test_tailscale_discovery_limits_online_targets(monkeypatch: pytest.MonkeyPatch) -> None:
+    status = {"Peer": {
+        str(index): {"TailscaleIPs": [f"100.70.1.{index}"], "Online": True}
+        for index in range(1, 80)
+    }}
+    monkeypatch.setattr(lan_sync.shutil, "which", Mock(return_value="/mock/tailscale"))
+    monkeypatch.setattr(lan_sync.subprocess, "check_output", Mock(return_value=json.dumps(status)))
+    assert lan_sync._tailscale_discovery_targets() == [f"100.70.1.{index}" for index in range(1, 65)]
+
+
+def test_discovery_port_in_use_keeps_tcp_pairing_available(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+        udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        udp.bind(("0.0.0.0", 0))
+        with lan_sync.LanSyncServer(
+            tmp_path / "repo", bind_host="127.0.0.1", discovery_port=udp.getsockname()[1],
+            trusted_path=tmp_path / "host.json",
+        ) as server:
+            assert server.discovery_port is None
+            assert "Could not listen for LAN discovery" in caplog.text
+            assert _pair(server, tmp_path / "client.json") == server.device_id
+
+
+def test_pairing_code_uses_fixed_roles_and_fresh_nonces() -> None:
+    client_fp, host_fp, client_nonce, host_nonce = (f"{value:02x}" * 32 for value in (1, 2, 3, 4))
+    assert lan_sync._pair_sas(client_fp, host_fp, client_nonce, host_nonce) == "522 641"
+    assert lan_sync._pair_sas(host_fp, client_fp, client_nonce, host_nonce) != "522 641"
+    assert lan_sync._pair_sas("05" * 32, host_fp, client_nonce, host_nonce) != "522 641"
+    assert lan_sync._pair_sas(client_fp, host_fp, client_nonce, "06" * 32) != "522 641"
+
+
+@pytest.mark.parametrize("invalid_cert", ["malformed", "invalid-der", "different-fingerprint"])
+def test_pair_offer_rejects_invalid_or_divergent_certificate(tmp_path: Path, invalid_cert: str) -> None:
+    offer = _offer(tmp_path / "client.json", b"n" * 32)
+    if invalid_cert == "malformed":
+        offer["cert"] = "not a certificate"
+    elif invalid_cert == "invalid-der":
+        der = b"not DER"
+        offer["cert"] = ssl.DER_cert_to_PEM_cert(der)
+        offer["cert_fp"] = hashlib.sha256(der).hexdigest()
+    else:
+        offer["cert_fp"] = lan_sync._ensure_device_tls(tmp_path / "other.json")[2]
+
+    with lan_sync.LanSyncServer(
+        tmp_path / "repo", bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
+    ) as server:
+        server.open_pairing()
+        status, _ = _post_pair(server, dict(offer))
+        assert status == 400
+        assert not server.activity.pending_pair_id
+        assert server.activity.pairing_open
+
+
+def test_reveal_requires_the_committed_nonce_and_original_certificate(tmp_path: Path) -> None:
+    host_state, original, other = (tmp_path / f"{name}.json" for name in ("host", "original", "other"))
+    nonce = b"n" * 32
+    with lan_sync.LanSyncServer(tmp_path / "repo", bind_host="127.0.0.1", port=0, trusted_path=host_state) as server:
+        _pair(server, other)
+        server.open_pairing()
+        good_offer = _offer(original, nonce)
+        status, reply = _post_pair(server, dict(good_offer))
+        assert status == 200
+        assert re.fullmatch(r"[a-f0-9]{64}", str(reply["nonce"]))
+        assert "nonce" not in good_offer
+        activity = server.activity
+        assert activity.pending_peer_ip == "127.0.0.1"
+        assert not activity.pending_sas
+        assert not server.confirm_pairing(activity.pending_pair_id, True)
+
+        reveal = {"pair_id": reply["pair_id"], "nonce": nonce.hex()}
+        assert _post_pair(server, reveal, _credentials(other)[1])[0] == 403
+        assert server.activity.pending_pair_id == activity.pending_pair_id
+        assert not server.activity.pending_sas
+        wrong_nonce = {"pair_id": reply["pair_id"], "nonce": (b"x" * 32).hex()}
+        assert _post_pair(server, wrong_nonce, _credentials(original)[1])[0] == 400
+        assert not server.activity.pending_pair_id
+        assert server.activity.pairing_open
+        assert set(lan_sync.list_trusted_peers(host_state)) == {lan_sync.get_self_device_id(other)}
+
+
+@pytest.mark.parametrize("release", ["refuse", "cancel", "expire"])
+def test_pairing_slot_reopens_during_same_window(tmp_path: Path, release: str) -> None:
+    host_state, first, second = (tmp_path / f"{name}.json" for name in ("host", "first", "second"))
+    with lan_sync.LanSyncServer(tmp_path / "repo", bind_host="127.0.0.1", port=0, trusted_path=host_state) as server:
+        server.open_pairing()
+        assert server._httpd is not None
+        until = server._httpd.pairing_until
+        status, reply = _post_pair(server, dict(_offer(first, b"1" * 32)))
+        assert status == 200
+        pending = server.activity.pending_pair_id
+        assert pending == reply["pair_id"]
+
+        offer = _offer(second, b"2" * 32)
+        assert _post_pair(server, dict(offer)) == (409, {"error": "pair_busy"})
+        with pytest.raises(lan_sync.LanSyncError, match=re.escape(tr("lan_sync.err.pair_busy"))):
+            lan_sync.pair_with_peer(_address(server), _confirm_codes(server), trusted_path=second)
+        assert server.activity.pending_pair_id == pending
+
+        if release == "refuse":
+            assert server.confirm_pairing(pending, False)
+        elif release == "cancel":
+            assert _post_pair(server, {"pair_id": pending, "accepted": False}, _credentials(first)[1])[0] == 403
+        else:
+            with server._httpd.lock:
+                assert server._httpd.pending_pair is not None
+                server._httpd.pending_pair.expires_at = time.monotonic() - 1
+        assert server.activity.pairing_open
+        assert not server.activity.pending_pair_id
+        assert server._httpd.pairing_until == until
+        assert lan_sync.pair_with_peer(_address(server), _confirm_codes(server), trusted_path=second) == server.device_id
+        assert set(lan_sync.list_trusted_peers(host_state)) == {lan_sync.get_self_device_id(second)}
+
+
+def test_tls_pins_each_of_two_saved_peers_and_refreshes_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    host_state, a, b, c = (tmp_path / f"{name}.json" for name in ("host", "a", "b", "c"))
+    with lan_sync.LanSyncServer(tmp_path / "repo", bind_host="127.0.0.1", port=0, trusted_path=host_state) as server:
+        _pair(server, a)
+        _pair(server, b)
+        a_id, a_context = _credentials(a)
+        b_id, b_context = _credentials(b)
+        _, untrusted = _credentials(c)
+        record = lan_sync._load_trusted_state
+        read = Mock(wraps=record)
+        monkeypatch.setattr(lan_sync, "_load_trusted_state", read)
+
+        def request(peer_id: str, context: ssl.SSLContext) -> int:
+            status, _, tls_version, _ = lan_sync._https_request(
+                "127.0.0.1", server.port, "GET", "/manifest", context=context,
+                peer_id=peer_id, expected_fp=server.cert_fp,
+            )
+            assert tls_version == "TLSv1.3"
+            return status
+
+        assert server._httpd is not None
+        initial_context = server._httpd._ssl_context()
+        read.assert_called_once_with(host_state)
+        read.reset_mock()
+        assert request(a_id, a_context) == request(b_id, b_context) == 200
+        assert request(a_id, b_context) == request(b_id, a_context) == 403
+        with pytest.raises(lan_sync.LanSyncError):
+            request(a_id, untrusted)
+        assert server._httpd._ssl_context() is initial_context
+        read.assert_not_called()
+
+        assert lan_sync.edit_trusted_peer_address(a_id, "new-address", host_state)
+        read.assert_called_once_with(host_state)
+        read.reset_mock()
+        assert request(a_id, a_context) == 200
+        read.assert_called_once_with(host_state)
+        changed_context = server._httpd._ssl_context()
+        assert changed_context is not initial_context
+
+        assert lan_sync.forget_trusted_peer(a_id, host_state)
+        read.reset_mock()
+        with pytest.raises(lan_sync.LanSyncError):
+            request(a_id, a_context)
+        assert request(a_id, b_context) == 403
+        assert request(b_id, b_context) == 200
+        read.assert_called_once_with(host_state)
+        assert server._httpd._ssl_context() is not changed_context
 
 
 def test_bidirectional_sync_between_three_devices(tmp_path: Path) -> None:
@@ -82,23 +611,18 @@ def test_bidirectional_sync_between_three_devices(tmp_path: Path) -> None:
 
     # PC <-> Deck
     t_pc, t_deck, t_lap = tmp_path / "t_pc.json", tmp_path / "t_deck.json", tmp_path / "t_lap.json"
-    with lan_sync.LanSyncServer(repo_pc, "PC", bind_host="127.0.0.1", broadcast=False, trusted_path=t_pc) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        assert peer.device == "PC" and peer.cert_fp == srv.cert_fp
-        res = lan_sync.sync_with_peer(
-            peer, srv.formatted_code, repo_deck, trusted_path=t_deck, confirm_sas=_confirm_codes(srv)
-        )
+    with lan_sync.LanSyncServer(repo_pc, "PC", bind_host="127.0.0.1", port=0, trusted_path=t_pc) as srv:
+        peer_id = _pair(srv, t_deck)
+        res = lan_sync.sync_with_peer(peer_id, repo_deck, trusted_path=t_deck)
         assert res.pulled == 1 and res.pushed == 1
-        assert res.tls_version in ("TLSv1.3", "TLSv1.2")
+        assert res.tls_version == "TLSv1.3"
 
     assert lan_sync.list_repo_revisions(repo_pc) == lan_sync.list_repo_revisions(repo_deck)
 
     # Deck <-> Laptop (3rd device converges with all 3 games)
-    with lan_sync.LanSyncServer(repo_deck, "Deck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_deck) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        res = lan_sync.sync_with_peer(
-            peer, srv.code, repo_laptop, trusted_path=t_lap, confirm_sas=_confirm_codes(srv)
-        )
+    with lan_sync.LanSyncServer(repo_deck, "Deck", bind_host="127.0.0.1", port=0, trusted_path=t_deck) as srv:
+        peer_id = _pair(srv, t_lap)
+        res = lan_sync.sync_with_peer(peer_id, repo_laptop, trusted_path=t_lap)
         assert res.pulled == 2 and res.pushed == 1
 
     expected = {
@@ -110,23 +634,246 @@ def test_bidirectional_sync_between_three_devices(tmp_path: Path) -> None:
     assert lan_sync.list_repo_revisions(repo_laptop) == expected
 
 
-def test_security_wrong_code_lockout_replay_traversal_and_zipslip(tmp_path: Path) -> None:
+def test_persisted_pair_reconnects_both_ways_after_address_change(tmp_path: Path) -> None:
+    repo_a, repo_b = tmp_path / "a", tmp_path / "b"
+    state_a, state_b = tmp_path / "a.json", tmp_path / "b.json"
+    _make_rev(repo_a, "game", "rev-a", b"A")
+    with (
+        lan_sync.LanSyncServer(repo_b, "B", bind_host="127.0.0.1", port=0, trusted_path=state_b) as b,
+        lan_sync.LanSyncServer(repo_a, "A", bind_host="127.0.0.1", port=0, trusted_path=state_a) as a,
+    ):
+        a_id = _pair(a, state_b, local_port=b.port)
+        assert not a.activity.pairing_open
+        assert a_id == a.device_id
+        assert lan_sync.list_trusted_peers(state_a)[b.device_id]["address"] == _address(b)
+        assert lan_sync.list_trusted_peers(state_a)[b.device_id]["cert_fp"] == b.cert_fp
+        assert lan_sync.list_trusted_peers(state_b)[a_id]["cert_fp"] == a.cert_fp
+        for path in (state_a, state_b):
+            assert path.stat().st_mode & 0o777 == 0o600
+            assert json.loads(path.read_text())["version"] == lan_sync.TRUSTED_PEERS_VERSION
+        before = lan_sync.list_trusted_peers(state_b)[a_id]
+        with lan_sync.LanSyncServer(
+            repo_a, "A", bind_host="127.0.0.1", port=0, trusted_path=state_a,
+        ) as moved:
+            assert moved.port != a.port
+            assert lan_sync.edit_trusted_peer_address(a_id, f"localhost:{moved.port}", state_b)
+            assert lan_sync.list_trusted_peers(state_b)[a_id] == {**before, "address": f"localhost:{moved.port}"}
+            assert lan_sync.sync_with_peer(a_id, repo_b, trusted_path=state_b).pulled == 1
+            _make_rev(repo_b, "game", "rev-b", b"B")
+            assert lan_sync.sync_with_peer(b.device_id, repo_a, trusted_path=state_a).pulled == 1
+
+            # Knowing the paired device ID is insufficient without its certificate.
+            status, *_ = lan_sync._https_request(
+                "127.0.0.1", moved.port, "GET", "/manifest", peer_id=b.device_id, expected_fp=moved.cert_fp,
+            )
+            assert status == 403
+            assert lan_sync.forget_trusted_peer(b.device_id, state_a)
+            with pytest.raises(lan_sync.LanSyncError):
+                lan_sync.sync_with_peer(a_id, repo_b, trusted_path=state_b)
+
+
+@pytest.mark.parametrize("rejection", ["host", "client", "different-code", "expired", "disabled"])
+def test_pairing_rejection_saves_neither_peer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rejection: str,
+) -> None:
+    host_state, client_state = tmp_path / "host.json", tmp_path / "client.json"
+    monkeypatch.setattr(lan_sync, "PAIR_POLL_SECS", 0.01)
+    if rejection == "different-code":
+        codes = iter(("012 345", "678 901"))
+        monkeypatch.setattr(lan_sync, "_pair_sas", lambda *_: next(codes))
+
+    with lan_sync.LanSyncServer(
+        tmp_path / "host", "Host", bind_host="127.0.0.1", port=0, trusted_path=host_state,
+    ) as srv:
+        if rejection != "disabled":
+            srv.open_pairing()
+
+        def compare(_name: str, code: str) -> bool:
+            activity = srv.activity
+            assert activity.pending_pair_id
+            assert not lan_sync.list_trusted_peers(host_state)
+            assert not lan_sync.list_trusted_peers(client_state)
+            if rejection == "different-code":
+                assert code != activity.pending_sas
+                assert srv.confirm_pairing(activity.pending_pair_id, True)
+                return False
+            assert code == activity.pending_sas
+            if rejection == "expired":
+                assert srv._httpd is not None
+                with srv._httpd.lock:
+                    srv._httpd.pairing_until = time.monotonic() - 1
+                assert not srv.confirm_pairing(activity.pending_pair_id, True)
+                return False
+            assert rejection != "disabled"
+            assert srv.confirm_pairing(activity.pending_pair_id, rejection != "host")
+            return rejection != "client"
+
+        key = "lan_sync.err.pair_unavailable" if rejection == "disabled" else "lan_sync.pair_cancelled"
+        with pytest.raises(lan_sync.LanSyncError, match=re.escape(tr(key))):
+            lan_sync.pair_with_peer(_address(srv), compare, trusted_path=client_state)
+        assert srv.activity.pairing_open == (rejection not in ("disabled", "expired"))
+        assert not srv.activity.pending_pair_id
+        assert not lan_sync.list_trusted_peers(host_state)
+        assert not lan_sync.list_trusted_peers(client_state)
+
+
+def test_host_closing_the_handshake_after_a_rejection_reads_as_declined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After the host declines, it may close the TLS handshake (EOF) instead of sending an alert."""
+    host_state, client_state = tmp_path / "host.json", tmp_path / "client.json"
+    monkeypatch.setattr(lan_sync, "PAIR_POLL_SECS", 0.01)
+    real_request = lan_sync._https_request
+    declined = threading.Event()
+
+    def request(*args: object, **kwargs: object) -> object:
+        if declined.is_set():
+            raise lan_sync.LanSyncError("connect failed") from ssl.SSLEOFError(8, "EOF occurred in violation of protocol")
+        return real_request(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(lan_sync, "_https_request", request)
+    with lan_sync.LanSyncServer(
+        tmp_path / "host", "Host", bind_host="127.0.0.1", port=0, trusted_path=host_state,
+    ) as srv:
+        srv.open_pairing()
+
+        def compare(_name: str, _code: str) -> bool:
+            assert srv.confirm_pairing(srv.activity.pending_pair_id, False)
+            declined.set()
+            return True
+
+        with pytest.raises(lan_sync.LanSyncError, match=re.escape(tr("lan_sync.pair_cancelled"))):
+            lan_sync.pair_with_peer(_address(srv), compare, trusted_path=client_state)
+    assert not lan_sync.list_trusted_peers(client_state)
+
+
+def test_pairing_waits_for_receiving_device_confirmation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    host_state, client_state = tmp_path / "host.json", tmp_path / "client.json"
+    monkeypatch.setattr(lan_sync, "PAIR_POLL_SECS", 0.01)
+    polled = threading.Event()
+    reply = lan_sync._SyncRequestHandler._pair_reply
+
+    def observe(handler, msg):
+        result = reply(handler, msg)
+        if result[0] == 202:
+            polled.set()
+        return result
+
+    monkeypatch.setattr(lan_sync._SyncRequestHandler, "_pair_reply", observe)
+    with lan_sync.LanSyncServer(
+        tmp_path / "host", "Host", bind_host="127.0.0.1", port=0, trusted_path=host_state,
+    ) as srv, ThreadPoolExecutor(1) as pool:
+        srv.open_pairing()
+
+        def compare(_name: str, code: str) -> bool:
+            assert code == srv.activity.pending_sas
+            return True
+
+        future = pool.submit(lan_sync.pair_with_peer, _address(srv), compare, trusted_path=client_state)
+        try:
+            assert polled.wait(5)
+            assert not future.done()
+            assert not lan_sync.list_trusted_peers(host_state)
+            assert not lan_sync.list_trusted_peers(client_state)
+            assert srv.confirm_pairing(srv.activity.pending_pair_id, True)
+            assert future.result(timeout=5) == srv.device_id
+        finally:
+            srv.close_pairing()
+
+
+def test_server_and_client_reject_tls_1_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "host.json"
+    with lan_sync.LanSyncServer(tmp_path / "host", bind_host="127.0.0.1", port=0, trusted_path=path) as srv:
+        client_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        client_tls.check_hostname = False
+        client_tls.verify_mode = ssl.CERT_NONE
+        client_tls.maximum_version = ssl.TLSVersion.TLSv1_2
+        with socket.create_connection(("127.0.0.1", srv.port), timeout=2) as raw:
+            with pytest.raises(ssl.SSLError, match="PROTOCOL_VERSION"):
+                client_tls.wrap_socket(raw)
+
+        cert, key, _ = lan_sync._ensure_device_tls(path)
+        old_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        old_tls.maximum_version = ssl.TLSVersion.TLSv1_2
+        old_tls.load_cert_chain(cert, key)
+        monkeypatch.setattr(lan_sync._SyncHTTPServer, "_ssl_context", lambda _: old_tls)
+        with pytest.raises(lan_sync.LanSyncError, match="PROTOCOL_VERSION"):
+            lan_sync.pair_with_peer(_address(srv), _confirm_codes(srv), trusted_path=tmp_path / "client.json")
+
+
+def test_other_protocol_reports_upgrade_before_pairing_or_sync(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    host, client = tmp_path / "host", tmp_path / "client"
+    host_state, client_state = tmp_path / "host.json", tmp_path / "client.json"
+    with lan_sync.LanSyncServer(host, bind_host="127.0.0.1", port=0, trusted_path=host_state) as srv:
+        peer_id = _pair(srv, client_state)
+        paths: list[str] = []
+
+        def old_info(handler):
+            paths.append(handler.path)
+            handler._send(200, b'{"proto":"deckinstall-sync-v2"}', "application/json")
+
+        monkeypatch.setattr(lan_sync._SyncRequestHandler, "do_GET", old_info)
+        error = re.escape(tr("lan_sync.err.version_mismatch"))
+        with pytest.raises(lan_sync.LanSyncError, match=error):
+            lan_sync.pair_with_peer(_address(srv), _confirm_codes(srv), trusted_path=tmp_path / "new.json")
+        with pytest.raises(lan_sync.LanSyncError, match=error):
+            lan_sync.sync_with_peer(peer_id, client, trusted_path=client_state)
+        assert paths == ["/info", "/info"]
+        assert not client.exists()
+
+
+def test_old_peer_file_is_ignored_and_replaced_without_following_symlinks(tmp_path: Path) -> None:
+    state = tmp_path / "peers.json"
+    old = {"self_id": "a" * 32, "peers": {"b" * 32: {"device": "Old", "token": "c" * 64}}}
+    state.write_text(json.dumps(old))
+    address_link = tmp_path / "link.json"
+    address_link.symlink_to(state)
+    assert lan_sync.list_trusted_peers(state) == {}
+    with pytest.raises(lan_sync.LanSyncError, match="symlink"):
+        lan_sync.get_self_device_id(address_link)
+    assert json.loads(state.read_text()) == old
+    own_id = lan_sync.get_self_device_id(state)
+    assert json.loads(state.read_text()) == {"version": lan_sync.TRUSTED_PEERS_VERSION, "self_id": own_id, "peers": {}}
+    assert state.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize(("address", "expected"), [
+    ("deck", ("deck", lan_sync.DEFAULT_PORT)),
+    ("192.0.2.1:123", ("192.0.2.1", 123)),
+    ("[::1]:123", ("::1", 123)),
+    ("::1", ("::1", lan_sync.DEFAULT_PORT)),
+    ("fe80::1%eth0", ("fe80::1%eth0", lan_sync.DEFAULT_PORT)),
+    ("[fe80::1%ETH0.vlan-2_x]:123", ("fe80::1%ETH0.vlan-2_x", 123)),
+])
+def test_parse_address(address: str, expected: tuple[str, int]) -> None:
+    assert lan_sync.parse_address(address) == expected
+
+
+@pytest.mark.parametrize("address", [
+    "", "deck:", "deck:0", "deck:65536", "a/b", "a b", "a@b", "a#b", "[::1]a",
+    "fe80::1%", "fe80::1%eth0/next", "fe80::1%eth 0", "fe80::1%eth0@other", "fe80::1%eth0%wlan0",
+    "[fe80::1%]:123", "[fe80::1%eth0!]:123", "[fe80::1%éth0]:123",
+])
+def test_parse_invalid_address(address: str) -> None:
+    with pytest.raises(lan_sync.LanSyncError, match=re.escape(tr("lan_sync.err_addr"))):
+        lan_sync.parse_address(address)
+
+
+def test_security_rejects_traversal_and_zipslip(tmp_path: Path) -> None:
     repo_host = tmp_path / "host"
     repo_client = tmp_path / "client"
     _make_rev(repo_host, "kiborg", "rev-1", b"ok")
 
     t_host, t_cli = tmp_path / "t_host.json", tmp_path / "t_cli.json"
-    with lan_sync.LanSyncServer(repo_host, "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        lan_sync.sync_with_peer(
-            peer, srv.code, repo_client, trusted_path=t_cli, confirm_sas=_confirm_codes(srv)
-        )
-        client_id, token = _token_credentials(srv, t_cli)
+    with lan_sync.LanSyncServer(repo_host, "Host", bind_host="127.0.0.1", port=0, trusted_path=t_host) as srv:
+        peer_id = _pair(srv, t_cli)
+        lan_sync.sync_with_peer(peer_id, repo_client, trusted_path=t_cli)
+        client_id, context = _credentials(t_cli)
 
         # Path traversal & zip-slip rejected
         st, *_ = lan_sync._https_request(
             "127.0.0.1", srv.port, "GET", "/rev/../../etc/passwd",
-            key=token, peer_id=client_id, expected_fp=srv.cert_fp,
+            context=context, peer_id=client_id, expected_fp=srv.cert_fp,
         )
         assert st == 400
 
@@ -135,7 +882,7 @@ def test_security_wrong_code_lockout_replay_traversal_and_zipslip(tmp_path: Path
             zf.writestr("../escape.txt", "evil")
         st_zip, *_ = lan_sync._https_request(
             "127.0.0.1", srv.port, "PUT", "/rev/kiborg/rev-bad",
-            key=token, peer_id=client_id, expected_fp=srv.cert_fp, body=bad_zip.getvalue(),
+            context=context, peer_id=client_id, expected_fp=srv.cert_fp, body=bad_zip.getvalue(),
         )
         assert st_zip == 400
         assert not (repo_host / "kiborg" / "revs" / "rev-bad.zip").exists()
@@ -144,20 +891,13 @@ def test_security_wrong_code_lockout_replay_traversal_and_zipslip(tmp_path: Path
         with pytest.raises(lan_sync.LanSyncError, match="fingerprint"):
             lan_sync._https_request(
                 "127.0.0.1", srv.port, "GET", "/manifest",
-                key=token, peer_id=client_id, expected_fp="0" * 64,
+                context=context, peer_id=client_id, expected_fp="0" * 64,
             )
 
-        # Brute-force lockout after MAX_AUTH_FAILURES wrong codes
-        wrong = "000000" if srv.code != "000000" else "999999"
-        for _ in range(lan_sync.MAX_AUTH_FAILURES):
-            with pytest.raises(lan_sync.LanSyncError, match="Invalid pairing code"):
-                lan_sync.sync_with_peer(peer, wrong, repo_client, trusted_path=t_cli)
-        with pytest.raises(lan_sync.LanSyncError, match="Too many wrong"):
-            lan_sync.sync_with_peer(peer, srv.code, repo_client, trusted_path=t_cli)
 
 
 def test_prepare_lan_replica_publishes_new_local_saves_automatically(tmp_path: Path) -> None:
-    from deckinstall.save_sync import SyncGameTarget
+    from home2play.save_sync import SyncGameTarget
 
     pfx = tmp_path / "pfx"
     save_file = pfx / "drive_c" / "users" / "steamuser" / "Documents" / "MyGame" / "slot1.sav"
@@ -178,276 +918,8 @@ def test_prepare_lan_replica_publishes_new_local_saves_automatically(tmp_path: P
     assert save_file.read_bytes() == b"hero-progress-v1"
 
 
-def test_trusted_peer_pairing_token_reconnect_and_revocation(tmp_path: Path) -> None:
-    repo_host = tmp_path / "host"
-    repo_cli = tmp_path / "cli"
-    t_host = tmp_path / "trusted_host.json"
-    t_cli = tmp_path / "trusted_cli.json"
-    _make_rev(repo_host, "stella", "rev-1", b"v1")
-
-    # 1. First sync with 6-digit code pairs both devices
-    with lan_sync.LanSyncServer(repo_host, "SteamDeck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        assert peer.device_id
-        res1 = lan_sync.sync_with_peer(
-            peer, srv.formatted_code, repo_cli, trusted_path=t_cli, confirm_sas=_confirm_codes(srv)
-        )
-        assert res1.pulled == 1 and res1.paired is True
-
-    assert (t_host.stat().st_mode & 0o777) == 0o600
-    assert (t_cli.stat().st_mode & 0o777) == 0o600
-    saved_on_cli = lan_sync.list_trusted_peers(t_cli)
-    saved_on_host = lan_sync.list_trusted_peers(t_host)
-    assert peer.device_id in saved_on_cli
-    assert saved_on_cli[peer.device_id]["cert_fp"] == peer.cert_fp
-    client_id = next(iter(saved_on_host))
-    assert saved_on_host[client_id]["cert_fp"] == lan_sync._ensure_device_tls(t_cli)[2]
-    token_bytes = bytes.fromhex(saved_on_cli[peer.device_id]["token"])
-
-    # 2. Second session (new ephemeral port & code): reconnect with blank code via saved 256-bit token
-    _make_rev(repo_cli, "stella", "rev-2", b"v2-from-pc")
-    with lan_sync.LanSyncServer(repo_host, "SteamDeck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv2:
-        peer2 = lan_sync.probe_peer("127.0.0.1", srv2.port)
-        res2 = lan_sync.sync_with_peer(peer2, "", repo_cli, trusted_path=t_cli)
-        assert res2.pushed == 1 and res2.pulled == 0 and res2.paired is True
-
-    # 2b. Reverse direction: original host (SteamDeck) connects to original client (PC) with blank code!
-    _make_rev(repo_host, "stella", "rev-3", b"v3-from-deck")
-    with lan_sync.LanSyncServer(repo_cli, "Laptop", bind_host="127.0.0.1", broadcast=False, trusted_path=t_cli) as srv_rev:
-        peer_rev = lan_sync.probe_peer("127.0.0.1", srv_rev.port)
-        res_rev = lan_sync.sync_with_peer(peer_rev, "", repo_host, trusted_path=t_host)
-        assert res_rev.pushed == 1 and res_rev.pulled == 0 and res_rev.paired is True
-
-    with lan_sync.LanSyncServer(repo_host, "SteamDeck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv2:
-        peer2 = lan_sync.probe_peer("127.0.0.1", srv2.port)
-
-        # 3. /pair/start requires the code key even for a trusted device.
-        st_pair, *_ = lan_sync._https_request(
-            "127.0.0.1",
-            srv2.port,
-            "POST",
-            "/pair/start",
-            key=token_bytes,
-            expected_fp=srv2.cert_fp,
-            body=json.dumps({"device_id": client_id, "device": "test", "cert_fp": "a" * 64}).encode(),
-            peer_id=client_id,
-        )
-        assert st_pair == 403
-
-        # 4. Revoking the peer on the host immediately blocks token reconnects
-        assert lan_sync.forget_trusted_peer(client_id, path=t_host) is True
-        with pytest.raises(lan_sync.LanSyncError):
-            lan_sync.sync_with_peer(peer2, "", repo_cli, trusted_path=t_cli)
-
-
-@pytest.mark.parametrize("rejecting_side", ["host", "client", "client-timeout"])
-def test_pairing_rejection_saves_neither_peer(tmp_path: Path, rejecting_side: str) -> None:
-    host_state, client_state = tmp_path / "host.json", tmp_path / "client.json"
-    with lan_sync.LanSyncServer(
-        tmp_path / "host", "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=host_state
-    ) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-
-        def confirm(_device: str, sas: str) -> bool:
-            activity = srv.activity
-            assert activity.pending_sas == sas
-            assert srv.confirm_pairing(activity.pending_pair_id, rejecting_side != "host")
-            assert not lan_sync.list_trusted_peers(host_state)
-            assert not lan_sync.list_trusted_peers(client_state)
-            if rejecting_side == "client-timeout":
-                raise TimeoutError
-            return rejecting_side == "host"
-
-        with pytest.raises(lan_sync.LanSyncError, match="Pairing cancelled"):
-            lan_sync.sync_with_peer(
-                peer, srv.code, tmp_path / "client", trusted_path=client_state, confirm_sas=confirm
-            )
-        assert not lan_sync.list_trusted_peers(host_state)
-        assert not lan_sync.list_trusted_peers(client_state)
-        assert srv.activity.state == "waiting"
-        assert not srv.activity.pending_pair_id
-        _start_pair(srv)
-
-
-def test_pairing_polls_until_host_confirms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    host_state, client_state = tmp_path / "host.json", tmp_path / "client.json"
-    with lan_sync.LanSyncServer(
-        tmp_path / "host", "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=host_state
-    ) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        _make_rev(srv.repo_root, "game", "rev-1", b"host")
-        request = lan_sync._https_request
-        confirm_statuses: list[int] = []
-        confirmed_ids: list[str] = []
-
-        def observe_request(host, port, method, path, **kwargs):
-            result = request(host, port, method, path, **kwargs)
-            if path == "/pair/confirm":
-                confirm_statuses.append(result[0])
-                if result[0] == 202:
-                    assert not lan_sync.list_trusted_peers(host_state)
-                    assert not lan_sync.list_trusted_peers(client_state)
-                    assert srv.confirm_pairing(srv.activity.pending_pair_id, True)
-                elif result[0] == 200:
-                    confirmed_ids.append(json.loads(kwargs["body"])["pair_id"])
-            return result
-
-        monkeypatch.setattr(lan_sync, "_https_request", observe_request)
-        monkeypatch.setattr(lan_sync, "PAIR_POLL_SECS", 0.01)
-        result = lan_sync.sync_with_peer(
-            peer, srv.code, tmp_path / "client", trusted_path=client_state,
-            confirm_sas=lambda _device, sas: sas == srv.activity.pending_sas,
-        )
-        assert confirm_statuses == [202, 200]
-        assert result.paired and result.pulled == 1
-        client_id, token = _token_credentials(srv, client_state)
-        new_pair_id = _start_pair(srv)["pair_id"]
-        assert _pair_request(srv, "cancel", {"pair_id": confirmed_ids[0]})[0] == 409
-        assert lan_sync.list_trusted_peers(host_state)[client_id]["token"] == token.hex()
-        assert _pair_request(srv, "nonce", {"pair_id": new_pair_id, "nc": "c" * 64})[0] == 200
-
-
-def test_client_rejects_wrong_host_nonce(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    host_state, client_state = tmp_path / "host.json", tmp_path / "client.json"
-    pair_reply = lan_sync._SyncRequestHandler._pair_reply
-
-    def reveal_different_nonce(handler, msg):
-        status, payload = pair_reply(handler, msg)
-        if handler.path == "/pair/nonce":
-            nh = payload["nh"]
-            payload["nh"] = ("1" if nh[0] == "0" else "0") + nh[1:]
-        return status, payload
-
-    monkeypatch.setattr(lan_sync._SyncRequestHandler, "_pair_reply", reveal_different_nonce)
-    with lan_sync.LanSyncServer(
-        tmp_path / "host", "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=host_state
-    ) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-
-        def unexpected_prompt(_device: str, _sas: str) -> bool:
-            pytest.fail("An invalid commitment must abort before the visual confirmation")
-
-        with pytest.raises(lan_sync.LanSyncError, match="Invalid host nonce commitment"):
-            lan_sync.sync_with_peer(
-                peer, srv.code, tmp_path / "client", trusted_path=client_state, confirm_sas=unexpected_prompt
-            )
-        assert not lan_sync.list_trusted_peers(host_state)
-        assert not lan_sync.list_trusted_peers(client_state)
-        assert not srv.activity.pending_pair_id
-        _start_pair(srv)
-
-
-def test_host_can_cancel_after_accepting_sas(tmp_path: Path) -> None:
-    host_state = tmp_path / "host.json"
-    with lan_sync.LanSyncServer(
-        tmp_path / "host", "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=host_state
-    ) as srv:
-        pair_id = _start_pair(srv)["pair_id"]
-        assert _pair_request(srv, "nonce", {"pair_id": pair_id, "nc": "c" * 64})[0] == 200
-        assert srv.confirm_pairing(pair_id, True)
-        assert srv.activity.pending_pair_accepted
-        assert srv.confirm_pairing(pair_id, False)
-        assert not srv.activity.pending_pair_id
-        assert _pair_request(srv, "confirm", {"pair_id": pair_id})[0] == 403
-        assert not lan_sync.list_trusted_peers(host_state)
-        _start_pair(srv)
-
-
-def test_pairing_order_body_validation_replay_and_expiry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    with lan_sync.LanSyncServer(
-        tmp_path / "host", "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json"
-    ) as srv:
-        nonce_msg = {"pair_id": "b" * 32, "nc": "c" * 64}
-        assert _pair_request(srv, "nonce", nonce_msg)[0] == 403
-        assert _pair_request(srv, "start", [])[0] == 400
-        assert _pair_request(srv, "start", "x" * 4096)[0] == 400
-        assert _pair_request(srv, "nonce", {**nonce_msg, "nc": 123})[0] == 400
-        assert _pair_request(srv, "nonce", {**nonce_msg, "pair_id": "00"})[0] == 400
-        start = _start_pair(srv)
-        pair_id = start["pair_id"]
-        wrong_id = "d" * 32 if pair_id != "d" * 32 else "e" * 32
-        assert _pair_request(srv, "cancel", {"pair_id": wrong_id})[0] == 403
-        nonce_msg["pair_id"] = pair_id
-        assert not srv.confirm_pairing(pair_id, True)
-        assert _pair_request(srv, "confirm", {"pair_id": pair_id})[0] == 403
-        assert _pair_request(
-            srv, "start", {"device_id": "b" * 32, "device": "Cliente", "cert_fp": "a" * 64}
-        )[0] == 409
-        with monkeypatch.context() as fixed_nonce:
-            fixed_nonce.setattr(lan_sync.secrets, "token_hex", lambda _n: "d" * 32)
-            assert _pair_request(srv, "nonce", nonce_msg)[0] == 200
-            assert _pair_request(srv, "nonce", nonce_msg)[0] == 403
-        assert _pair_request(srv, "nonce", {**nonce_msg, "nc": "e" * 64})[0] == 403
-        assert srv.activity.pending_pair_id == pair_id
-        assert srv.confirm_pairing(pair_id, True)
-        assert srv._httpd is not None
-        with srv._httpd.lock:
-            assert srv._httpd.pending_pair is not None
-            srv._httpd.pending_pair.expires_at = 0
-        assert _pair_request(srv, "confirm", {"pair_id": pair_id})[0] == 403
-        assert _pair_request(srv, "nonce", nonce_msg)[0] == 403
-        assert not lan_sync.list_trusted_peers(srv.trusted_path)
-        assert _start_pair(srv)["pair_id"] != pair_id
-
-
-def test_data_endpoints_reject_code_auth(tmp_path: Path) -> None:
-    with lan_sync.LanSyncServer(
-        tmp_path / "host", "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json"
-    ) as srv:
-        for method, path, body in (
-            ("GET", "/manifest", b""),
-            ("GET", "/rev/game/rev-1", b""),
-            ("PUT", "/rev/game/rev-1", b"zip"),
-            ("POST", "/sync-complete", b"{}"),
-        ):
-            status, *_ = lan_sync._https_request(
-                "127.0.0.1", srv.port, method, path, key=srv.key, expected_fp=srv.cert_fp, body=body
-            )
-            assert status == 403
-
-
-def test_separate_handshakes_show_different_sas(tmp_path: Path) -> None:
-    with (
-        lan_sync.LanSyncServer(
-            tmp_path / "host", "Host", bind_host="127.0.0.1", broadcast=False,
-            trusted_path=tmp_path / "host.json",
-        ) as host,
-        lan_sync.LanSyncServer(
-            tmp_path / "relay", "Host", bind_host="127.0.0.1", broadcast=False,
-            trusted_path=tmp_path / "relay.json",
-        ) as relay,
-    ):
-        assert host.cert_fp != relay.cert_fp
-        # A relay terminates independent TLS and pairing exchanges on each side.
-        # Retry the simulated comparison if two six-digit values coincide by chance.
-        for _ in range(3):
-            codes = []
-            for srv, client_fp in ((host, relay.cert_fp), (relay, "a" * 64)):
-                start = _start_pair(srv, client_fp)
-                status, body = _pair_request(srv, "nonce", {"pair_id": start["pair_id"], "nc": "c" * 64})
-                assert status == 200
-                nh = json.loads(body)["nh"]
-                assert start["commit"] == lan_sync._pair_commit(start["pair_id"], nh, srv.cert_fp)
-                codes.append(srv.activity.pending_sas)
-                assert srv.confirm_pairing(start["pair_id"], False)
-            if codes[0] != codes[1]:
-                break
-        else:
-            pytest.fail("Three independent pairs produced the same visual codes")
-
-
-def test_probe_reports_incompatible_protocol(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        lan_sync, "_https_request", lambda *a, **kw: (200, b'{"proto":"deckinstall-sync-v1"}', "", "")
-    )
-    with pytest.raises(lan_sync.LanSyncError, match="Incompatible DeckInstall sync protocol version"):
-        lan_sync.probe_peer("127.0.0.1", 1)
-
-
 def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: Path) -> None:
-    from deckinstall.steam_vdf import restore_entry_blocked
+    from home2play.steam_prefixes import restore_entry_blocked
 
     # 1. Impersonation with same device_id but different TLS cert is rejected by pinned cert_fp
     repo_real = tmp_path / "real"
@@ -458,13 +930,10 @@ def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: P
     t_cli = tmp_path / "t_cli.json"
     _make_rev(repo_real, "stella", "rev-1", b"real-save")
 
-    with lan_sync.LanSyncServer(repo_real, "RealDeck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_real) as real_srv:
-        real_peer = lan_sync.probe_peer("127.0.0.1", real_srv.port)
-        lan_sync.sync_with_peer(
-            real_peer, real_srv.formatted_code, repo_cli, trusted_path=t_cli,
-            confirm_sas=_confirm_codes(real_srv),
-        )
-        client_id, token = _token_credentials(real_srv, t_cli)
+    with lan_sync.LanSyncServer(repo_real, "RealDeck", bind_host="127.0.0.1", port=0, trusted_path=t_real) as real_srv:
+        peer_id = _pair(real_srv, t_cli)
+        lan_sync.sync_with_peer(peer_id, repo_cli, trusted_path=t_cli)
+        client_id, context = _credentials(t_cli)
 
         # Immutable revision protection: PUT to existing rev_id returns 409 and preserves original
         tampered = io.BytesIO()
@@ -475,7 +944,7 @@ def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: P
             real_srv.port,
             "PUT",
             "/rev/stella/rev-1",
-            key=token,
+            context=context,
             peer_id=client_id,
             expected_fp=real_srv.cert_fp,
             body=tampered.getvalue(),
@@ -484,76 +953,22 @@ def test_security_impersonation_immutable_revs_and_restore_hardening(tmp_path: P
         with zipfile.ZipFile(repo_real / "stella" / "revs" / "rev-1.zip") as zf:
             assert zf.read("save.dat") == b"real-save"
 
-    # Rogue server has its own TLS cert, but client receives a spoofed peer advertising real_peer.device_id
-    with lan_sync.LanSyncServer(repo_rogue, "RealDeck", bind_host="127.0.0.1", broadcast=False, trusted_path=t_rogue) as rogue_srv:
-        spoofed = lan_sync.DiscoveredPeer(
-            host="127.0.0.1",
-            port=rogue_srv.port,
-            device="RealDeck",
-            salt_hex=rogue_srv.salt.hex(),
-            cert_fp=rogue_srv.cert_fp,
-            device_id=real_peer.device_id,
-        )
+    # A different certificate is rejected even when the saved address is changed to match.
+    with lan_sync.LanSyncServer(
+        repo_rogue, "RealDeck", bind_host="127.0.0.1", port=0, trusted_path=t_rogue,
+    ) as rogue_srv:
+        before = lan_sync.list_trusted_peers(t_cli)[peer_id]
+        assert lan_sync.edit_trusted_peer_address(peer_id, _address(rogue_srv), t_cli)
+        after = lan_sync.list_trusted_peers(t_cli)[peer_id]
+        assert after == {**before, "address": _address(rogue_srv)}
         with pytest.raises(lan_sync.LanSyncError, match="fingerprint"):
-            lan_sync.sync_with_peer(spoofed, "", repo_cli, trusted_path=t_cli)
+            lan_sync.sync_with_peer(peer_id, repo_cli, trusted_path=t_cli)
 
     # 2. Startup folder and dangerous script/plugin suffixes are blocked
     assert restore_entry_blocked(("users", "steamuser", "Start Menu", "Programs", "Startup", "note.txt"), 0) is True
     assert restore_entry_blocked(("users", "steamuser", "Documents", "mod.asi"), 0) is True
     assert restore_entry_blocked(("users", "steamuser", "Documents", "run.hta"), 0) is True
     assert restore_entry_blocked(("users", "steamuser", "Documents", "slot1.sav"), 0) is False
-
-
-def test_discover_peers_excludes_self(tmp_path: Path) -> None:
-    import json
-    import socket
-    import threading
-    import time
-
-    trusted_self = tmp_path / "trusted_self.json"
-    self_id = lan_sync.get_self_device_id(trusted_self)
-    other_id = "a" * 32
-
-    # Pick an available UDP port for the test
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        test_port = probe.getsockname()[1]
-
-    self_beacon = json.dumps(
-        {
-            "proto": lan_sync.PROTO_VERSION,
-            "device": "SteamDeck",
-            "device_id": self_id,
-            "port": 40001,
-            "salt": "1" * 32,
-            "cert_fp": "2" * 64,
-        }
-    ).encode("utf-8")
-    other_beacon = json.dumps(
-        {
-            "proto": lan_sync.PROTO_VERSION,
-            "device": "DesktopPC",
-            "device_id": other_id,
-            "port": 40002,
-            "salt": "3" * 32,
-            "cert_fp": "4" * 64,
-        }
-    ).encode("utf-8")
-
-    def _emit() -> None:
-        time.sleep(0.08)
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tx:
-            tx.sendto(self_beacon, ("127.0.0.1", test_port))
-            tx.sendto(other_beacon, ("127.0.0.1", test_port))
-
-    t = threading.Thread(target=_emit, daemon=True)
-    t.start()
-    peers = lan_sync.discover_peers(timeout=0.35, listen_port=test_port, trusted_path=trusted_self)
-    t.join(timeout=1.0)
-
-    assert len(peers) == 1
-    assert peers[0].device == "DesktopPC"
-    assert peers[0].device_id == other_id
 
 
 def test_server_tracks_live_activity_and_sync_complete(tmp_path: Path) -> None:
@@ -564,12 +979,10 @@ def test_server_tracks_live_activity_and_sync_complete(tmp_path: Path) -> None:
     _make_rev(repo_host, "kiborg", "rev-host-1", b"host-save")
     _make_rev(repo_cli, "stellar-blade", "rev-deck-1", b"deck-save")
 
-    with lan_sync.LanSyncServer(repo_host, "Laptop", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv:
+    with lan_sync.LanSyncServer(repo_host, "Laptop", bind_host="127.0.0.1", port=0, trusted_path=t_host) as srv:
         assert srv.activity.state == "waiting"
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        res = lan_sync.sync_with_peer(
-            peer, srv.formatted_code, repo_cli, trusted_path=t_cli, confirm_sas=_confirm_codes(srv)
-        )
+        peer_id = _pair(srv, t_cli)
+        res = lan_sync.sync_with_peer(peer_id, repo_cli, trusted_path=t_cli)
         assert res.pulled == 1 and res.pushed == 1
 
         act = srv.activity
@@ -582,8 +995,8 @@ def test_server_tracks_live_activity_and_sync_complete(tmp_path: Path) -> None:
 
 
 def test_save_origin_shows_remote_device_and_ludusavi(tmp_path: Path) -> None:
-    from deckinstall.save_sync import SaveArchiveEntry
-    from deckinstall.ui_dialogs.save_sync_dialog import (
+    from home2play.save_sync import SaveArchiveEntry
+    from home2play.ui_dialogs.save_sync_dialog import (
         SaveTarget,
         _format_save_origin,
         build_save_rows,
@@ -658,7 +1071,6 @@ def test_validate_zip_bytes_rejects_zip_bombs_and_accepts_normal_zip(
 def test_slowloris_header_deadline_closes_slow_connection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import socket
     import time
 
     monkeypatch.setattr(lan_sync, "HEADER_DEADLINE_SECS", 0.3)
@@ -667,7 +1079,7 @@ def test_slowloris_header_deadline_closes_slow_connection(
     t_host = tmp_path / "t_host.json"
 
     with lan_sync.LanSyncServer(
-        repo_host, "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host
+        repo_host, "Host", bind_host="127.0.0.1", port=0, trusted_path=t_host
     ) as srv:
         ctx = lan_sync._client_ssl_context()
         raw = socket.create_connection(("127.0.0.1", srv.port), timeout=2.0)
@@ -693,14 +1105,13 @@ def test_slowloris_header_deadline_closes_slow_connection(
 
 
 def test_per_ip_connection_limit_rejects_fifth_connection(tmp_path: Path) -> None:
-    import socket
 
     repo_host = tmp_path / "host"
     repo_host.mkdir()
     t_host = tmp_path / "t_host.json"
 
     with lan_sync.LanSyncServer(
-        repo_host, "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host
+        repo_host, "Host", bind_host="127.0.0.1", port=0, trusted_path=t_host
     ) as srv:
         ctx = lan_sync._client_ssl_context()
         held: list[socket.socket] = []
@@ -731,12 +1142,14 @@ def test_per_ip_connection_limit_rejects_fifth_connection(tmp_path: Path) -> Non
                 s.close()
 
 
-def test_preauth_limit_preserves_token_capacity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_preauth_limit_preserves_paired_capacity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     reading_pair_body: Queue[int] = Queue()
     release_pair_bodies = threading.Event()
     trusted_path = tmp_path / "trusted.json"
-    peer_id, token = "a" * 32, bytes.fromhex("b" * 64)
-    lan_sync.save_trusted_peer(peer_id, "Peer", token.hex(), trusted_path)
+    peer_id, peer_state = "a" * 32, tmp_path / "peer.json"
+    peer_cert, _, _ = lan_sync._ensure_device_tls(peer_state)
+    lan_sync._save_trusted_peer(peer_id, "Peer", peer_cert.read_text(), "127.0.0.1", trusted_path)
+    peer_der = ssl.PEM_cert_to_DER_cert(peer_cert.read_text())
 
     def init_http_server(server: lan_sync._SyncHTTPServer, _address: object, handler_class: type) -> None:
         server.RequestHandlerClass = handler_class
@@ -751,20 +1164,17 @@ def test_preauth_limit_preserves_token_capacity(tmp_path: Path, monkeypatch: pyt
     tls.wrap_socket.side_effect = lambda sock, **_: sock
     repo = tmp_path / "repo"
     repo.mkdir()
-    pair_key = b"pairing key"
+    identity = lan_sync._ensure_device_tls(trusted_path)
     server = lan_sync._SyncHTTPServer(
-        ("127.0.0.1", 0), repo, pair_key, "Host", "c" * 32, "", "d" * 64, tls, trusted_path=trusted_path,
+        ("127.0.0.1", 0), repo, "Host", "c" * 32, identity, trusted_path=trusted_path,
     )
+    monkeypatch.setattr(server, "_ssl_context", lambda: tls)
 
     def request(path: str, source: int, *, slow_body: bool = False) -> int | None:
-        method, body, key = ("POST", b"[]", pair_key) if path.startswith("/pair/") else ("GET", b"", token)
-        nonce = secrets.token_hex(16)
-        digest = hashlib.sha256(body).hexdigest()
-        signature = lan_sync.sign_request(key, method, path, nonce, server.cert_fp, digest)
+        method, body = ("POST", b"[]") if path == "/pair" else ("GET", b"")
         headers = (
             f"{method} {path} HTTP/1.0\r\nContent-Length: {len(body)}\r\n"
-            f"X-Max-Rev-Bytes: {lan_sync.MAX_REV_BYTES}\r\n"
-            f"X-Nonce: {nonce}\r\nX-Sig: {signature}\r\nX-Body-SHA256: {digest}\r\nX-Peer-Id: {peer_id}\r\n\r\n"
+            f"X-home2play-Protocol: {lan_sync.PROTO_VERSION}\r\nX-Peer-Id: {peer_id}\r\n\r\n"
         ).encode()
 
         def slow_stream():
@@ -777,6 +1187,7 @@ def test_preauth_limit_preserves_token_capacity(tmp_path: Path, monkeypatch: pyt
         response = io.BytesIO()
         sock = Mock()
         sock.sendall.side_effect = response.write
+        sock.getpeercert.return_value = peer_der
         if slow_body:
             sock.makefile.return_value.read1.side_effect = slow_stream()
         else:
@@ -790,9 +1201,9 @@ def test_preauth_limit_preserves_token_capacity(tmp_path: Path, monkeypatch: pyt
         try:
             for index in range(8):
                 source = 2 + index // 4
-                pending.append(pool.submit(request, "/pair/start", source, slow_body=True))
+                pending.append(pool.submit(request, "/pair", source, slow_body=True))
                 assert reading_pair_body.get(timeout=3) == source
-            assert request("/pair/start", 4) == 503
+            assert request("/pair", 4) == 503
             assert request("/info", 4) == 503
             assert request("/manifest", 4) == 200
         finally:
@@ -812,30 +1223,28 @@ def test_put_returns_507_on_low_disk_or_session_quota(
 
     t_host, t_cli = tmp_path / "t_host.json", tmp_path / "t_cli.json"
     with lan_sync.LanSyncServer(
-        repo_host, "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host
+        repo_host, "Host", bind_host="127.0.0.1", port=0, trusted_path=t_host
     ) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
         zip_bytes = (repo_cli / "kiborg" / "revs" / "rev-cli-1.zip").read_bytes()
-        lan_sync.sync_with_peer(
-            peer, srv.code, tmp_path / "empty", trusted_path=t_cli, confirm_sas=_confirm_codes(srv)
-        )
-        client_id, token = _token_credentials(srv, t_cli)
+        peer_id = _pair(srv, t_cli)
+        lan_sync.sync_with_peer(peer_id, tmp_path / "empty", trusted_path=t_cli)
+        client_id, context = _credentials(t_cli)
 
         # Simulate disk below MIN_FREE_DISK_BYTES
         monkeypatch.setattr(lan_sync, "_free_disk_bytes", lambda _p: lan_sync.MIN_FREE_DISK_BYTES)
         st, *_ = lan_sync._https_request(
             "127.0.0.1", srv.port, "PUT", "/rev/kiborg/rev-cli-1",
-            key=token, peer_id=client_id, expected_fp=srv.cert_fp, body=zip_bytes,
+            context=context, peer_id=client_id, expected_fp=srv.cert_fp, body=zip_bytes,
         )
         assert st == 507
-        result = lan_sync.sync_with_peer(peer, "", repo_cli, trusted_path=t_cli)
+        result = lan_sync.sync_with_peer(peer_id, repo_cli, trusted_path=t_cli)
         assert result.failures == (("kiborg", "disk_full"),)
         assert srv.activity.failures == result.failures
 
         # Restore disk space, test per-peer session quota
         monkeypatch.setattr(lan_sync, "_free_disk_bytes", lambda _p: 10 * 1024 * 1024 * 1024)
         monkeypatch.setattr(lan_sync, "MAX_PEER_SESSION_BYTES", len(zip_bytes))
-        result = lan_sync.sync_with_peer(peer, "", repo_cli, trusted_path=t_cli)
+        result = lan_sync.sync_with_peer(peer_id, repo_cli, trusted_path=t_cli)
         assert result.pushed == 1
         assert result.failures == (("kiborg", "quota"),)
         assert srv.activity.state == "completed"
@@ -845,15 +1254,14 @@ def test_put_returns_507_on_low_disk_or_session_quota(
 
 
 
-def test_put_body_that_differs_from_its_signed_sha256_is_rejected(tmp_path: Path) -> None:
-    """The signature covers the declared SHA-256; a body swapped behind it must not be stored."""
+def test_put_body_that_differs_from_declared_sha256_is_rejected(tmp_path: Path) -> None:
     repo_host, repo_client = tmp_path / "host", tmp_path / "client"
     _make_rev(repo_host, "kiborg", "rev-1", b"ok")
     t_host, t_cli = tmp_path / "t_host.json", tmp_path / "t_cli.json"
-    with lan_sync.LanSyncServer(repo_host, "Host", bind_host="127.0.0.1", broadcast=False, trusted_path=t_host) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        lan_sync.sync_with_peer(peer, srv.code, repo_client, trusted_path=t_cli, confirm_sas=_confirm_codes(srv))
-        client_id, token = _token_credentials(srv, t_cli)
+    with lan_sync.LanSyncServer(repo_host, "Host", bind_host="127.0.0.1", port=0, trusted_path=t_host) as srv:
+        peer_id = _pair(srv, t_cli)
+        lan_sync.sync_with_peer(peer_id, repo_client, trusted_path=t_cli)
+        client_id, context = _credentials(t_cli)
 
         def _zip(payload: bytes) -> bytes:
             buf = io.BytesIO()
@@ -861,15 +1269,14 @@ def test_put_body_that_differs_from_its_signed_sha256_is_rejected(tmp_path: Path
                 zf.writestr("save.dat", payload)
             return buf.getvalue()
 
-        signed, swapped = _zip(b"AAAA"), _zip(b"BBBB")
-        assert len(signed) == len(swapped) and signed != swapped
-        path, nonce = "/rev/kiborg/rev-swap", secrets.token_hex(16)
-        declared = hashlib.sha256(signed).hexdigest()
-        conn = http.client.HTTPSConnection("127.0.0.1", srv.port, context=lan_sync._client_ssl_context(), timeout=15)
+        original, swapped = _zip(b"AAAA"), _zip(b"BBBB")
+        assert len(original) == len(swapped) and original != swapped
+        path = "/rev/kiborg/rev-swap"
+        declared = hashlib.sha256(original).hexdigest()
+        conn = http.client.HTTPSConnection("127.0.0.1", srv.port, context=context, timeout=15)
         try:
             conn.request("PUT", path, body=swapped, headers={
-                "X-Nonce": nonce, "X-Body-SHA256": declared, "X-Peer-Id": client_id,
-                "X-Sig": lan_sync.sign_request(token, "PUT", path, nonce, srv.cert_fp, declared),
+                "X-home2play-Protocol": lan_sync.PROTO_VERSION, "X-SHA256": declared, "X-Peer-Id": client_id,
                 "Content-Length": str(len(swapped)),
             })
             status = conn.getresponse().status
@@ -882,7 +1289,7 @@ def test_put_body_that_differs_from_its_signed_sha256_is_rejected(tmp_path: Path
 def test_received_revision_is_flushed_before_and_after_it_appears(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from deckinstall import save_sync_repo
+    from home2play import save_sync_repo
 
     source = _make_rev(tmp_path / "source", "kiborg", "rev-1", b"save")
     data = source.read_bytes()
@@ -907,7 +1314,7 @@ def test_received_revision_is_flushed_before_and_after_it_appears(
 
 
 def test_duplicate_revision_manifests_cannot_dodge_the_entry_budget(monkeypatch: pytest.MonkeyPatch) -> None:
-    from deckinstall import save_sync_repo
+    from home2play import save_sync_repo
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf, warnings.catch_warnings():
@@ -935,21 +1342,19 @@ def _make_stored_rev(repo: Path, game: str, size: int) -> Path:
 
 
 def test_large_revisions_stream_both_ways_with_bounded_memory(tmp_path: Path) -> None:
-    from deckinstall.fsutil import file_sha256
+    from home2play.fsutil import file_sha256
 
     host, client = tmp_path / "host", tmp_path / "client"
     size = 300 * 1024 * 1024
     host_rev = _make_stored_rev(host, "host-game", size)
     client_rev = _make_stored_rev(client, "client-game", size)
     with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
     ) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
         tracemalloc.start()
         try:
-            result = lan_sync.sync_with_peer(
-                peer, srv.code, client, trusted_path=tmp_path / "client.json", confirm_sas=_confirm_codes(srv),
-            )
+            peer_id = _pair(srv, tmp_path / "client.json")
+            result = lan_sync.sync_with_peer(peer_id, client, trusted_path=tmp_path / "client.json")
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
@@ -974,12 +1379,10 @@ def test_oversize_game_does_not_block_other_games(
     monkeypatch.setattr(lan_sync, limit, 2048)
 
     with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
     ) as srv:
-        result = lan_sync.sync_with_peer(
-            lan_sync.probe_peer("127.0.0.1", srv.port), srv.code, client,
-            trusted_path=tmp_path / "client.json", confirm_sas=_confirm_codes(srv),
-        )
+        peer_id = _pair(srv, tmp_path / "client.json")
+        result = lan_sync.sync_with_peer(peer_id, client, trusted_path=tmp_path / "client.json")
         assert srv.activity.state == "completed"
         assert set(srv.activity.failures) == set(result.failures)
     assert set(result.failures) == {(f"{large}-host", "too_large"), (f"{large}-client", "too_large")}
@@ -999,19 +1402,18 @@ def test_interrupted_put_discards_temporary_revision(tmp_path: Path) -> None:
     data = _make_stored_rev(tmp_path / "source", "game", 2 * 1024 * 1024).read_bytes()
 
     with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
     ) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        lan_sync.sync_with_peer(peer, srv.code, client, trusted_path=client_state, confirm_sas=_confirm_codes(srv))
-        client_id, token = _token_credentials(srv, client_state)
-        path, nonce = "/rev/game/rev-1", secrets.token_hex(16)
+        peer_id = _pair(srv, client_state)
+        lan_sync.sync_with_peer(peer_id, client, trusted_path=client_state)
+        client_id, context = _credentials(client_state)
+        path = "/rev/game/rev-1"
         digest = hashlib.sha256(data).hexdigest()
-        conn = http.client.HTTPSConnection(peer.host, peer.port, context=lan_sync._client_ssl_context(), timeout=5)
+        conn = http.client.HTTPSConnection("127.0.0.1", srv.port, context=context, timeout=5)
         revs_dir = host / "game" / "revs"
         try:
             conn.request("PUT", path, body=data[:len(data) // 2], headers={
-                "X-Nonce": nonce, "X-Body-SHA256": digest, "X-Peer-Id": client_id,
-                "X-Sig": lan_sync.sign_request(token, "PUT", path, nonce, srv.cert_fp, digest),
+                "X-home2play-Protocol": lan_sync.PROTO_VERSION, "X-SHA256": digest, "X-Peer-Id": client_id,
                 "Content-Length": str(len(data)),
             })
             deadline = time.monotonic() + 5
@@ -1035,24 +1437,22 @@ def test_failed_get_discards_temporary_revision(
     host, client = tmp_path / "host", tmp_path / "client"
     _make_stored_rev(host, "broken", 4 * 1024)
     _make_rev(host, "working", "rev-1", b"works")
-    send_signed = lan_sync._SyncRequestHandler._send_signed
+    send_response = lan_sync._SyncRequestHandler._send
 
-    def send(handler, status, body, content_type, key, nonce, *, revision=None):
+    def send(handler, status, body=b"", content_type="", *, revision=None):
         if handler.path == "/rev/broken/rev-1":
             length, digest, source = revision
             data = source.read()
             altered = data[:-1] + bytes([data[-1] ^ 1]) if changed_body else data[:len(data) // 2]
             revision = (length, digest, io.BytesIO(altered))
-        return send_signed(handler, status, body, content_type, key, nonce, revision=revision)
+        return send_response(handler, status, body, content_type, revision=revision)
 
-    monkeypatch.setattr(lan_sync._SyncRequestHandler, "_send_signed", send)
+    monkeypatch.setattr(lan_sync._SyncRequestHandler, "_send", send)
     with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
     ) as srv:
-        result = lan_sync.sync_with_peer(
-            lan_sync.probe_peer("127.0.0.1", srv.port), srv.code, client,
-            trusted_path=tmp_path / "client.json", confirm_sas=_confirm_codes(srv),
-        )
+        peer_id = _pair(srv, tmp_path / "client.json")
+        result = lan_sync.sync_with_peer(peer_id, client, trusted_path=tmp_path / "client.json")
         assert srv.activity.state == "completed"
         assert srv.activity.failures == result.failures
     assert result.failures == (("broken", "hash_mismatch" if changed_body else "transfer"),)
@@ -1080,12 +1480,10 @@ def test_low_disk_space_only_fails_affected_game(
 
     monkeypatch.setattr(lan_sync, "_free_disk_bytes", free_disk)
     with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
     ) as srv:
-        result = lan_sync.sync_with_peer(
-            lan_sync.probe_peer("127.0.0.1", srv.port), srv.code, client,
-            trusted_path=tmp_path / "client.json", confirm_sas=_confirm_codes(srv),
-        )
+        peer_id = _pair(srv, tmp_path / "client.json")
+        result = lan_sync.sync_with_peer(peer_id, client, trusted_path=tmp_path / "client.json")
         assert srv.activity.state == "completed"
         assert srv.activity.failures == (("a-no-room", "disk_full"),)
         assert dict(srv.activity.game_names)["a-no-room"] == "A Game Without Room"
@@ -1107,12 +1505,10 @@ def test_pull_session_quota_is_cumulative_and_does_not_block_push(
     _make_rev(client, "uploaded", "rev-1", b"push has a separate receive budget")
     monkeypatch.setattr(lan_sync, "MAX_PEER_SESSION_BYTES", fits.stat().st_size)
     with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
     ) as srv:
-        result = lan_sync.sync_with_peer(
-            lan_sync.probe_peer("127.0.0.1", srv.port), srv.code, client,
-            trusted_path=tmp_path / "client.json", confirm_sas=_confirm_codes(srv),
-        )
+        peer_id = _pair(srv, tmp_path / "client.json")
+        result = lan_sync.sync_with_peer(peer_id, client, trusted_path=tmp_path / "client.json")
         assert srv.activity.failures == result.failures
     assert result.failures == (("a-too-big-for-budget", "quota"), ("c-no-budget-left", "quota"))
     assert result.pulled == result.pushed == 1
@@ -1131,17 +1527,16 @@ def test_manifest_running_metadata_is_available_before_transfer_and_separate_fro
         seen.append(running)
 
     with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
         running_slugs=lambda: ["playing", "running-without-revision"],
     ) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
+        peer_id = _pair(srv, client_state)
         result = lan_sync.sync_with_peer(
-            peer, srv.code, client, trusted_path=client_state, confirm_sas=_confirm_codes(srv),
-            on_peer_running=before_transfer,
+            peer_id, client, trusted_path=client_state, on_peer_running=before_transfer,
         )
-        client_id, token = _token_credentials(srv, client_state)
+        client_id, context = _credentials(client_state)
         status, body, *_ = lan_sync._https_request(
-            peer.host, peer.port, "GET", "/manifest", key=token, peer_id=client_id, expected_fp=srv.cert_fp,
+            "127.0.0.1", srv.port, "GET", "/manifest", context=context, peer_id=client_id, expected_fp=srv.cert_fp,
         )
     assert result.peer_running == ("playing", "running-without-revision")
     assert seen == [result.peer_running]
@@ -1172,9 +1567,9 @@ def test_lan_running_linked_game_requires_confirmation_before_pull(
     request = Mock(path="/manifest")
     request.server.repo_root = host
     request.server.running_slugs = lambda: lan_sync_dialog._running_target_slugs([target], host)
-    request._authenticate_headers.return_value = (200, b"key", "nonce")
+    request._authenticate.return_value = True
     lan_sync._SyncRequestHandler.do_GET(request)
-    status, body, *_ = request._send_signed.call_args.args
+    status, body, *_ = request._send.call_args.args
     assert status == 200
     slugs = json.loads(body)["_running"]["slugs"]
     assert slugs == ["original-game"]
@@ -1211,24 +1606,6 @@ def test_lan_running_linked_game_requires_confirmation_before_pull(
     ]
 
 
-@pytest.mark.parametrize(("status", "body"), [(200, b"{}"), (426, b"")])
-def test_incompatible_host_is_reported_before_transfer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int, body: bytes,
-) -> None:
-    client = tmp_path / "client"
-    peer = lan_sync.DiscoveredPeer("127.0.0.1", 12345, "Host", "", "")
-    monkeypatch.setattr(lan_sync, "_pair_with_peer", lambda *_: (b"key", "fingerprint", "id"))
-    request = Mock(return_value=(status, body, "", "fingerprint"))
-    monkeypatch.setattr(lan_sync, "_https_request", request)
-
-    with pytest.raises(lan_sync.LanSyncError, match=re.escape(tr("lan_sync.err.protocol"))):
-        lan_sync.sync_with_peer(peer, "123456", client, trusted_path=tmp_path / "client.json")
-
-    assert request.call_args.args[-2:] == ("GET", "/manifest")
-    assert request.call_count == 1
-    assert not client.exists()
-
-
 def test_lan_startup_removes_only_stale_revision_temps(tmp_path: Path) -> None:
     host, client = tmp_path / "host", tmp_path / "client"
     for root in (host, client):
@@ -1239,12 +1616,10 @@ def test_lan_startup_removes_only_stale_revision_temps(tmp_path: Path) -> None:
         for name in (".lan-aaabbb00.tmp", ".rev-1.aabbccdd.tmp", "unrelated.tmp"):
             os.utime(revs / name, (0, 0))
     with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
     ) as srv:
-        lan_sync.sync_with_peer(
-            lan_sync.probe_peer("127.0.0.1", srv.port), srv.code, client,
-            trusted_path=tmp_path / "client.json", confirm_sas=_confirm_codes(srv),
-        )
+        peer_id = _pair(srv, tmp_path / "client.json")
+        lan_sync.sync_with_peer(peer_id, client, trusted_path=tmp_path / "client.json")
     for root in (host, client):
         assert {file.name for file in (root / "game" / "revs").iterdir()} == {
             ".lan-cccddd00.tmp", "unrelated.tmp",
@@ -1254,7 +1629,7 @@ def test_lan_startup_removes_only_stale_revision_temps(tmp_path: Path) -> None:
 def test_prepare_lan_replica_reports_push_failure_and_continues(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from deckinstall import save_sync
+    from home2play import save_sync
 
     targets = [save_sync.SyncGameTarget(name, tmp_path / name) for name in ("Broken Game", "Other Game")]
     for target in targets:
@@ -1285,27 +1660,24 @@ def test_pull_budget_survives_restarts_and_prunes_expired_peers(
     quota_entries[other_peer] = lan_sync._PullQuota(expires_at=time.monotonic() + 20 * 60, used=128)
     first = _make_stored_rev(host, "first-save", 1024)
     monkeypatch.setattr(lan_sync, "MAX_PEER_SESSION_BYTES", first.stat().st_size)
-    with lan_sync.LanSyncServer(host, bind_host="127.0.0.1", broadcast=False, trusted_path=host_state) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        result = lan_sync.sync_with_peer(
-            peer, srv.code, client, trusted_path=client_state, confirm_sas=_confirm_codes(srv),
-        )
+    with lan_sync.LanSyncServer(host, bind_host="127.0.0.1", port=0, trusted_path=host_state) as srv:
+        peer_id = _pair(srv, client_state)
+        result = lan_sync.sync_with_peer(peer_id, client, trusted_path=client_state)
         assert result.pulled == 1 and not result.failures
         later = _make_stored_rev(host, "later-save", 128)
-        result = lan_sync.sync_with_peer(peer, "", client, trusted_path=client_state)
+        result = lan_sync.sync_with_peer(peer_id, client, trusted_path=client_state)
         assert result.pulled == 0 and result.failures == (("later-save", "quota"),)
         assert not (client / later.relative_to(host)).exists()
 
-    with lan_sync.LanSyncServer(host, bind_host="127.0.0.1", broadcast=False, trusted_path=host_state) as srv:
-        restarted = lan_sync.probe_peer("127.0.0.1", srv.port)
-        assert restarted.salt_hex != peer.salt_hex
-        result = lan_sync.sync_with_peer(restarted, "", client, trusted_path=client_state)
+    with lan_sync.LanSyncServer(host, bind_host="127.0.0.1", port=0, trusted_path=host_state) as srv:
+        assert lan_sync.edit_trusted_peer_address(peer_id, _address(srv), client_state)
+        result = lan_sync.sync_with_peer(peer_id, client, trusted_path=client_state)
         assert result.pulled == 0 and result.failures == (("later-save", "quota"),)
         assert other_peer in quota_entries
 
         monotonic = time.monotonic
         monkeypatch.setattr(lan_sync.time, "monotonic", lambda: monotonic() + 6 * 60 * 60 + 1)
-        result = lan_sync.sync_with_peer(restarted, "", client, trusted_path=client_state)
+        result = lan_sync.sync_with_peer(peer_id, client, trusted_path=client_state)
         assert result.pulled == 1 and not result.failures
         assert len(quota_entries) == 1 and other_peer not in quota_entries
     assert (client / later.relative_to(host)).is_file()
@@ -1342,12 +1714,10 @@ def test_revision_work_and_continuous_transfer_can_outlast_control_timeout(
     monkeypatch.setattr(lan_sync, "_check_revision_zip", slow_check)
     monkeypatch.setattr(lan_sync, "_send_revision", gradual_send)
     with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
     ) as srv:
-        result = lan_sync.sync_with_peer(
-            lan_sync.probe_peer("127.0.0.1", srv.port), srv.code, client, timeout=0.8,
-            trusted_path=tmp_path / "client.json", confirm_sas=_confirm_codes(srv),
-        )
+        peer_id = _pair(srv, tmp_path / "client.json")
+        result = lan_sync.sync_with_peer(peer_id, client, trusted_path=tmp_path / "client.json", timeout=0.8)
     assert not result.failures
     assert result.pulled == result.pushed == 1
 
@@ -1358,33 +1728,31 @@ def test_revision_requests_resume_activity_and_keep_totals_from_all_peers(tmp_pa
     _make_rev(host, "host-game", "rev-1", b"from host")
     upload = _make_rev(tmp_path / "client-b", "client-game", "rev-1", b"from client").read_bytes()
 
-    with lan_sync.LanSyncServer(host, bind_host="127.0.0.1", broadcast=False, trusted_path=host_state) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        result = lan_sync.sync_with_peer(
-            peer, srv.code, client_a, trusted_path=a_state, confirm_sas=_confirm_codes(srv),
-        )
+    with lan_sync.LanSyncServer(host, bind_host="127.0.0.1", port=0, trusted_path=host_state) as srv:
+        peer_id = _pair(srv, a_state)
+        result = lan_sync.sync_with_peer(peer_id, client_a, trusted_path=a_state)
         assert result.pulled == 1 and srv.activity.state == "completed"
-        a_id, a_token = _token_credentials(srv, a_state)
-        client_b_id = lan_sync.get_self_device_id(tmp_path / "b.json")
-        client_b_token = secrets.token_hex(32)
-        lan_sync.save_trusted_peer(client_b_id, "Client B", client_b_token, host_state)
+        a_id, a_context = _credentials(a_state)
+        b_state = tmp_path / "b.json"
+        _pair(srv, b_state)
+        client_b_id, b_context = _credentials(b_state)
 
         status, *_ = lan_sync._https_request(
-            peer.host, peer.port, "GET", "/rev/missing-game/rev-1",
-            key=a_token, peer_id=a_id, expected_fp=srv.cert_fp,
+            "127.0.0.1", srv.port, "GET", "/rev/missing-game/rev-1",
+            context=a_context, peer_id=a_id, expected_fp=srv.cert_fp,
         )
         assert status == 404
         assert srv.activity.state == "syncing"
 
         status, *_ = lan_sync._https_request(
-            peer.host, peer.port, "POST", "/sync-complete", body=b"{}",
-            key=bytes.fromhex(client_b_token), peer_id=client_b_id, expected_fp=srv.cert_fp,
+            "127.0.0.1", srv.port, "POST", "/sync-complete", body=b"{}",
+            context=b_context, peer_id=client_b_id, expected_fp=srv.cert_fp,
         )
         assert status == 200 and srv.activity.state == "completed"
 
         status, *_ = lan_sync._https_request(
-            peer.host, peer.port, "PUT", "/rev/client-game/rev-1", body=upload,
-            key=bytes.fromhex(client_b_token), peer_id=client_b_id, expected_fp=srv.cert_fp,
+            "127.0.0.1", srv.port, "PUT", "/rev/client-game/rev-1", body=upload,
+            context=b_context, peer_id=client_b_id, expected_fp=srv.cert_fp,
         )
         activity = srv.activity
         assert status == 201 and activity.state == "syncing"
@@ -1400,7 +1768,7 @@ def test_revision_requests_resume_activity_and_keep_totals_from_all_peers(tmp_pa
     ids=["duplicate", "malformed-json", "oversize-manifest"],
 )
 def test_invalid_revision_manifest_is_rejected(manifests: tuple[bytes, ...]) -> None:
-    from deckinstall.save_sync_repo import REV_MANIFEST
+    from home2play.save_sync_repo import REV_MANIFEST
 
     source = io.BytesIO()
     with zipfile.ZipFile(source, "w") as zf, warnings.catch_warnings():
@@ -1416,7 +1784,7 @@ def test_invalid_revision_manifest_is_rejected(manifests: tuple[bytes, ...]) -> 
 def test_sync_complete_bounds_report_size_and_preserves_local_failures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from deckinstall.save_sync_repo import REV_MANIFEST
+    from home2play.save_sync_repo import REV_MANIFEST
 
     host, client = tmp_path / "host", tmp_path / "client"
     client_state = tmp_path / "client.json"
@@ -1436,12 +1804,10 @@ def test_sync_complete_bounds_report_size_and_preserves_local_failures(
 
     monkeypatch.setattr(lan_sync, "_https_request", observe)
     with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
     ) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        result = lan_sync.sync_with_peer(
-            peer, srv.code, client, trusted_path=client_state, confirm_sas=_confirm_codes(srv),
-        )
+        peer_id = _pair(srv, client_state)
+        result = lan_sync.sync_with_peer(peer_id, client, trusted_path=client_state)
         assert len(result.failures) == 205
         assert len(reports) == 1 and len(reports[0]) <= 256 * 1024
         report = json.loads(reports[0])
@@ -1452,7 +1818,7 @@ def test_sync_complete_bounds_report_size_and_preserves_local_failures(
 
         # An oversized declared body must be rejected immediately, even with no body bytes arriving.
         conn = http.client.HTTPSConnection(
-            peer.host, peer.port, context=lan_sync._client_ssl_context(), timeout=2.0,
+            "127.0.0.1", srv.port, context=lan_sync._client_ssl_context(), timeout=2.0,
         )
         try:
             conn.request("POST", "/sync-complete", headers={"Content-Length": str(256 * 1024 + 1)})
@@ -1461,59 +1827,11 @@ def test_sync_complete_bounds_report_size_and_preserves_local_failures(
             conn.close()
 
 
-def _raw_get(
-    peer: lan_sync.DiscoveredPeer, srv: lan_sync.LanSyncServer, client_id: str, token: bytes, path: str,
-    extra_headers: dict[str, str] | None = None,
-) -> tuple[int, bytes]:
-    nonce, digest = secrets.token_hex(16), hashlib.sha256(b"").hexdigest()
-    conn = http.client.HTTPSConnection(peer.host, peer.port, context=lan_sync._client_ssl_context(), timeout=5)
-    try:
-        conn.request("GET", path, headers={
-            "X-Nonce": nonce, "X-Body-SHA256": digest, "X-Peer-Id": client_id,
-            "X-Sig": lan_sync.sign_request(token, "GET", path, nonce, srv.cert_fp, digest),
-            **(extra_headers or {}),
-        })
-        resp = conn.getresponse()
-        return resp.status, resp.read()
-    finally:
-        conn.close()
-
-
 def _wait_for(condition: Callable[[], bool], timeout: float = 5.0) -> None:
     deadline = time.monotonic() + timeout
     while not condition() and time.monotonic() < deadline:
         time.sleep(0.01)
     assert condition()
-
-
-def test_old_client_without_rev_limit_header_is_incompatible(tmp_path: Path) -> None:
-    host, client, client_state = tmp_path / "host", tmp_path / "client", tmp_path / "client.json"
-    _make_stored_rev(host, "big-game", 8192)
-    _make_rev(host, "small-game", "rev-1", b"fits")
-    with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
-    ) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        result = lan_sync.sync_with_peer(
-            peer, srv.code, client, trusted_path=client_state, confirm_sas=_confirm_codes(srv),
-        )
-        # The current client announces its limit, so nothing is hidden from it.
-        assert result.pulled == 2 and not result.failures
-        assert not srv.activity.failures
-
-        client_id, token = _token_credentials(srv, client_state)
-        status, body = _raw_get(peer, srv, client_id, token, "/manifest")
-        assert status == 426
-        assert body.decode() == tr("lan_sync.err.protocol")
-
-        status, body = _raw_get(
-            peer, srv, client_id, token, "/manifest", {"X-Max-Rev-Bytes": str(lan_sync.MAX_REV_BYTES)},
-        )
-        manifest = json.loads(body)
-        assert {g: r for g, r in manifest.items() if isinstance(r, list)} == {
-            "big-game": ["rev-1"], "small-game": ["rev-1"],
-        }
-        assert not srv.activity.failures
 
 
 def test_manifest_survives_running_slugs_and_game_name_errors(
@@ -1530,20 +1848,18 @@ def test_manifest_survives_running_slugs_and_game_name_errors(
 
     monkeypatch.setattr(lan_sync, "_game_names", broken_names)
     with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
         running_slugs=broken_running,
     ) as srv:
-        result = lan_sync.sync_with_peer(
-            lan_sync.probe_peer("127.0.0.1", srv.port), srv.code, client,
-            trusted_path=tmp_path / "client.json", confirm_sas=_confirm_codes(srv),
-        )
+        peer_id = _pair(srv, tmp_path / "client.json")
+        result = lan_sync.sync_with_peer(peer_id, client, trusted_path=tmp_path / "client.json")
     assert result.pulled == 1 and result.peer_running == () and result.peer_game_names == ()
 
 
 def test_game_names_are_cached_per_revision_file_and_bounded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from deckinstall.save_sync_repo import REV_MANIFEST
+    from home2play.save_sync_repo import REV_MANIFEST
 
     def make(name: str) -> None:
         path = _make_rev(tmp_path, "game", "rev-1", b"save")
@@ -1574,7 +1890,7 @@ def test_game_name_reports_are_capped_in_count_and_length(tmp_path: Path) -> Non
     names = lan_sync._read_game_names(raw)
     assert len(names) == 5000 and all(len(name) == 200 for name in names.values())
     with lan_sync.LanSyncServer(
-        tmp_path / "host", bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        tmp_path / "host", bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
     ) as srv:
         assert srv._httpd is not None
         srv._httpd.record_activity(game_names=raw)
@@ -1602,22 +1918,28 @@ def test_revision_hash_is_cached_until_the_file_changes_and_cache_is_bounded(
     monkeypatch.setattr(lan_sync, "_revision_hash", counting)
     monkeypatch.setattr(lan_sync, "REVISION_CACHE_ENTRIES", 3)
     with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
     ) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        lan_sync.sync_with_peer(peer, srv.code, client, trusted_path=client_state, confirm_sas=_confirm_codes(srv))
+        peer_id = _pair(srv, client_state)
+        lan_sync.sync_with_peer(peer_id, client, trusted_path=client_state)
         assert len(hashed) == 4  # one per revision pulled by the first client
-        client_id, token = _token_credentials(srv, client_state)
+        client_id, context = _credentials(client_state)
         assert srv._httpd is not None and len(srv._httpd.revision_hashes) == 3
         before = len(hashed)
         for _ in range(2):
-            status, _body = _raw_get(peer, srv, client_id, token, "/rev/extra-4/rev-1")
+            status, *_ = lan_sync._https_request(
+                "127.0.0.1", srv.port, "GET", "/rev/extra-4/rev-1",
+                context=context, peer_id=client_id, expected_fp=srv.cert_fp,
+            )
             assert status == 200
         assert len(hashed) == before  # extra-4 was the newest cached entry
 
         rev.unlink()
         _make_rev(host, "game", "rev-1", b"changed save contents")
-        status, _body = _raw_get(peer, srv, client_id, token, "/rev/game/rev-1")
+        status, *_ = lan_sync._https_request(
+            "127.0.0.1", srv.port, "GET", "/rev/game/rev-1",
+            context=context, peer_id=client_id, expected_fp=srv.cert_fp,
+        )
         assert status == 200 and len(hashed) == before + 1
 
 
@@ -1630,12 +1952,12 @@ def test_upload_total_deadline_aborts_trickling_put_and_releases_quota(
     monkeypatch.setattr(lan_sync, "TRANSFER_BASE_SECS", 0.6)
     monkeypatch.setattr(lan_sync, "TRANSFER_MIN_BYTES_PER_SEC", 10**12)
     with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
     ) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        lan_sync.sync_with_peer(peer, srv.code, client, trusted_path=client_state, confirm_sas=_confirm_codes(srv))
-        client_id, token = _token_credentials(srv, client_state)
-        path, nonce = "/rev/game/rev-1", secrets.token_hex(16)
+        peer_id = _pair(srv, client_state)
+        lan_sync.sync_with_peer(peer_id, client, trusted_path=client_state)
+        client_id, context = _credentials(client_state)
+        path = "/rev/game/rev-1"
         digest = hashlib.sha256(data).hexdigest()
 
         def trickle() -> object:
@@ -1643,11 +1965,10 @@ def test_upload_total_deadline_aborts_trickling_put_and_releases_quota(
                 yield data[i * 100:(i + 1) * 100]
                 time.sleep(0.1)
 
-        conn = http.client.HTTPSConnection(peer.host, peer.port, context=lan_sync._client_ssl_context(), timeout=5)
+        conn = http.client.HTTPSConnection("127.0.0.1", srv.port, context=context, timeout=5)
         try:
             conn.request("PUT", path, body=trickle(), headers={
-                "X-Nonce": nonce, "X-Body-SHA256": digest, "X-Peer-Id": client_id,
-                "X-Sig": lan_sync.sign_request(token, "PUT", path, nonce, srv.cert_fp, digest),
+                "X-home2play-Protocol": lan_sync.PROTO_VERSION, "X-SHA256": digest, "X-Peer-Id": client_id,
                 "Content-Length": str(len(data)),
             })
         except OSError:
@@ -1665,23 +1986,22 @@ def test_active_requests_count_open_transfers(tmp_path: Path) -> None:
     client_state = tmp_path / "client.json"
     data = _make_stored_rev(tmp_path / "source", "game", 2 * 1024 * 1024).read_bytes()
     with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
     ) as srv:
-        peer = lan_sync.probe_peer("127.0.0.1", srv.port)
-        lan_sync.sync_with_peer(peer, srv.code, client, trusted_path=client_state, confirm_sas=_confirm_codes(srv))
+        peer_id = _pair(srv, client_state)
+        lan_sync.sync_with_peer(peer_id, client, trusted_path=client_state)
         # The server thread decrements after the client already has the response: wait for it.
         deadline = time.monotonic() + 5
         while srv.activity.active_requests and time.monotonic() < deadline:
             time.sleep(0.01)
         assert srv.activity.active_requests == 0
-        client_id, token = _token_credentials(srv, client_state)
-        path, nonce = "/rev/game/rev-1", secrets.token_hex(16)
+        client_id, context = _credentials(client_state)
+        path = "/rev/game/rev-1"
         digest = hashlib.sha256(data).hexdigest()
-        conn = http.client.HTTPSConnection(peer.host, peer.port, context=lan_sync._client_ssl_context(), timeout=5)
+        conn = http.client.HTTPSConnection("127.0.0.1", srv.port, context=context, timeout=5)
         try:
             conn.request("PUT", path, body=data[:1000], headers={
-                "X-Nonce": nonce, "X-Body-SHA256": digest, "X-Peer-Id": client_id,
-                "X-Sig": lan_sync.sign_request(token, "PUT", path, nonce, srv.cert_fp, digest),
+                "X-home2play-Protocol": lan_sync.PROTO_VERSION, "X-SHA256": digest, "X-Peer-Id": client_id,
                 "Content-Length": str(len(data)),
             })
             _wait_for(lambda: srv.activity.active_requests == 1)
@@ -1708,11 +2028,84 @@ def test_revision_temp_cleanup_errors_never_block_the_server(
     monkeypatch.setattr(Path, failing, guarded)
     lan_sync._clean_revision_temps(host)
     with lan_sync.LanSyncServer(
-        host, bind_host="127.0.0.1", broadcast=False, trusted_path=tmp_path / "host.json",
+        host, bind_host="127.0.0.1", port=0, trusted_path=tmp_path / "host.json",
     ) as srv:
-        monkeypatch.undo()
-        result = lan_sync.sync_with_peer(
-            lan_sync.probe_peer("127.0.0.1", srv.port), srv.code, client,
-            trusted_path=tmp_path / "client.json", confirm_sas=_confirm_codes(srv),
-        )
+        monkeypatch.setattr(Path, failing, original)
+        peer_id = _pair(srv, tmp_path / "client.json")
+        result = lan_sync.sync_with_peer(peer_id, client, trusted_path=tmp_path / "client.json")
     assert result.pulled == 1
+
+
+def test_address_shows_the_default_port_only_when_it_is_not_the_default() -> None:
+    """The user types what the other screen shows: a plain IP for the default port."""
+    assert lan_sync.format_address("192.168.0.31", lan_sync.DEFAULT_PORT) == "192.168.0.31"
+    assert lan_sync.format_address("192.168.0.31", 5000) == "192.168.0.31:5000"
+    assert lan_sync.format_address("fe80::1", 5000) == "[fe80::1]:5000"
+    for host, port in (("192.168.0.31", lan_sync.DEFAULT_PORT), ("fe80::1", lan_sync.DEFAULT_PORT),
+                       ("deck.local", 5000), ("fe80::1", 5000)):
+        assert lan_sync.parse_address(lan_sync.format_address(host, port)) == (host, port)
+
+
+def test_lan_sync_logs_lifecycle_pairing_and_sync_totals(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    host_repo, client_repo = tmp_path / "host", tmp_path / "client"
+    _make_rev(host_repo, "game-a", "rev-1", b"from-host")
+    _make_rev(client_repo, "game-b", "rev-2", b"from-client")
+    host_trust = tmp_path / "host.json"
+    client_trust = tmp_path / "client.json"
+    seen_sas: list[str] = []
+
+    with lan_sync.LanSyncServer(
+        host_repo, "HostDeck", bind_host="127.0.0.1", port=0, trusted_path=host_trust,
+    ) as srv:
+        port = srv.port
+        srv.open_pairing()
+
+        base_confirm = _confirm_codes(srv)
+
+        def confirm(device: str, sas: str) -> bool:
+            seen_sas.append(sas)
+            return base_confirm(device, sas)
+
+        peer_id = lan_sync.pair_with_peer(_address(srv), confirm, trusted_path=client_trust)
+        result = lan_sync.sync_with_peer(peer_id, client_repo, trusted_path=client_trust)
+        assert (result.pushed, result.pulled) == (1, 1)
+        srv.close_pairing()
+
+    info_messages = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+    joined = "\n".join(info_messages)
+    assert f"LAN sync server started on TCP port {port} (no discovery)" in joined
+    assert f"LAN sync server stopped (TCP port {port})" in joined
+    assert "LAN pairing mode opened" in joined
+    assert "LAN pairing mode closed" in joined
+    assert "LAN pairing completed with HostDeck (127.0.0.1)" in joined
+    assert "LAN sync started with HostDeck (127.0.0.1)" in joined
+    assert "LAN sync completed with HostDeck (127.0.0.1): sent=1, received=1" in joined
+    assert "LAN sync session started with " in joined
+    assert "sent=1, received=1" in joined
+    assert "LAN sync session ended with " in joined
+    for sas in seen_sas:
+        assert sas not in joined
+    assert srv.cert_fp not in joined
+
+
+def test_server_falls_back_to_a_free_port_when_the_default_is_taken(tmp_path: Path) -> None:
+    """Another program may hold the port (error 98): the sync window must still open."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen(1)
+        taken = busy.getsockname()[1]
+        with lan_sync.LanSyncServer(
+            tmp_path / "repo", "Host", bind_host="127.0.0.1", port=taken,
+            trusted_path=tmp_path / "trusted.json", discovery_port=None,
+        ) as srv:
+            assert srv.port not in (0, taken)
+            with socket.create_connection(("127.0.0.1", srv.port), timeout=2):
+                pass
+
+
+def test_default_port_is_outside_the_linux_ephemeral_range() -> None:
+    assert 1024 < lan_sync.DEFAULT_PORT < 32768
+    assert lan_sync.DISCOVERY_PORT == lan_sync.DEFAULT_PORT

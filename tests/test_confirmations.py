@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from deckinstall.ui_cards import ask_yes_no
+from home2play.ui_cards import ask_yes_no
 
 
 def test_no_qmessagebox_question_without_default_button() -> None:
@@ -81,7 +81,7 @@ def test_no_message_box_defaults_to_yes() -> None:
 def test_enter_on_delete_unverified_saves_deletes_nothing(monkeypatch) -> None:
     from types import SimpleNamespace
 
-    from deckinstall import ui_maintenance
+    from home2play import ui_maintenance
 
     QApplication.instance() or QApplication([])
     cand = SimpleNamespace(

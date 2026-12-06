@@ -11,10 +11,20 @@ from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea, QTableWidgetItem, QWidget
 
-from deckinstall import extractor, i18n, library, library_extras, save_sync, ui, ui_workers
-from deckinstall.standalone import StandaloneGame
-from deckinstall.ui_cards import _SortableTableItem
-from deckinstall.ui_dialogs import save_sync_dialog
+from home2play import (
+    extractor,
+    i18n,
+    library,
+    library_extras,
+    save_sync,
+    ui,
+    ui_flow_install,
+    ui_flow_library,
+    ui_workers,
+)
+from home2play.standalone import StandaloneGame
+from home2play.ui_cards import _SortableTableItem
+from home2play.ui_dialogs import save_sync_dialog
 
 
 def _make_offscreen_window(tmp_path: Path, monkeypatch) -> ui.MainWindow:
@@ -279,9 +289,9 @@ def test_standalone_offline_warning_defaults_to_cancel_and_allows_play(tmp_path:
     win = _make_offscreen_window(tmp_path, monkeypatch)
     try:
         assert ui._wait_for_workers(app, win, 5)
-        monkeypatch.setattr(ui, "find_steam_root", lambda: None)
+        monkeypatch.setattr(ui_flow_library, "find_steam_root", lambda: None)
         monkeypatch.setattr(ui, "list_umu_proton_dirs", lambda: [])
-        monkeypatch.setattr(ui, "list_default_proton_dirs", lambda: [])
+        monkeypatch.setattr(ui_flow_library, "list_default_proton_dirs", lambda: [])
         monkeypatch.setattr(ui, "is_network_available", lambda: False)
         monkeypatch.setattr(win, "_confirm_play_with_low_memory", lambda _name: True)
         monkeypatch.setattr(win, "_close_stale_instance", lambda _key, _obj, start: start())
@@ -323,7 +333,7 @@ def test_play_with_pinned_or_local_proton_skips_offline_probe(tmp_path: Path, mo
         assert ui._wait_for_workers(app, win, 5)
         probe = mock.Mock(side_effect=AssertionError("network should not be needed"))
         monkeypatch.setattr(ui, "is_network_available", probe)
-        monkeypatch.setattr("deckinstall.runtime_manager.find_system_umu_run", lambda: tmp_path / "umu-run")
+        monkeypatch.setattr("home2play.runtime_manager.find_system_umu_run", lambda: tmp_path / "umu-run")
         monkeypatch.setattr(win, "_confirm_play_with_low_memory", lambda _name: True)
         monkeypatch.setattr(win, "_close_stale_instance", lambda _key, _obj, start: start())
         launched = []
@@ -333,12 +343,12 @@ def test_play_with_pinned_or_local_proton_skips_offline_probe(tmp_path: Path, mo
             tmp_path / "launch.sh", tmp_path / "game.desktop",
         )
         monkeypatch.setattr(win, "_selected_library_item", lambda: ("standalone", game))
-        monkeypatch.setattr(ui, "list_default_proton_dirs", lambda: [])
+        monkeypatch.setattr(ui_flow_library, "list_default_proton_dirs", lambda: [])
         win._play_selected_game()
         game.proton_name = "Proton 10.0"
         win._play_selected_game()
         game.proton_name = ""
-        monkeypatch.setattr(ui, "list_default_proton_dirs", lambda: [tmp_path / "UMU-Proton"])
+        monkeypatch.setattr(ui_flow_library, "list_default_proton_dirs", lambda: [tmp_path / "UMU-Proton"])
         monkeypatch.setattr(ui, "list_umu_proton_dirs", lambda: [tmp_path / "UMU-Proton"])
         win._play_selected_game()
         assert win._check_standalone_runtime_online()
@@ -359,7 +369,7 @@ def test_gog_probes_network_only_on_wine_fallback(tmp_path: Path, monkeypatch, u
     monkeypatch.setattr(win, "_selected_library", lambda: (True, None))
     monkeypatch.setattr(win, "_check_standalone_runtime_online", probed)
     monkeypatch.setattr(win, "_refresh_games", lambda: None)
-    monkeypatch.setattr(ui.classify, "is_gog_installer", lambda _: True)
+    monkeypatch.setattr(ui_flow_install.classify, "is_gog_installer", lambda _: True)
     unpack = mock.Mock(return_value=tmp_path, side_effect=extractor.ToolMissingError() if use_wine else None)
     monkeypatch.setattr(ui_workers, "extract_gog_installer", unpack)
     monkeypatch.setattr(ui_workers, "run_windows_installer", wine)
@@ -443,7 +453,7 @@ def test_mount_poll_waits_for_the_librarys_first_load(tmp_path: Path, monkeypatc
 
 def test_tech_walk_does_not_stat_code_folder_names_per_game(tmp_path: Path, monkeypatch) -> None:
     # Probing every conventional code-folder name (15 names x 3 spellings) for each game cost ~1 s at 3,000 games.
-    from deckinstall import gameinfo
+    from home2play import gameinfo
 
     game = tmp_path / "game"
     (game / "Binaries" / "Win64").mkdir(parents=True)
@@ -496,7 +506,7 @@ def test_library_list_uses_the_screen_at_1280x800(tmp_path: Path, monkeypatch) -
 
 def test_tech_walk_reaches_code_folders_past_a_huge_root(tmp_path: Path) -> None:
     # Thousands of loose files at the root used to use up the budget before Engine/Binaries was read.
-    from deckinstall import gameinfo
+    from home2play import gameinfo
 
     game = tmp_path / "game"
     code = game / "Engine" / "Binaries"
@@ -508,3 +518,33 @@ def test_tech_walk_reaches_code_folders_past_a_huge_root(tmp_path: Path) -> None
     exe.write_bytes(b"MZ")
     tree = gameinfo._Tree(game, max_depth=3, max_entries=60)
     assert "unityplayer.dll" in tree.files
+
+
+@pytest.mark.parametrize("gaming_mode", [True, False])
+def test_desktop_only_notice_shows_only_in_gaming_mode(tmp_path: Path, monkeypatch, gaming_mode: bool) -> None:
+    from home2play import ui_pages
+
+    monkeypatch.setattr(ui_pages, "is_gamescope_session", lambda: gaming_mode)
+    win = _make_offscreen_window(tmp_path, monkeypatch)
+    try:
+        assert win.desktop_only_banner.isHidden() is not gaming_mode
+        assert "Desktop Mode" in win.desktop_only_banner.text()
+    finally:
+        win.close()
+        win.deleteLater()
+
+
+def test_cover_grid_asks_for_a_full_row_of_covers(tmp_path: Path, monkeypatch) -> None:
+    """The layout never squeezes the grid below one row, so the first row needs no scroll bar."""
+    app = QApplication.instance() or QApplication([])
+    win = _make_offscreen_window(tmp_path, monkeypatch)
+    try:
+        win.resize(1024, 640)
+        win.show()
+        app.processEvents()
+        grid = win.library_grid
+        assert grid.minimumSizeHint().height() >= grid.gridSize().height() + 2 * grid.frameWidth()
+        row = grid.gridSize().height()
+        assert 1.4 * row < grid.maximumHeight() - 2 * grid.frameWidth() < 1.7 * row  # a row and a half
+    finally:
+        win.close()

@@ -3,7 +3,7 @@
 set -Eeuo pipefail
 appdir=$(realpath -- "${1:?AppDir path required}")
 tools=$(cd -- "$(dirname -- "$0")" && pwd)
-scratch=$(mktemp -d "${TMPDIR:-/tmp}/deckinstall-tls.XXXXXXXX")
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/home2play-tls.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
   -subj /CN=localhost -keyout "$scratch/key.pem" -out "$scratch/cert.pem" > /dev/null 2>&1

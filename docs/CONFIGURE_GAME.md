@@ -8,14 +8,14 @@ Click **Apply** to save Proton and launch option changes. The executable picker,
 
 ## Switch mode or change the executable
 
-The dialog starts with **Runs with** and **Executable**. The first row shows the game's mode. For a game managed by DeckInstall, it also shows the mode switch when available. The second row shows which file starts the game.
+The dialog starts with **Runs with** and **Executable**. The first row shows the game's mode. For a game managed by home2play, it also shows the mode switch when available. The second row shows which file starts the game.
 
 - **Run with Steam…** removes the Standalone menu and desktop launchers, links `compatdata/<appid>` to the existing prefix and adds the Steam shortcut.
-- **Run standalone…** removes the Steam shortcut and creates the menu or desktop launchers you choose. DeckInstall keeps the `compatdata` link if another Steam account still uses it.
+- **Run in Standalone mode…** removes the Steam shortcut and creates the menu or desktop launchers you choose. home2play keeps the `compatdata` link if another Steam account still uses it.
 
-Your game files, prefix and saves stay in place when you switch modes. In Standalone mode, use **More options > Mode and shortcuts** to show or hide the menu and desktop launchers.
+Your game files, prefix and saves stay in place when you switch modes. In Standalone mode, use **Mode and shortcuts** to show or hide the menu and desktop launchers.
 
-For a managed game, pick another detected `.exe` from **Executable**. DeckInstall saves the choice immediately and automatically queues a shortcut repair when you change the executable from the game's managed Steam shortcut. Close Steam to let DeckInstall apply the queued change. To inspect the game folder, open **More options** and use **Open folder** in **Game files**.
+For a managed game, pick another detected `.exe` from **Executable**. home2play saves the choice immediately and automatically queues a shortcut repair when you change the executable from the game's managed Steam shortcut. Close Steam to let home2play apply the queued change. To inspect the game folder, use **Open folder** in **Game files**.
 
 ## Proton
 
@@ -25,17 +25,17 @@ There is no GPU setting. On a laptop with integrated and dedicated graphics, Dir
 
 ## OptiScaler and launch options
 
-Expand **More options** to see the game-specific settings.
+All the game-specific settings are listed below the header, one section after another; scroll to reach them.
 
 ### OptiScaler (DLSS, FSR, XeSS)
 
-OptiScaler works with 64-bit Windows games that ship an upscaler (DLSS, FSR 2 or newer, XeSS or Streamline) and use DirectX 11, DirectX 12, Vulkan or a graphics API DeckInstall couldn't detect. `x86` and `ARM64` executables are not supported. For incompatible games, the OptiScaler options and action buttons are hidden and only the status reason is shown.
+OptiScaler works with 64-bit Windows games that ship an upscaler (DLSS, FSR 2 or newer, XeSS or Streamline) and use DirectX 11, DirectX 12, Vulkan or a graphics API home2play couldn't detect. `x86` and `ARM64` executables are not supported. For incompatible games, the OptiScaler options and action buttons are hidden and only the status reason is shown.
 
-Choose **Auto** to let DeckInstall pick an upscaler for your GPU, or select FSR 2.1, FSR 2.2, FSR 3.1, XeSS or DLSS. The bulk OptiScaler dialog in the Library uses those same upscaler names when it lists compatibility results.
+Choose **Auto** to let home2play pick an upscaler for your GPU, or select FSR 2.1, FSR 2.2, FSR 3.1, XeSS or DLSS. The bulk OptiScaler dialog in the Library uses those same upscaler names when it lists compatibility results.
 
 For frame generation, choose **Auto**, **Upscale only**, **OptiFG** or **Nukems** (DLSSG-to-FSR3). You can also set DXGI GPU spoofing and enable the in-game menu, which opens with `Insert`.
 
-DeckInstall picks a safe proxy DLL (`dxgi.dll` or another) so it doesn't clash with ReShade or OnlineFix. Every install is logged in a journal. DLLs that would be overwritten are backed up as `.deckinstall.bak`, and if something fails the install rolls back. When OptiScaler is already installed, DeckInstall also checks those backed-up files so native upscalers remain detected. You can remove OptiScaler cleanly at any time.
+home2play picks a safe proxy DLL (`dxgi.dll` or another) so it doesn't clash with ReShade or OnlineFix. Every install is logged in a journal. DLLs that would be overwritten are backed up as `.deckinstall.bak`, and if something fails the install rolls back. When OptiScaler is already installed, home2play also checks those backed-up files so native upscalers remain detected. You can remove OptiScaler cleanly at any time.
 
 ### Launch options
 
@@ -57,18 +57,18 @@ These controls set options for Proton, DXVK, VKD3D-Proton or launch helpers. Har
 | Write a detailed log | `UMU_LOG=1` `PROTON_LOG=1` | Writes verbose UMU and Proton logs for troubleshooting. |
 | Final launch line | Raw launch options | Lets you edit the final launch line by hand. |
 
-When DeckInstall rewrites a launcher (`launch.sh`), it keeps the file private (user-only permissions). When it updates an outdated launcher, it keeps the old one as a `.prev` copy.
+When home2play rewrites a launcher (`launch.sh`), it keeps the file private (user-only permissions) and delegates execution to `home2play run <uid>`. When it updates an outdated launcher, it keeps the old one as a `.prev` copy.
 
-Before/after launch commands (pre/post launch hooks) are no longer supported: they stop running, stay stored in the game manifest, and DeckInstall shows a one-time notice per game.
+Before/after launch commands (pre/post launch hooks) are no longer supported: they stop running, stay stored in the game manifest, and home2play shows a one-time notice per game.
 
 ### Preferences for the next install
 
-When DeckInstall saves launch preferences, it remembers only the general settings for the next install: MangoHud and its display settings and the local shader cache. Compatibility workarounds, custom launch text and DLL overrides are excluded from the saved preferences.
+When home2play saves launch preferences, it remembers only the general settings for the next install: MangoHud and its display settings and the local shader cache. Compatibility workarounds, custom launch text and DLL overrides are excluded from the saved preferences.
 
 ## Wine prefix and tools
 
 - **Install Dependencies (winetricks)…** runs the `winetricks` that comes with UMU-Proton through `umu-run winetricks`, inside the same Steam Runtime container as the game. It skips anything already installed in the prefix. If the selected Proton doesn't include Winetricks, the button is greyed out and tells you to select UMU-Proton first.
 - **Run `.exe` in Prefix…** starts an `.exe` or `.msi` inside the game's Wine prefix. Use it for patches, trainers, mod managers or redistributables.
 - In the Winetricks dialog, the Wine tools open `winecfg`, `regedit` or `taskmgr`, or change the Windows version the prefix reports (`win10`, `win11`, `win7` and others).
-- **Move Compatdata to microSD…** and **Restore Compatdata to Internal Storage…** move the `compatdata` folder of a Steam shortcut DeckInstall doesn't manage to or from a microSD card.
+- **Move Compatdata to microSD…** and **Restore Compatdata to Internal Storage…** move the `compatdata` folder of a Steam shortcut home2play doesn't manage to or from a microSD card.
 - **View Last Execution Log…** opens the game's run log. Managed games keep their last 5 `run.log` files with user-only permissions, and launch option values are masked in the log. Steam shortcuts show the older `<name>.log` if there is one.

@@ -10,9 +10,9 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import ludusavi as lds
-from deckinstall import save_sync
-from deckinstall.ui_dialogs import save_sync_dialog as ssd
+from home2play import cleanup, save_sync
+from home2play import ludusavi as lds
+from home2play.ui_dialogs import save_sync_dialog as ssd
 
 SAVE_REL = "drive_c/users/steamuser/Documents/My Game/slot1.sav"
 
@@ -69,12 +69,8 @@ def test_uninstalled_game_keeps_its_row_with_real_name(tmp_path: Path) -> None:
     snaps = tmp_path / "x" / "snapshots"
     save_sync.auto_snapshot(prefix, "Héllo: World", "uninstall", dest_root=snaps)
     archives = save_sync.list_save_archives(tmp_path / "x", tmp_path / "legacy")
-    orig = save_sync.DEFAULT_SNAPSHOTS_DIR
-    save_sync.DEFAULT_SNAPSHOTS_DIR = snaps
-    try:
+    with mock.patch.object(save_sync, "snapshots_dir", return_value=snaps):
         rows = ssd.build_save_rows([], archives)  # the game is gone from every list
-    finally:
-        save_sync.DEFAULT_SNAPSHOTS_DIR = orig
     assert len(rows) == 1 and rows[0].target is None and rows[0].snapshots == 1
     assert rows[0].name == "Héllo: World"
 
@@ -86,8 +82,8 @@ def test_page_imports_backup_of_games_not_installed(tmp_path: Path) -> None:
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall import ui
-    from deckinstall.i18n import tr
+    from home2play import ui
+    from home2play.i18n import tr
 
     app = QApplication.instance() or QApplication([])
     _backup(tmp_path, "Alpha")
@@ -100,7 +96,7 @@ def test_page_imports_backup_of_games_not_installed(tmp_path: Path) -> None:
         mock.patch.object(
             ssd, "list_save_archives", lambda: save_sync.list_save_archives(tmp_path / "x", tmp_path / "legacy")
         ),
-        mock.patch.object(save_sync, "DEFAULT_SNAPSHOTS_DIR", snaps),
+        mock.patch.object(save_sync, "snapshots_dir", return_value=snaps),
     ):
         win = ui.MainWindow(app)
         try:
@@ -249,13 +245,18 @@ def test_old_snapshot_without_fingerprint_is_recognized(tmp_path: Path) -> None:
 
 
 def test_find_import_duplicates_keeps_the_newest(tmp_path: Path) -> None:
+    home = tmp_path / "home"
     folder = _backup(tmp_path)
-    snaps = tmp_path / "snaps"
-    first, *_ = lds.import_ludusavi_to_snapshot(folder, home=tmp_path / "home", dest_root=snaps)
+    snaps = home / "home2play" / "saves" / "snapshots"
+    first, *_ = lds.import_ludusavi_to_snapshot(folder, home=home, dest_root=snaps)
     assert first is not None
     older = first.parent / "20000101-000000-ludusavi-import.zip"  # an older version imported it before
     older.write_bytes(first.read_bytes())
     assert lds.find_import_duplicates(snaps) == [older]
+    assert [
+        candidate.path for candidate in cleanup.find_cleanup_candidates(home_dir=home, extra_external_roots=[])
+        if candidate.category == "Duplicate Save Snapshot"
+    ] == [older]
 
 
 def test_reimport_of_an_older_state_becomes_the_newest(tmp_path: Path) -> None:
@@ -287,7 +288,7 @@ def test_existing_snapshots_match_the_installed_game_by_name(tmp_path: Path) -> 
     archives = save_sync.list_save_archives(tmp_path / "x", tmp_path / "legacy")  # empty roots: nothing
     assert ssd.existing_snapshots_for("Returnal", archives) == []
     entry = save_sync.SaveArchiveEntry(first, "save_snapshot", "", first.parent.name, 1.0, 1)
-    with mock.patch.object(save_sync, "DEFAULT_SNAPSHOTS_DIR", snaps):
+    with mock.patch.object(save_sync, "snapshots_dir", return_value=snaps):
         assert ssd.existing_snapshots_for("Returnal", [entry]) == [entry]  # "Returnal™" == "Returnal"
         assert ssd.existing_snapshots_for("Other Game", [entry]) == []
         state = save_sync.SaveArchiveEntry(first, "state_snapshot", "", first.parent.name, 2.0, 1)
@@ -317,7 +318,7 @@ def test_offer_existing_saves_restores_the_newest_when_accepted(tmp_path: Path) 
 
 
 def test_restore_offer_shows_origin_size_file_and_defaults_to_no(tmp_path: Path) -> None:
-    from deckinstall.i18n import tr
+    from home2play.i18n import tr
 
     game = mock.Mock(prefix_dir=tmp_path / "pfx", game_dir=tmp_path / "g", steam_appid=1245620)
     game.name = "Elden Ring"

@@ -8,8 +8,8 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from deckinstall import optiscaler, save_sync, standalone
-from deckinstall.ui_dialogs import save_sync_dialog
+from home2play import optiscaler, save_sync, standalone
+from home2play.ui_dialogs import save_sync_dialog
 
 
 class OptiScalerSnapshotTests(unittest.TestCase):
@@ -46,7 +46,7 @@ class OptiScalerSnapshotTests(unittest.TestCase):
             payload.mkdir()
             (payload / "OptiScaler.dll").write_bytes(b"proxy")
 
-            with mock.patch.object(save_sync, "DEFAULT_SNAPSHOTS_DIR", root / "snapshots"):
+            with mock.patch.object(save_sync, "snapshots_dir", return_value=root / "snapshots"):
                 state = optiscaler.install_optiscaler_for_game(
                     exe, payload_dir=payload, prefix_dir=prefix, game_name="Large prefix",
                 )
@@ -129,8 +129,8 @@ class InstallButtonTests(unittest.TestCase):
         from PySide6.QtCore import QSettings
         from PySide6.QtWidgets import QApplication
 
-        from deckinstall import ui
-        from deckinstall.i18n import tr
+        from home2play import ui, ui_flow_install
+        from home2play.i18n import tr
 
         app = QApplication.instance() or QApplication([])
         with (
@@ -140,7 +140,7 @@ class InstallButtonTests(unittest.TestCase):
             mock.patch.object(ui, "find_steam_root", return_value=None),
             mock.patch.object(ui, "list_standalone_games", return_value=[]),
             mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
-            mock.patch.object(ui, "scan_all_games", return_value=[]),
+            mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
         ):
             win = ui.MainWindow(app)
             try:
@@ -165,8 +165,8 @@ class UniqueLibraryActionTests(unittest.TestCase):
         from PySide6.QtCore import QSettings, Qt
         from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
-        from deckinstall import ui
-        from deckinstall.i18n import tr
+        from home2play import ui
+        from home2play.i18n import tr
 
         app = QApplication.instance() or QApplication([])
         with (
@@ -225,8 +225,8 @@ class SortableTablesTests(unittest.TestCase):
         from PySide6.QtCore import QSettings, Qt
         from PySide6.QtWidgets import QApplication, QTableWidget
 
-        from deckinstall import ui
-        from deckinstall.ui_cards import _SortableTableItem
+        from home2play import ui
+        from home2play.ui_cards import _SortableTableItem
 
         app = QApplication.instance() or QApplication([])
         small = _SortableTableItem("500.0 MB", 500 * 1024 * 1024)
@@ -262,8 +262,8 @@ class SortableTablesTests(unittest.TestCase):
                     self.assertIsInstance(widget, QTableWidget)
                     self.assertTrue(widget.isSortingEnabled())
                 # Cleanup opens largest first and supports alternative sort orders.
-                from deckinstall import ui_maintenance
-                from deckinstall.cleanup import CleanupCandidate
+                from home2play import ui_maintenance
+                from home2play.cleanup import CleanupCandidate
 
                 self.assertTrue(win.maint_list.isSortingEnabled())
                 self.assertTrue(win.maint_list.horizontalHeader().sectionsClickable())
@@ -298,7 +298,7 @@ class SortableTablesTests(unittest.TestCase):
 
 class StandaloneRestoreAndSavesTabTests(unittest.TestCase):
     def test_old_backup_check_maps_standalone_games_without_steam(self) -> None:
-        from deckinstall import steam_vdf
+        from home2play import steam_prefixes
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -330,10 +330,10 @@ class StandaloneRestoreAndSavesTabTests(unittest.TestCase):
                 mock.patch.dict("os.environ", {"HOME": str(root)}),
                 mock.patch.object(standalone, "list_standalone_games", return_value=[sa]),
             ):
-                self.assertTrue(steam_vdf.save_backup_matches_installed_games(None, zip_path))
+                self.assertTrue(steam_prefixes.save_backup_matches_installed_games(None, zip_path))
                 with zipfile.ZipFile(zip_path, "a") as zf:  # a Steam-only save has no home here
                     zf.writestr("3000000001/users/steamuser/Documents/steam_only.sav", b"SKIPME")
-                self.assertFalse(steam_vdf.save_backup_matches_installed_games(None, zip_path))
+                self.assertFalse(steam_prefixes.save_backup_matches_installed_games(None, zip_path))
 
     def test_list_save_archives_discovers_backups_and_snapshots(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -368,9 +368,9 @@ class LibraryColumnsFilterAndLogsTests(unittest.TestCase):
         from PySide6.QtCore import QSettings
         from PySide6.QtWidgets import QApplication
 
-        from deckinstall import ui
-        from deckinstall.launcher_scan import ExternalLauncherGame
-        from deckinstall.steam_vdf import ShortcutEntry
+        from home2play import ui
+        from home2play.launcher_scan import ExternalLauncherGame
+        from home2play.steam_vdf import ShortcutEntry
 
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as tmp:
@@ -516,7 +516,7 @@ class LibraryColumnsFilterAndLogsTests(unittest.TestCase):
                     app.processEvents()
 
     def test_get_game_log_path_and_dir_size_bytes_many(self) -> None:
-        from deckinstall import steam_paths, ui_cards
+        from home2play import steam_paths, ui_cards
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -528,9 +528,9 @@ class LibraryColumnsFilterAndLogsTests(unittest.TestCase):
             (d2 / "b.bin").write_bytes(b"y" * 250)
             self.assertEqual(steam_paths.dir_size_bytes_many([d1, d2, d1]), 350)
 
-            with mock.patch.dict("os.environ", {"HOME": str(root)}):
+            with mock.patch.dict("os.environ", {"HOME": str(root), "XDG_DATA_HOME": ""}):
                 log_p = ui_cards.get_game_log_path("My: Game!")
-            self.assertEqual(log_p, root / ".local" / "share" / "DeckInstall" / "logs" / "My__Game.log")
+            self.assertEqual(log_p, root / ".local" / "share" / "home2play" / "logs" / "My__Game.log")
 
 
 class UiUxSimplificationTests(unittest.TestCase):
@@ -538,7 +538,7 @@ class UiUxSimplificationTests(unittest.TestCase):
         from PySide6.QtCore import QSettings
         from PySide6.QtWidgets import QApplication
 
-        from deckinstall import ui
+        from home2play import ui
 
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as tmp:
@@ -605,6 +605,7 @@ class UiUxSimplificationTests(unittest.TestCase):
                     self.assertEqual(win.extract_src.text(), "")
                     self.assertTrue(win.extract_details_box.isHidden())
 
+                    win._set_install_stage("choice")  # a game exe belongs to the folder step
                     win._set_extract_source(str(game_exe))
                     for worker in list(win._active_workers):
                         self.assertTrue(worker.wait(5000))
@@ -622,8 +623,8 @@ class UiUxSimplificationTests(unittest.TestCase):
         from PySide6.QtCore import QSettings, QTimer
         from PySide6.QtWidgets import QApplication, QComboBox, QTabWidget
 
-        from deckinstall import ui
-        from deckinstall.ui_dialogs import configure_game_dialog
+        from home2play import ui
+        from home2play.ui_dialogs import configure_game_dialog
 
         app = QApplication.instance() or QApplication([])
         with tempfile.TemporaryDirectory() as tmp:

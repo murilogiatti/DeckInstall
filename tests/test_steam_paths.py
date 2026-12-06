@@ -1,4 +1,4 @@
-"""Tests for deckinstall.steam_paths."""
+"""Tests for home2play.steam_paths."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import vdf
 
-from deckinstall import steam_paths
+from home2play import steam_paths
 
 
 def test_steam_paths_skips_zombie_processes(tmp_path: Path) -> None:

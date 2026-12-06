@@ -13,11 +13,11 @@ from unittest.mock import patch
 
 import pytest
 
-from deckinstall import save_sync, standalone, steam_vdf
-from deckinstall.cleanup import find_cleanup_candidates
-from deckinstall.manifest import MANIFEST_V2
-from deckinstall.steam_paths import SteamPaths
-from deckinstall.steam_vdf import migrate_compatdata_to_microsd, restore_compatdata_from_microsd
+from home2play import save_sync, sdcard_compat, standalone, steam_prefixes, steam_vdf
+from home2play.cleanup import find_cleanup_candidates
+from home2play.manifest import MANIFEST_V2
+from home2play.sdcard_compat import migrate_compatdata_to_microsd, restore_compatdata_from_microsd
+from home2play.steam_paths import SteamPaths
 
 APPID = 3000000001
 
@@ -147,10 +147,10 @@ def test_restore_and_sync_work_with_pfx_dot_and_compatdata_symlink(tmp_path: Pat
     zpath = tmp_path / "saves-old.zip"
     with zipfile.ZipFile(zpath, "w") as zf:
         zf.writestr("3100000001/users/steamuser/Documents/save.dat", b"BEFORE")
-    with mock.patch("deckinstall.steam_vdf.load_shortcuts", return_value=[entry]):
-        assert steam_vdf.save_backup_matches_installed_games(paths, zpath)
+    with mock.patch("home2play.steam_prefixes.load_shortcuts", return_value=[entry]):
+        assert steam_prefixes.save_backup_matches_installed_games(paths, zpath)
         save_file.write_bytes(b"CHANGED")
-        assert not steam_vdf.save_backup_matches_installed_games(paths, zpath)
+        assert not steam_prefixes.save_backup_matches_installed_games(paths, zpath)
 
     # save_sync push/pull and snapshot restore on compatdata symlink with pfx -> .
     sync_root = tmp_path / "sync"
@@ -199,7 +199,7 @@ class TestCompatdataLinkNewFeatures(unittest.TestCase):
             microsd_compat = tmp_path / "microsd" / "compatdata"
             microsd_compat.mkdir(parents=True)
 
-            with patch("deckinstall.steam_vdf._is_path_on_mounted_volume", return_value=True):
+            with patch("home2play.sdcard_compat._is_path_on_mounted_volume", return_value=True):
                 migrated = migrate_compatdata_to_microsd(
                     paths, appid, microsd_compat, verify_mounted=True
                 )
@@ -260,29 +260,29 @@ def test_microsd_compatdata_rejects_non_unix_fs_and_keeps_existing_dst(tmp_path:
     exfat_mnt.mkdir(parents=True)
 
     with (
-        mock.patch.object(steam_vdf, "read_library_paths", return_value=[]),
-        mock.patch.object(steam_vdf, "fs_type_of", side_effect=lambda p: "exfat" if "exfat" in str(p) else "ext4"),
-        mock.patch.object(steam_vdf, "_is_path_on_mounted_volume", return_value=True),
+        mock.patch.object(sdcard_compat, "read_library_paths", return_value=[]),
+        mock.patch.object(sdcard_compat, "fs_type_of", side_effect=lambda p: "exfat" if "exfat" in str(p) else "ext4"),
+        mock.patch.object(sdcard_compat, "_is_path_on_mounted_volume", return_value=True),
     ):
-        targets = steam_vdf.list_microsd_compatdata_targets(media_root=ext_mnt.parent, steam_root=paths.steam_root)
+        targets = sdcard_compat.list_microsd_compatdata_targets(media_root=ext_mnt.parent, steam_root=paths.steam_root)
     assert len(targets) == 1 and "sd_ext4" in str(targets[0])
 
     appid = 998877
     src_compat = paths.compatdata_dir / str(appid)
     (src_compat / "drive_c").mkdir(parents=True)
 
-    with mock.patch.object(steam_vdf, "fs_type_of", return_value="exfat"):
+    with mock.patch.object(sdcard_compat, "fs_type_of", return_value="exfat"):
         with pytest.raises(ValueError, match="exfat"):
-            steam_vdf.migrate_compatdata_to_microsd(
+            sdcard_compat.migrate_compatdata_to_microsd(
                 paths, appid, exfat_mnt / "DeckInstall" / "compatdata", verify_mounted=False
             )
 
     existing_dst = ext_mnt / "DeckInstall" / "compatdata" / str(appid)
     (existing_dst / "keep").mkdir(parents=True)
     (existing_dst / "keep" / "important.sav").write_text("keep", encoding="utf-8")
-    with mock.patch.object(steam_vdf, "fs_type_of", return_value="ext4"):
+    with mock.patch.object(sdcard_compat, "fs_type_of", return_value="ext4"):
         with pytest.raises(FileExistsError):
-            steam_vdf.migrate_compatdata_to_microsd(
+            sdcard_compat.migrate_compatdata_to_microsd(
                 paths, appid, ext_mnt / "DeckInstall" / "compatdata", verify_mounted=False
             )
     assert (existing_dst / "keep" / "important.sav").read_text(encoding="utf-8") == "keep"

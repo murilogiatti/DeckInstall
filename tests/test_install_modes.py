@@ -7,9 +7,9 @@ from unittest import mock
 
 from PySide6.QtWidgets import QApplication
 
-from deckinstall import ui
-from deckinstall.i18n import tr
-from deckinstall.modes import STANDALONE, STEAM
+from home2play import ui, ui_flow_install
+from home2play.i18n import tr
+from home2play.modes import STANDALONE, STEAM
 from tests.test_ui_lifecycle import _drain, _make_window, _steam_paths
 
 
@@ -98,7 +98,7 @@ def test_steam_mode_install_creates_no_app_launchers(tmp_path: Path) -> None:
         win.add_exe_combo.setEditText(str(exe))
         win.btn_shortcut_menu.setChecked(True)
         win.chk_keep_in_place.setChecked(True)
-        with mock.patch.object(ui, "StandaloneInstallWorker") as worker, mock.patch.object(win, "_track_worker"):
+        with mock.patch.object(ui_flow_install, "StandaloneInstallWorker") as worker, mock.patch.object(win, "_track_worker"):
             win._install_selected()  # a Mock worker must not be tracked: closing would wait for it forever
         kwargs = worker.call_args.kwargs
         assert kwargs["create_menu_shortcut"] is False and kwargs["create_desktop_shortcut"] is False
@@ -134,8 +134,8 @@ def test_runtimes_tab_greys_out_what_steamos_does_not_use(tmp_path: Path) -> Non
 
 
 def test_card_remove_lists_only_its_component(tmp_path: Path) -> None:
-    from deckinstall import ui_maintenance
-    from deckinstall.runtime_uninstall import MANGOHUD, PROTON, UMU, RuntimeItem
+    from home2play import ui_maintenance
+    from home2play.runtime_uninstall import MANGOHUD, PROTON, UMU, RuntimeItem
 
     app = QApplication.instance() or QApplication([])
     win = _make_window(tmp_path, app)
@@ -144,7 +144,7 @@ def test_card_remove_lists_only_its_component(tmp_path: Path) -> None:
         loader = mock.Mock()
         loader.start.side_effect = lambda: loader.finished_ok.connect.call_args.args[0](items)
         with (
-            mock.patch("deckinstall.ui_workers.SteamOpWorker", return_value=loader),
+            mock.patch("home2play.ui_workers.SteamOpWorker", return_value=loader),
             mock.patch.object(win, "_track_worker"),
             mock.patch.object(ui_maintenance.QMessageBox, "information") as info,
         ):
@@ -162,8 +162,8 @@ def test_remove_runtimes_table_shows_full_names_and_wraps_games(tmp_path: Path) 
 
     from PySide6.QtWidgets import QDialog, QTableWidget
 
-    from deckinstall import ui_maintenance
-    from deckinstall.runtime_uninstall import PROTON, UMU, RuntimeItem
+    from home2play import ui_maintenance
+    from home2play.runtime_uninstall import PROTON, UMU, RuntimeItem
 
     app = QApplication.instance() or QApplication([])
     win = _make_window(tmp_path, app)
@@ -189,7 +189,7 @@ def test_remove_runtimes_table_shows_full_names_and_wraps_games(tmp_path: Path) 
         return 0
 
     try:
-        with mock.patch("deckinstall.ui_workers.SteamOpWorker", return_value=loader), mock.patch.object(win, "_track_worker"):
+        with mock.patch("home2play.ui_workers.SteamOpWorker", return_value=loader), mock.patch.object(win, "_track_worker"):
             with mock.patch.object(QDialog, "exec", fake_exec):
                 ui_maintenance.open_uninstall_runtimes_dialog(win)
         assert seen == {"name_fits": True, "wraps": True}

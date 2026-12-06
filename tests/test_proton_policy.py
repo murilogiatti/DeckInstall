@@ -5,13 +5,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from unittest import mock
-from unittest.mock import Mock, call
 
 import pytest
 
-from deckinstall import proton_policy, runtime_manager, standalone
-from deckinstall import runtime_manager as rm
-from deckinstall.manifest import MANIFEST_V2
+from home2play import proton_policy, runtime_manager, standalone
+from home2play import runtime_manager as rm
+from home2play.manifest import MANIFEST_V2
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 
@@ -34,10 +33,7 @@ def _install(tmp_path: Path, name: str, proton: str = "") -> standalone.Standalo
 
 
 def _protonpath(game: standalone.StandaloneGame) -> str:
-    for line in game.launch_script.read_text(encoding="utf-8").splitlines():
-        if line.startswith("export PROTONPATH="):
-            return line.split("=", 1)[1].strip("'")
-    return ""
+    return standalone._resolve_proton_path(game.proton_name)
 
 
 def test_default_game_uses_newest_and_moves_on_update(tmp_path: Path) -> None:
@@ -93,7 +89,7 @@ def test_batch_pin_unpin(tmp_path: Path) -> None:
 
 
 def test_runtime_update_moves_default_games_and_prunes(tmp_path: Path) -> None:
-    from deckinstall import ui_workers
+    from home2play import ui_workers
 
     for name in ("GE-Proton10-4", "GE-Proton10-25"):
         _proton(name)
@@ -112,42 +108,19 @@ def test_runtime_update_moves_default_games_and_prunes(tmp_path: Path) -> None:
 def test_runtime_update_retains_old_tools_for_review(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
-    from deckinstall import steam_vdf, ui_workers
+    from home2play import steam_compat, ui_workers
 
     for name in ("GE-Proton9-27", "GE-Proton10-4", "GE-Proton10-25", "UMU-Proton-11.0-2"):
         _proton(name)
     _install(tmp_path, "Alpha")
     usage = [SimpleNamespace(tool_name="GE-Proton9-27")]
-    with mock.patch.object(steam_vdf, "list_compat_tool_usage", return_value=usage):
+    with mock.patch.object(steam_compat, "list_compat_tool_usage", return_value=usage):
         msg = ui_workers.RuntimeUpdateWorker(paths=mock.Mock())._after_proton_update("GE-Proton10-25")
     assert "UMU-Proton-11.0-2" in msg
     left = sorted(p.name for p in runtime_manager.get_compat_tools_dir().iterdir())
     assert left == ["GE-Proton10-25", "GE-Proton10-4", "GE-Proton9-27", "UMU-Proton-11.0-2"]
 
 
-def test_legacy_default_launcher_moves_from_ge_to_umu_proton(tmp_path: Path) -> None:
-    """UMU-Proton wins over a GE-Proton already on disk; "Default" games baked with GE move to it at
-    the next library load, GE kept as their previous version (one click back). Pinned games stay."""
-    ge = _proton("GE-Proton11-14")
-    game = _install(tmp_path, "Alpha")
-    pinned = _install(tmp_path, "Beta", proton="GE-Proton11-14")
-    assert _protonpath(game) == "UMU-Proton"
-    script = game.launch_script.read_text(encoding="utf-8")
-    game.launch_script.write_text(script.replace("PROTONPATH=UMU-Proton", f"PROTONPATH={ge}"), encoding="utf-8")
-
-    umu = _proton("UMU-Proton-11.0-2e-x86_64")
-    older = _proton("UMU-Proton-10.0-4")
-    assert runtime_manager.list_umu_proton_dirs() == [umu, older]
-    assert proton_policy.newest_default_proton() == umu
-    assert proton_policy.retarget_stale_default_games() == 1
-
-    by_name = {g.name: g for g in standalone.list_standalone_games()}
-    assert _protonpath(by_name["Alpha"]) == str(umu)
-    assert proton_policy.previous_proton_name(by_name["Alpha"]) == ge.name
-    assert _protonpath(by_name["Beta"]) == str(ge) and pinned.proton_name == ge.name
-    assert proton_policy.retarget_stale_default_games() == 0  # once only
-    assert older in runtime_manager.superseded_managed_compat_tools()
-    assert umu not in runtime_manager.superseded_managed_compat_tools()
 
 
 def test_umu_proton_download_checks_sha512_and_keeps_umu_runs_folder_name(
@@ -193,7 +166,7 @@ def test_umu_proton_download_checks_sha512_and_keeps_umu_runs_folder_name(
 def test_remove_lists_every_user_proton_with_its_users_and_rollbacks(tmp_path: Path) -> None:
     """A Proton installed by another program (no DeckInstall mark) is listed and can be removed;
     one kept as the "previous version" says which games lose it."""
-    from deckinstall import runtime_uninstall as ru
+    from home2play import runtime_uninstall as ru
 
     ge = _proton("GE-Proton11-14")
     game = _install(tmp_path, "Alpha", proton=ge.name)
@@ -231,42 +204,8 @@ def test_load_refuses_read_only_future_manifest(tmp_path: Path) -> None:
         proton_policy.use_previous_proton(game.game_dir)
 
 
-def test_retarget_skips_read_only_future_manifest(tmp_path: Path) -> None:
-    ge = _proton("GE-Proton10-25")
-    game = _install(tmp_path, "FutureDefault")
-    manifest_path = _make_future_manifest(game)
-    before_manifest = manifest_path.read_text(encoding="utf-8")
-    before_script = game.launch_script.read_text(encoding="utf-8")
-
-    _proton("UMU-Proton-11.0-2e-x86_64")
-    assert proton_policy.retarget_default_games(previous_name=ge.name) == 0
-    assert proton_policy.retarget_stale_default_games() == 0
-    assert manifest_path.read_text(encoding="utf-8") == before_manifest
-    assert game.launch_script.read_text(encoding="utf-8") == before_script
 
 
-@pytest.mark.parametrize("legacy", [False, True], ids=["apply", "legacy"])
-def test_proton_launcher_is_written_before_manifest(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: bool,
-) -> None:
-    old = tmp_path / "GE-Proton11-14"
-    new = tmp_path / "UMU-Proton-11.0-2e-x86_64"
-    old.mkdir()
-    launch_script = tmp_path / "launch.sh"
-    launch_script.write_text(f"export PROTONPATH='{old}'\n", encoding="utf-8")
-    game = Mock(proton_name="", meta={}, launch_script=launch_script)
-    writes = Mock()
-    monkeypatch.setattr(proton_policy, "newest_default_proton", lambda: new)
-    monkeypatch.setattr(proton_policy, "refresh_integration_files", writes.launcher)
-    monkeypatch.setattr(proton_policy, "_write_manifest", writes.manifest)
-
-    if legacy:
-        assert proton_policy.retarget_stale_default_games([game]) == 1
-    else:
-        proton_policy._apply(game, "", before=old.name)
-
-    assert writes.mock_calls == [call.launcher(game), call.manifest(game)]
-    assert game.meta["proton_previous"] == old.name
 
 
 def _home_p4(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -299,24 +238,12 @@ def _make_tool_p4(name: str, *, managed: bool = True) -> Path:
     return tool
 
 
-def test_retarget_without_ge_and_repair_backup(
+def test_repair_keeps_the_old_proton_when_replacement_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _home_p4(tmp_path, monkeypatch)
     for n in ("GE-Proton11-2", "GE-Proton11-3"):
         _make_tool_p4(n, managed=True)
-
-    # Retarget with newest_default_proton() == None still clears dead PROTONPATH from launch.sh.
-    game = _install_game_p4(tmp_path, "LaunchRefresh", proton_name="")
-    game.launch_script.write_text("export PROTONPATH='/gone/GE-Proton11-3'\n", encoding="utf-8")
-    for d in list(rm.get_compat_tools_dir().iterdir()):
-        if d.is_dir():
-            import shutil
-
-            shutil.rmtree(d)
-    assert proton_policy.newest_default_proton() is None
-    assert proton_policy.retarget_default_games("") == 1
-    assert "/gone/GE-Proton11-3" not in game.launch_script.read_text(encoding="utf-8")
 
     # repair_managed_proton preserves existing folder if replacement fails.
     broken = _make_tool_p4("GE-Proton11-9", managed=True)

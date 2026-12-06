@@ -10,9 +10,9 @@ import pytest
 from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication
 
-from deckinstall import fsutil, library, manifest, standalone, uninstall
-from deckinstall import uninstall as un
-from deckinstall.manifest import encode_path
+from home2play import fsutil, library, manifest, standalone, uninstall
+from home2play import uninstall as un
+from home2play.manifest import encode_path
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 
@@ -188,7 +188,7 @@ def test_covered_items_not_counted_twice(tmp_path: Path) -> None:
 
 def test_dialog_toggles_update_total_and_lock_items(tmp_path: Path) -> None:
     app = QApplication.instance() or QApplication([])
-    from deckinstall.ui_dialogs.uninstall_dialog import UninstallDialog
+    from home2play.ui_dialogs.uninstall_dialog import UninstallDialog
 
     game = _install(tmp_path)
     other = _install(tmp_path, "Beta")
@@ -212,13 +212,13 @@ def test_dialog_toggles_update_total_and_lock_items(tmp_path: Path) -> None:
 
 
 def test_remove_existing_button_disabled_while_busy(tmp_path: Path) -> None:
-    from deckinstall import ui
+    from home2play import ui, ui_flow_install
 
     app = QApplication.instance() or QApplication([])
     with (
         mock.patch.object(ui, "resolve_steam_paths", return_value=None),
         mock.patch.object(ui, "find_steam_root", return_value=None),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
     ):
         win = ui.MainWindow(app)

@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import steam_paths
+from home2play import steam_paths
 
 
 def _fake_proc(root: Path, procs: dict[int, tuple[str, int]], uid: int | None = None) -> Path:
@@ -102,7 +102,7 @@ def test_cache_expires_and_invalidates(tmp_path: Path, monkeypatch: pytest.Monke
 
 
 def test_shutdown_and_start_invalidate_cache() -> None:
-    from deckinstall import steam_vdf
+    from home2play import steam_vdf
 
     with (
         mock.patch.object(steam_vdf, "invalidate_process_cache") as inval,

@@ -12,8 +12,8 @@ import requests
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import QApplication, QTableWidgetItem
 
-from deckinstall import library_art, steamgriddb, ui
-from deckinstall.i18n import tr
+from home2play import library_art, steamgriddb, ui, ui_flow_install
+from home2play.i18n import tr
 
 
 @pytest.fixture(autouse=True)
@@ -95,13 +95,13 @@ def _window(app: QApplication, tmp: str) -> ui.MainWindow:
         mock.patch.object(ui, "find_steam_root", return_value=None),
         mock.patch.object(ui, "list_standalone_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
     ):
         return ui.MainWindow(app)
 
 
 def test_library_buttons_fetch_art_and_the_cover_grid_shows_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    from deckinstall import ui_library_art, ui_library_grid
+    from home2play import ui_library_art, ui_library_grid
 
     calls: list[str] = []
     _fake_api(monkeypatch, calls)
@@ -120,7 +120,7 @@ def test_library_buttons_fetch_art_and_the_cover_grid_shows_it(monkeypatch: pyte
             table.setCurrentCell(0, 0)
             assert win.act_game_art.isEnabled()
             # No key yet: the key dialog opens right here; cancelled, nothing is fetched.
-            with mock.patch("deckinstall.ui_system.set_steamgriddb_key") as ask:
+            with mock.patch("home2play.ui_system.set_steamgriddb_key") as ask:
                 monkeypatch.setattr(ui_library_art, "api_key", lambda: "")
                 win.act_game_art.trigger()
                 ask.assert_called_once()

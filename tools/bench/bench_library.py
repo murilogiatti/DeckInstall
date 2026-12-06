@@ -30,8 +30,8 @@ from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 app = QApplication([])
-from deckinstall import ui  # noqa: E402
-from deckinstall import ui_library_grid as grid  # noqa: E402
+from home2play import ui  # noqa: E402
+from home2play import ui_library_grid as grid  # noqa: E402
 
 STALLS: list[float] = []
 

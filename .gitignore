@@ -8,3 +8,4 @@ dist/
 *.AppImage
 *.AppDir/
 .pytest_cache/
+.review.diff

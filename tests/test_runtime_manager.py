@@ -1,4 +1,4 @@
-"""Unit tests for deckinstall.runtime_manager (Phase 5)."""
+"""Unit tests for home2play.runtime_manager (Phase 5)."""
 
 from __future__ import annotations
 
@@ -21,11 +21,11 @@ from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
-from deckinstall import runtime_manager, ui_workers
-from deckinstall import runtime_manager as rm
-from deckinstall import runtime_uninstall as ru
-from deckinstall.launcher_scan import ExternalLauncherGame
-from deckinstall.runtime_manager import (
+from home2play import runtime_manager, ui_workers
+from home2play import runtime_manager as rm
+from home2play import runtime_uninstall as ru
+from home2play.launcher_scan import ExternalLauncherGame
+from home2play.runtime_manager import (
     get_umu_protonfix_status,
     is_win32_prefix,
     list_installed_compat_tools,
@@ -35,8 +35,8 @@ from deckinstall.runtime_manager import (
     run_exe_in_prefix,
     validate_proton_integrity,
 )
-from deckinstall.standalone import resolve_umu_game_id
-from deckinstall.steam_paths import SteamPaths
+from home2play.standalone import resolve_umu_game_id
+from home2play.steam_paths import SteamPaths
 
 # ---------------------------------------------------------------------------
 # 1. _update_versions concurrent RMW under _versions_lock()
@@ -245,10 +245,10 @@ def test_resolve_game_prefix_steam_uses_shortcut_proton_when_configured(
     fallback_proton.mkdir(parents=True)
     (fallback_proton / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
 
-    import deckinstall.steam_paths as sp
-    import deckinstall.steam_vdf as svdf
+    import home2play.steam_paths as sp
+    from home2play import steam_compat
 
-    monkeypatch.setattr(svdf, "get_shortcut_proton", lambda _cfg, _appid: "GE-Proton9-20")
+    monkeypatch.setattr(steam_compat, "get_shortcut_proton", lambda _cfg, _appid: "GE-Proton9-20")
     monkeypatch.setattr(rm, "get_compat_tools_dir", lambda: paths.steam_root / "compatibilitytools.d")
     monkeypatch.setattr(sp, "find_proton_binary", lambda _root: fallback_proton / "proton")
 
@@ -266,10 +266,10 @@ def test_resolve_game_prefix_steam_falls_back_to_find_proton_binary(
     fallback_proton.mkdir(parents=True)
     (fallback_proton / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
 
-    import deckinstall.steam_paths as sp
-    import deckinstall.steam_vdf as svdf
+    import home2play.steam_paths as sp
+    from home2play import steam_compat
 
-    monkeypatch.setattr(svdf, "get_shortcut_proton", lambda _cfg, _appid: None)
+    monkeypatch.setattr(steam_compat, "get_shortcut_proton", lambda _cfg, _appid: None)
     monkeypatch.setattr(sp, "find_proton_binary", lambda _root: fallback_proton / "proton")
 
     prefix_dir, proton_dir = rm.resolve_game_prefix("steam", 888888, paths)
@@ -289,7 +289,7 @@ def test_resolve_game_prefix_standalone_searches_all_compat_dirs(
     game_prefix = tmp_path / "prefixes" / "mygame"
     (game_prefix / "pfx").mkdir(parents=True)
 
-    import deckinstall.steam_paths as sp
+    import home2play.steam_paths as sp
 
     monkeypatch.setenv("STEAM_EXTRA_COMPAT_TOOLS_PATHS", str(extra_compat))
     monkeypatch.setattr(rm, "get_compat_tools_dir", lambda: tmp_path / "empty_compat")
@@ -658,7 +658,7 @@ def test_ensure_optiscaler_fails_on_integrity_mismatch_before_extract(
         lambda _url, dest, _label, progress_cb=None: dest.write_bytes(payload),
     )
 
-    import deckinstall.extractor as extractor
+    import home2play.extractor as extractor
 
     extract_called = False
 
@@ -735,7 +735,7 @@ def test_resolve_game_prefix_resolves_builtin_steam_proton(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """resolve_game_prefix('steam', appid, paths) resolves built-in proton_10 to Proton 10.0."""
-    from deckinstall import steam_paths, steam_vdf
+    from home2play import steam_compat, steam_paths
 
     steam_root = tmp_path / "Steam"
     lib_root = tmp_path / "ExternalLib"
@@ -759,7 +759,7 @@ def test_resolve_game_prefix_resolves_builtin_steam_proton(
         compatdata_dir=compat_dir,
     )
 
-    monkeypatch.setattr(steam_vdf, "get_shortcut_proton", lambda _cfg, _appid: "proton_10")
+    monkeypatch.setattr(steam_compat, "get_shortcut_proton", lambda _cfg, _appid: "proton_10")
     monkeypatch.setattr(rm, "_all_compat_tool_dirs", lambda _root=None: [])
     monkeypatch.setattr(steam_paths, "_list_steam_library_roots", lambda _root: [steam_root, lib_root])
 
@@ -812,7 +812,7 @@ def test_manually_installed_umu_proton_is_preserved(tmp_path: Path, monkeypatch:
     })
     download = Mock()
     monkeypatch.setattr(runtime_manager, "_download_file", download)
-    with pytest.raises(ValueError, match="outside DeckInstall"):
+    with pytest.raises(ValueError, match="outside home2play"):
         runtime_manager.repair_managed_proton(tool)
     with pytest.raises(ValueError, match="was preserved"):
         runtime_manager.ensure_umu_proton()  # a broken copy someone else put there is never replaced
@@ -889,7 +889,7 @@ def test_steamrt4_readonly_check_and_nvidia_corporation_gpu_detection(tmp_path: 
     )
     with (
         mock.patch.object(Path, "glob", return_value=()),
-        mock.patch("deckinstall.runtime_manager.subprocess.run", return_value=fake_lspci),
+        mock.patch("home2play.runtime_manager.subprocess.run", return_value=fake_lspci),
     ):
         prof = runtime_manager.detect_gpu_profile()
     assert prof.has_nvidia and not prof.has_amd and not prof.is_hybrid
@@ -1048,9 +1048,9 @@ class RuntimeManagerV100Tests(unittest.TestCase):
             (tool_dir / "proton").write_text("#!/bin/sh\n", encoding="utf-8")
 
             with (
-                patch("deckinstall.runtime_manager.get_compat_tools_dir", return_value=compat_dir),
-                patch("deckinstall.runtime_manager._iter_extra_compat_tool_dirs", return_value=[]),
-                patch("deckinstall.steam_paths.find_steam_root", return_value=None),
+                patch("home2play.runtime_manager.get_compat_tools_dir", return_value=compat_dir),
+                patch("home2play.runtime_manager._iter_extra_compat_tool_dirs", return_value=[]),
+                patch("home2play.steam_paths.find_steam_root", return_value=None),
             ):
                 tools = list_installed_compat_tools()
                 self.assertEqual(len(tools), 1)
@@ -1070,7 +1070,7 @@ class RuntimeManagerV100Tests(unittest.TestCase):
                 remove_compat_tool(outside)
 
             # Valid removal
-            with patch("deckinstall.runtime_manager.get_compat_tools_dir", return_value=compat_dir):
+            with patch("home2play.runtime_manager.get_compat_tools_dir", return_value=compat_dir):
                 remove_compat_tool(tool_dir)
             self.assertFalse(tool_dir.exists())
 
@@ -1183,7 +1183,7 @@ def test_run_exe_in_prefix_worker_fails_on_nonzero_and_steam_fallback(
 
     # Missing umu-run with allow_download=False raises cleanly without downloading.
     with (
-        mock.patch("deckinstall.steam_paths.find_steam_root", return_value=steam_root),
+        mock.patch("home2play.steam_paths.find_steam_root", return_value=steam_root),
         pytest.raises(RuntimeError, match="umu-run"),
     ):
         rm.run_exe_in_prefix(exe, pfx, allow_download=False)
@@ -1193,7 +1193,7 @@ def test_run_exe_in_prefix_worker_fails_on_nonzero_and_steam_fallback(
     umu_dir.mkdir(parents=True)
     (umu_dir / "umu-run").write_text("#!/bin/sh\n", encoding="utf-8")
     with (
-        mock.patch("deckinstall.steam_paths.find_steam_root", return_value=steam_root),
+        mock.patch("home2play.steam_paths.find_steam_root", return_value=steam_root),
         mock.patch.object(rm.subprocess, "Popen") as m_sub,
         mock.patch.object(rm, "drain_stream_lines", return_value=2),
     ):
@@ -1258,7 +1258,7 @@ class TestRuntimeRegressions(unittest.TestCase):
             proton_dir.mkdir()
             fake_umu = Path("/usr/bin/umu-run")
             with (
-                mock.patch("deckinstall.runtime_manager.ensure_umu_run", return_value=fake_umu) as mock_umu,
+                mock.patch("home2play.runtime_manager.ensure_umu_run", return_value=fake_umu) as mock_umu,
                 mock.patch.object(rm.subprocess, "Popen") as mock_run,
                 mock.patch.object(rm, "drain_stream_lines", return_value=42) as drain,
             ):

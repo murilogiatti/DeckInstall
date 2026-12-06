@@ -22,10 +22,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from deckinstall import manifest, save_sync, save_sync_repo
-from deckinstall import save_sync_repo as repo
-from deckinstall.save_sync import plan_sync_all, pull_game_saves, push_game_saves, snapshot_prefix_saves
-from deckinstall.ui_dialogs import save_sync_dialog as ssd
+from home2play import manifest, save_sync, save_sync_repo
+from home2play import save_sync_repo as repo
+from home2play.save_sync import plan_sync_all, pull_game_saves, push_game_saves, snapshot_prefix_saves
+from home2play.ui_dialogs import save_sync_dialog as ssd
 
 GAME = "Hollow Test"
 REL = "drive_c/users/steamuser/Documents/HollowTest/save.dat"
@@ -394,7 +394,7 @@ def test_unchanged_auto_snapshot_writes_nothing(tmp_path: Path) -> None:
 
 def test_large_entries_are_written_with_zip64(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Shrink zipfile's 2 GiB limit to 1 MiB: a 3 MiB save needs ZIP64 like a 3 GiB one would."""
-    from deckinstall import fsutil
+    from home2play import fsutil
 
     monkeypatch.setattr(zipfile, "ZIP64_LIMIT", 1 << 20)
     payload = bytes(range(256)) * (3 * 4096)  # 3 MiB
@@ -934,7 +934,7 @@ class TestSaveSyncRegressions(unittest.TestCase):
     def test_push_game_saves_allows_exact_max_entries_and_rejects_excess(self) -> None:
         from unittest.mock import patch
 
-        from deckinstall import save_sync
+        from home2play import save_sync
 
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1007,7 +1007,7 @@ def test_push_game_saves_rejects_single_file_over_limit_with_filename(
 
 @pytest.mark.parametrize("action", ["IN_SYNC", "PUSH", "NO_SAVES"])
 def test_damaged_revision_warning_is_translated_with_plan_reason(two: dict[str, Path], action: str) -> None:
-    from deckinstall.i18n import set_language, tr
+    from home2play.i18n import set_language, tr
 
     prefix, root = two["a"], two["a_root"]
     if action != "NO_SAVES":

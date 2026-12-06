@@ -17,9 +17,9 @@ import pytest
 import vdf
 from conftest import pe_exe_bytes
 
-from deckinstall import adopt, launcher_scan, library, standalone, steam_vdf
-from deckinstall.manifest import MANIFEST_V2, find_manifest
-from deckinstall.steam_paths import SteamPaths
+from home2play import adopt, launcher_scan, library, operations, standalone, steam_vdf
+from home2play.manifest import MANIFEST_V2, find_manifest
+from home2play.steam_paths import SteamPaths
 
 EXE = pe_exe_bytes(extra=b"\0" * 64)
 
@@ -246,6 +246,10 @@ def test_adopt_moves_game_and_prefix_and_writes_manifest(home: Path) -> None:
     assert [m.what for m in plan.moves] == ["game", "prefix"]
     steps: list[str] = []
     result = adopt.adopt(plan, steps.append, lambda p, n, r, k: snaps.append((p, r)) or None)
+    receipt, = operations.list_receipts()
+    assert receipt["type"] == "install" and receipt["title"] == result.game.name
+    assert {item["path"] for item in receipt["items"]} == {str(result.game.game_dir), str(result.game.prefix_dir)}
+    assert not list(operations.journal_dir("install").glob("*.json"))
 
     lib = library.internal_library_root()
     game = result.game
@@ -312,7 +316,7 @@ def test_cross_device_without_space_is_blocked(home: Path, monkeypatch: pytest.M
 
 def test_rollback_on_failure_leaves_source_intact(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     c, exe, pfx = _heroic_candidate(home)
-    before = sorted(str(p.relative_to(home)) for p in home.rglob("*"))
+    before = set(home.rglob("*"))
     plan = adopt.plan_adoption(c)
 
     def boom(**kwargs: object) -> None:
@@ -323,8 +327,11 @@ def test_rollback_on_failure_leaves_source_intact(home: Path, monkeypatch: pytes
         adopt.adopt(plan)
 
     assert err.value.rolled_back and not err.value.problems
-    after = sorted(str(p.relative_to(home)) for p in home.rglob("*"))
-    assert after == before
+    after = set(home.rglob("*"))
+    saves = home / "home2play" / "saves"
+    assert before <= after
+    assert all(path == saves.parent or path.is_relative_to(saves) for path in after - before)
+    assert len(list((saves / "snapshots").rglob("*.zip"))) == 1
     assert (pfx / "drive_c" / "users" / "steamuser" / "Saved Games" / "Game" / "slot1.sav").read_text() == "progress"
     lib = library.internal_library_root()
     assert not any((lib / "Games").iterdir()) and not any((lib / "Prefixes").iterdir())
@@ -497,7 +504,7 @@ def test_loose_folder_and_exfat_library(home: Path, monkeypatch: pytest.MonkeyPa
 
 
 def test_game_shipped_launch_sh_is_kept_and_restored_on_uninstall(home: Path) -> None:
-    from deckinstall import uninstall
+    from home2play import uninstall
 
     c, exe, _pfx = _heroic_candidate(home)
     own = b"#!/bin/sh\n# the game's own launcher\n./game.exe \"$@\"\n"

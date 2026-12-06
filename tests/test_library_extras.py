@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from deckinstall import library_extras as le
+from home2play import library_extras as le
 
 
 class _Settings:

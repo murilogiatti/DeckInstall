@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from deckinstall import runtime_manager as rm
+from home2play import runtime_manager as rm
 
 
 def _layer(name: str, lib: str) -> bytes:
@@ -139,7 +139,7 @@ def test_versions_and_uninstall_keep_a_foreign_layer(release: Path) -> None:
 
 
 def test_update_runtimes_installs_mangohud_when_missing(release: Path) -> None:
-    from deckinstall.ui_workers import RuntimeUpdateWorker
+    from home2play.ui_workers import RuntimeUpdateWorker
 
     worker = RuntimeUpdateWorker()
     assert worker._update_mangohud() == "+MangoHud v0.8.4"

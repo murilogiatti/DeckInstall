@@ -1,4 +1,4 @@
-"""Unit tests for safe archive inspection and extraction in deckinstall.extractor."""
+"""Unit tests for safe archive inspection and extraction in home2play.extractor."""
 
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import extractor
-from deckinstall.extractor import _is_non_game_helper_exe
-from deckinstall.i18n import tr
+from home2play import extractor
+from home2play.extractor import _is_non_game_helper_exe
+from home2play.i18n import tr
 
 
 def _completed(stdout: str = "", stderr: str = "", returncode: int = 0) -> subprocess.CompletedProcess[str]:
@@ -324,7 +324,7 @@ class TestExtractorRegressions(unittest.TestCase):
     def test_extractor_zip_entry_limit_and_staging_cleanup(self) -> None:
         import zipfile
 
-        from deckinstall import extractor
+        from home2play import extractor
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

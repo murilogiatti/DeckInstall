@@ -6,8 +6,8 @@ import struct
 import time
 from pathlib import Path
 
-from deckinstall.gameinfo import detect_game_tech
-from deckinstall.scanner import scan_all_games
+from home2play.gameinfo import detect_game_tech
+from home2play.scanner import scan_all_games
 
 
 def _make_pe_exe(path: Path, *, subsystem: int = 2) -> None:
@@ -127,7 +127,7 @@ def test_later_root_timeout_keeps_earlier_games_and_marks_partial(tmp_path: Path
     """If a later root times out, games found in earlier roots are kept and partial is flagged."""
     from unittest import mock
 
-    from deckinstall import scanner
+    from home2play import scanner
 
     root1 = tmp_path / "fast_root"
     g1 = root1 / "FastGame"
@@ -163,7 +163,7 @@ def test_later_root_timeout_keeps_earlier_games_and_marks_partial(tmp_path: Path
 
 def test_scan_worker_starts_deadline_before_roots_fn(tmp_path: Path, monkeypatch) -> None:
     """ScanWorker passes a deadline started before roots_fn runs and marks partial on expiry."""
-    from deckinstall import ui_workers
+    from home2play import ui_workers
 
     seen_deadlines: list[float] = []
     seen_scan_deadlines: list[float | None] = []
@@ -192,7 +192,7 @@ def test_initial_scan_runs_once_after_redetect_steam_in_smoke_mode(tmp_path: Pat
     """MainWindow starts the initial game scan once after the first Library load (_redetect_steam)."""
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall import ui
+    from home2play import ui
 
     app = QApplication.instance() or QApplication([])
     assert app is not None
@@ -214,7 +214,7 @@ def test_initial_scan_runs_once_after_redetect_steam_in_smoke_mode(tmp_path: Pat
 
 
 def test_game_classification_keeps_unknown_after_deadline_or_cancellation(tmp_path: Path, monkeypatch) -> None:
-    from deckinstall import scanner
+    from home2play import scanner
 
     exe = tmp_path / "game.exe"
     _make_pe_exe(exe)
@@ -241,7 +241,7 @@ def test_scan_type_error_never_retries_without_bounds(tmp_path: Path, monkeypatc
 
     import pytest
 
-    from deckinstall import scanner
+    from home2play import scanner
 
     root = tmp_path / "disk"
     folder = root / "Game"

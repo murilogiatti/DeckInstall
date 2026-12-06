@@ -11,10 +11,10 @@ from unittest.mock import patch
 import pytest
 import vdf
 
-from deckinstall import vdf_queue
-from deckinstall.steam_paths import SteamPaths
-from deckinstall.steam_vdf import load_shortcuts
-from deckinstall.vdf_queue import QueuedVdfEdit, VdfEditQueue, VdfQueueSaveError
+from home2play import vdf_queue
+from home2play.steam_paths import SteamPaths
+from home2play.steam_vdf import load_shortcuts
+from home2play.vdf_queue import QueuedVdfEdit, VdfEditQueue, VdfQueueSaveError
 
 APPID = 3_000_000_123  # an unsigned shortcut AppID (stored signed in shortcuts.vdf)
 

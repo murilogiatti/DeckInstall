@@ -12,7 +12,7 @@ from PySide6.QtCore import QSettings, Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
-from deckinstall import theme, ui
+from home2play import theme, ui, ui_flow_install
 
 
 def _window(app: QApplication, tmp: str) -> ui.MainWindow:
@@ -22,7 +22,7 @@ def _window(app: QApplication, tmp: str) -> ui.MainWindow:
         mock.patch.object(ui, "find_steam_root", return_value=None),
         mock.patch.object(ui, "list_standalone_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
     ):
         return ui.MainWindow(app)
 

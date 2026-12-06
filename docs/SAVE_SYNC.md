@@ -2,50 +2,39 @@
 
 Use the **Saves** tab to keep a local copy before making changes, recover an earlier save, or carry your progress to another Linux device. To carry saves elsewhere, use sync (below) or export them in Ludusavi format.
 
+The default location for save copies is `~/home2play/saves`. When upgrading, home2play moves the old `~/Games/saves` folder if the new folder is missing or empty, then leaves a symbolic link for older backups and settings that reference the old path. If both folders already contain data, home2play keeps both and uses the new one. If the move fails, home2play keeps using the old folder for that session. The folder-sync default is `~/home2play/saves/sync`. Custom sync folders stay as configured.
+
 ## Automatic snapshots
 
-![DeckInstall Saves tab](screenshots/saves.png)
+![home2play Saves tab](screenshots/saves.png)
 
-DeckInstall can take a save snapshot before operations such as uninstalling, adopting or moving a game. With after-play snapshots enabled, refreshing **Saves** after a recorded game session can also create a copy. Unchanged saves reuse the previous snapshot. To make a copy yourself, select a game and click **Keep a copy now**. Use **Restore a copy...** to return to an earlier save. DeckInstall backs up existing saves before restoring a snapshot.
+home2play can take a save snapshot before operations such as uninstalling, adopting or moving a game. With after-play snapshots enabled, refreshing **Saves** after a recorded game session can also create a copy. Unchanged saves reuse the previous snapshot. To make a copy yourself, select a game and click **Keep a copy now**. Use **Restore a copy...** to return to an earlier save. home2play backs up existing saves before restoring a snapshot.
 
-Under **Automatic copies**, **Snapshots kept per game** defaults to 3 and accepts 1 to 50. DeckInstall counts the newest regular snapshots in `~/Games/saves/snapshots` for each game. Lowering the limit can remove older regular copies immediately. Ludusavi imports and safety copies made before a restore, import or sync pull are kept outside this limit.
+Under **Automatic copies**, **Snapshots kept per game** defaults to 3 and accepts 1 to 50. home2play counts the newest regular snapshots in `~/home2play/saves/snapshots` for each game. Lowering the limit can remove older regular copies immediately. Ludusavi imports and safety copies made before a restore, import or sync pull are kept outside this limit.
 
 Save backups have limits of 512 MiB per file, 2 GiB per save (uncompressed) and 20,000 files. A save over the limit is rejected immediately before compression, with its size and the limit shown.
 
-Saves outside the Wine prefix under `$HOME` are no longer backed up or restored; older backups that only contain `$HOME` files are not restored and show a message. Saves stored inside a game's install folder are not backed up or synced. A received backup that contains such files (`game/` entries) is rejected as a whole and nothing is restored; Wine registry exports from older versions are ignored. When restoring Steam Cloud saves while Steam is running, DeckInstall offers to close Steam and reopen it afterward.
+Saves outside the Wine prefix under `$HOME` are no longer backed up or restored; older backups that only contain `$HOME` files are not restored and show a message. Saves stored inside a game's install folder are not backed up or synced. A received backup that contains such files (`game/` entries) is rejected as a whole and nothing is restored; Wine registry exports from older versions are ignored. When restoring Steam Cloud saves while Steam is running, home2play offers to close Steam and reopen it afterward.
 
 ## Sync saves between devices
 
-Use direct sync when two devices can reach each other on a local network or through Tailscale. A shared folder works well when devices are online at different times and a file sync tool can deliver changes later. Close the game before syncing so its save files are ready to copy. If a game is open on this device or the other device, DeckInstall warns you first (*No* is the default).
+Use direct sync when two devices can reach each other on a local network or through Tailscale. A shared folder works well when devices are online at different times and a file sync tool can deliver changes later. Close the game before syncing so its save files are ready to copy. If a game is open on this device or the other device, home2play warns you first (*No* is the default).
 
 ### Option A. Direct LAN or Tailscale sync (step by step)
 
-Both devices need DeckInstall 0.48.0 or newer and must be on the same Wi-Fi/network, or both on Tailscale. Close your games first. The example below syncs a **Steam Deck** with a PC (**Living-room PC**); it works the same between two PCs.
+Both devices must run the same version of home2play and be able to reach each other over the local network or Tailscale. Close your games first. The example below syncs a **Steam Deck** with a PC (**Living-room PC**); it works the same between two PCs.
 
 **Step 1. Open Sync on LAN on both devices.** Go to the **Saves** tab and click **Sync on LAN…**. Do this on the Deck *and* on the PC, and leave both windows open until the end.
 
-![Saves tab with the Sync on LAN button](screenshots/lan_step1_open.png)
+**Step 2. On the Deck, click Enable pairing mode.** Pairing mode stays open for up to two minutes. Devices on the same local network find each other automatically. Automatic discovery also works for online peers on Tailscale when both devices have the `tailscale` command installed.
 
-**Step 2. On the Deck, note the 6-digit code.** The top card, **This device (ready to connect)**, is already waiting. You only need the **6-digit code** (here `693-712`).
+**Step 3. On the PC, select the Deck under Devices in pairing mode and click Pair device.** The list refreshes automatically while idle. If the Deck does not appear, enter one of the addresses shown on the Deck or its hostname. If you omit the port, home2play uses TCP port `28842`.
 
-![The Steam Deck showing its 6-digit code](screenshots/lan_step2_deck_code.png)
+If you use a firewall, allow incoming UDP port `28842` for discovery and TCP port `28842` for pairing and sync.
 
-**Step 3. On the PC, pick the Deck and type its code.** In **Connect to another device**, click the Deck in the list. Its address fills in by itself. If it doesn't show up (Tailscale, guest Wi-Fi), type the address shown on the Deck. Enter the Deck's code and click **Connect and sync**.
+**Step 4. Compare the six digits on both screens.** The Deck also shows the source IP of the request. If the digits match, click **The codes match** on both devices. If they differ, click **Cancel** on both. After both confirmations, each device appears in the other’s **Saved devices** list. Pairings from older releases need to be made again.
 
-![The PC choosing the Steam Deck and entering its code](screenshots/lan_step3_pc_connect.png)
-
-**Step 4. Compare the confirmation number on both screens.** The first time two devices connect, each one shows a new 6-digit number (here `005 900`).
-
-| On the PC | On the Steam Deck |
-|---|---|
-| ![Confirmation number on the PC](screenshots/lan_step4_pc_confirm.png) | ![Confirmation number on the Steam Deck](screenshots/lan_step4_deck_confirm.png) |
-
-- **Same number on both:** click **The codes match** on both devices.
-- **Different numbers:** click **Cancel** on both and start again. Something else on the network may be in the middle of the connection.
-
-You only do this once. Afterwards the device is remembered (**✓ Paired** in the list) and the next syncs need just one click on **Connect and sync**, with no code.
-
-**Step 5. Review what will change.** When the exchange ends, the review window opens. Nothing has been changed on this device yet. Each game shows what will happen:
+**Step 5. Select the Deck under Saved devices and click Sync.** When the exchange ends, the review opens. Your installed games’ saves have not changed yet. Each game shows what will happen:
 
 - **↓ Receive from other device**: the other device has newer saves; they will be copied here.
 - **↑ Send from this device**: this device has the newer saves.
@@ -56,7 +45,7 @@ You only do this once. Afterwards the device is remembered (**✓ Paired** in th
 
 Click **Sync Now** to apply it. **Preview (Dry-Run)** shows the same plan without changing anything.
 
-**Step 6. Choose which save to keep in a conflict.** For each conflict, DeckInstall asks which version to keep and shows the device, date and size of each. Pick one, or **Skip** to decide later. Before overwriting anything, DeckInstall keeps a safety copy of the save that was here, so you can still go back with **Restore a copy...**.
+**Step 6. Choose which save to keep in a conflict.** For each conflict, home2play asks which version to keep and shows the device, date and size of each. Pick one, or **Skip** to decide later. Before overwriting anything, home2play keeps a safety copy of the save that was here, so you can still go back with **Restore a copy...**.
 
 ![Choosing which save to keep](screenshots/lan_step6_pc_conflict.png)
 
@@ -64,32 +53,32 @@ Click **Sync Now** to apply it. **Preview (Dry-Run)** shows the same plan withou
 
 ![Every game up to date](screenshots/lan_step7_pc_done.png)
 
-To sync a third device, repeat with one pair at a time. LAN sync supports the same 2 GiB save limit as shared folder sync using streaming transfers; if one game fails, the remaining games continue and the failure is shown per game. Use **Forget device** to undo a pairing, and **New code** if the code was typed wrong too many times (after five wrong tries the code stops working). For connection problems, see [LAN or Tailscale Save Sync cannot connect](TROUBLESHOOTING.md#lan-or-tailscale-save-sync-cannot-connect).
+To sync a third device, repeat with one pair at a time. LAN sync supports the same 2 GiB save limit as shared folder sync using streaming transfers; if one game fails, the remaining games continue and the failure is shown per game. Use **Edit address** if an IP changes, or **Forget device** to remove a pairing. For connection problems, see [LAN or Tailscale Save Sync cannot connect](TROUBLESHOOTING.md#lan-or-tailscale-save-sync-cannot-connect).
 
 <details>
 <summary>How it stays safe</summary>
 
-- The connection is encrypted (TLS 1.3, or TLS 1.2 through your system's `openssl`) and only exists while the window is open.
-- The confirmation number of step 4 proves both screens are talking to each other directly. Only after both confirm do the devices keep a 256-bit pairing token (`~/.config/DeckInstall/lan_trusted_peers.json`, permissions `0600`) and pin each other's certificate.
-- Incoming saves go first to `~/Games/saves/lan_sync_replica`; your real saves only change when you click **Sync Now**. Saves of games that are not installed here stay stored there as backups.
+- The connection uses TLS 1.3. A device accepts connections while its Sync on LAN window is open.
+- The six digits are derived from both certificate fingerprints and fresh random values for each attempt. The connecting device commits to its random value before the receiving device sends its own. After both confirmations, each device stores the other’s ID, name, certificate and address in `~/.config/home2play/lan_trusted_peers.json` with permissions `0600`. Every subsequent sync verifies both pinned certificates.
+- Incoming saves go first to `~/home2play/saves/lan_sync_replica`; your real saves only change when you click **Sync Now**. Saves of games that are not installed here stay stored there as backups.
 - Saves are only written inside the game's own save folders; a backup with anything outside them is rejected whole.
 
 </details>
 
 ### Option B. Sync with a shared folder
 
-DeckInstall reads and writes a folder it can access on each device. Syncthing can keep a copy on each device automatically. You can also use `rclone bisync` with a supported remote, such as SFTP, Google Drive or Nextcloud, run `rsync` over SSH in the direction needed to deliver each device's changes, or mount SFTP as a local folder.
+home2play reads and writes a folder it can access on each device. Syncthing can keep a copy on each device automatically. You can also use `rclone bisync` with a supported remote, such as SFTP, Google Drive or Nextcloud, run `rsync` over SSH in the direction needed to deliver each device's changes, or mount SFTP as a local folder.
 
-1. Create the shared folder, for example `~/Syncthing/DeckInstall-Saves`. If you mount a remote folder or use removable storage, make sure it is mounted before starting.
-2. On the first device, open **Saves > Sync with a folder...** and choose the folder. Check the plan and click **Sync Now**. A **PUSH** sends local saves to the folder. DeckInstall creates a hidden `.deckinstall-sync.json` marker when it initializes the folder.
+1. Create the shared folder, for example `~/Syncthing/home2play-Saves`. If you mount a remote folder or use removable storage, make sure it is mounted before starting.
+2. On the first device, open **Saves > Sync with a folder...** and choose the folder. Check the plan and click **Sync Now**. A **PUSH** sends local saves to the folder. home2play creates a hidden `.deckinstall-sync.json` marker when it initializes the folder.
 3. Wait for your sync tool to deliver the entire folder, including the hidden marker and the revision ZIPs. On the next device, select its local copy of the folder in **Saves > Sync with a folder...**. Review the plan and click **Sync Now**. A **PULL** restores the shared version on this device.
 4. After playing, close the game and sync to the folder again. Let the file sync tool finish before you review or apply changes on the next device.
 
-If a folder you used before is unavailable or loses its marker, check the mount or wait for the marker to arrive. DeckInstall leaves the missing sync folder alone.
+If a folder you used before is unavailable or loses its marker, check the mount or wait for the marker to arrive. home2play leaves the missing sync folder alone.
 
 ### Review conflicts and changes safely
 
-Each new shared revision is stored in its own ZIP at `<game>/revs/<rev_id>.zip`. DeckInstall can keep both versions when you play offline on two devices. The review may also show a conflict on the first sync if both devices already have different saves.
+Each new shared revision is stored in its own ZIP at `<game>/revs/<rev_id>.zip`. home2play can keep both versions when you play offline on two devices. The review may also show a conflict on the first sync if both devices already have different saves.
 
 Select a game in the review and click **Preview (Dry-Run)** to inspect the files before applying changes.
 
@@ -103,10 +92,10 @@ Old shared revisions stay until you choose **Clean up old versions…** and conf
 
 ## Share a microSD card between devices
 
-On an ext4 card, the game files and prefixes can travel together. DeckInstall uses portable IDs in the manifests and keeps a separate record of the last sync on each device. On an exFAT or NTFS card, game files can travel with the card and Wine prefixes stay on each device's internal disk. Use Save Sync to carry progress between those prefixes.
+On an ext4 card, the game files and prefixes can travel together. home2play uses portable IDs in the manifests and keeps a separate record of the last sync on each device. On an exFAT or NTFS card, game files can travel with the card and Wine prefixes stay on each device's internal disk. Use Save Sync to carry progress between those prefixes.
 
-If an older DeckInstall opens a card with a newer manifest format, it can show the game and opens the manifest read-only.
+If an older version opens a card with a newer manifest format, it can show the game and opens the manifest read-only.
 
 ## Import or export with Ludusavi
 
-In **Saves**, select a game to export its saves in Ludusavi format, or choose the import action and select a Ludusavi backup folder. DeckInstall checks SHA-1 hashes and validates paths on import. It keeps backups for games you have yet to install as snapshots and offers them during installation.
+In **Saves**, select a game to export its saves in Ludusavi format, or choose the import action and select a Ludusavi backup folder. home2play checks SHA-1 hashes and validates paths on import. It keeps backups for games you have yet to install as snapshots and offers them during installation.

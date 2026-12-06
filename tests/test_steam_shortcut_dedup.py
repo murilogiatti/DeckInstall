@@ -14,21 +14,25 @@ from unittest import mock
 import pytest
 import vdf
 
-from deckinstall import fsutil, library, manifest, standalone, steam_vdf
-from deckinstall import runtime_manager as rm
-from deckinstall import runtime_uninstall as ru
-from deckinstall.steam_paths import SteamPaths
-from deckinstall.steam_vdf import (
-    ShortcutEntry,
-    _format_launch_token,
-    bulk_migrate_compat_tool,
-    compute_shortcut_appid,
-    infer_game_root_from_exe,
-    load_shortcuts,
-    orphan_shortcut_mappings,
-    update_shortcut_paths,
+from home2play import (
+    fsutil,
+    game_root,
+    launch_options,
+    library,
+    manifest,
+    standalone,
+    steam_compat,
+    steam_prefixes,
+    steam_vdf,
 )
-from deckinstall.vdf_queue import QueuedVdfEdit, VdfEditQueue
+from home2play import runtime_manager as rm
+from home2play import runtime_uninstall as ru
+from home2play.game_root import infer_game_root_from_exe
+from home2play.launch_options import _format_launch_token
+from home2play.steam_compat import bulk_migrate_compat_tool, orphan_shortcut_mappings
+from home2play.steam_paths import SteamPaths
+from home2play.steam_vdf import ShortcutEntry, compute_shortcut_appid, load_shortcuts, update_shortcut_paths
+from home2play.vdf_queue import QueuedVdfEdit, VdfEditQueue
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 
@@ -221,7 +225,7 @@ def test_shortcut_appid_matches_known_values() -> None:
 
     Not computed with compute_shortcut_appid itself: the expected numbers are literals.
     """
-    from deckinstall.steam_vdf import compute_shortcut_appid
+    from home2play.steam_vdf import compute_shortcut_appid
 
     assert compute_shortcut_appid('"/x/Game.exe"', "Game") == (3957193948, -337773348)
     assert compute_shortcut_appid('"/home/deck/DeckInstall/Games/Game/launch.sh"', "My Game") == (
@@ -249,20 +253,20 @@ def _make_steam_p1(root: Path) -> SteamPaths:
 def test_vdfdict_updates_and_deletes_without_duplicate_keys(tmp_path: Path) -> None:
     paths = _make_steam_p1(tmp_path)
     paths.config_vdf.write_text('"InstallConfigStore"\n{\n}\n', encoding="utf-8")
-    steam_vdf.set_compat_tool(paths.config_vdf, 3000000001, "proton_10")
-    steam_vdf.set_compat_tool(paths.config_vdf, 3000000001, "proton_11")
-    steam_vdf.bulk_migrate_compat_tool(paths.config_vdf, [3000000001], "GE-Proton11-12")
+    steam_compat.set_compat_tool(paths.config_vdf, 3000000001, "proton_10")
+    steam_compat.set_compat_tool(paths.config_vdf, 3000000001, "proton_11")
+    steam_compat.bulk_migrate_compat_tool(paths.config_vdf, [3000000001], "GE-Proton11-12")
     raw = paths.config_vdf.read_text(encoding="utf-8")
     assert raw.count('"3000000001"') == 1
     assert "GE-Proton11-12" in raw
-    steam_vdf.remove_compat_tool(paths.config_vdf, 3000000001)
+    steam_compat.remove_compat_tool(paths.config_vdf, 3000000001)
     assert '"3000000001"' not in paths.config_vdf.read_text(encoding="utf-8")
 
     local_cfg = paths.userdata_dir / "config" / "localconfig.vdf"
     local_cfg.write_text('"UserLocalConfigStore"\n{\n}\n', encoding="utf-8")
-    assert steam_vdf.set_steam_app_launch_options(paths, 555, "FIRST=1 %command%")
-    assert steam_vdf.set_steam_app_launch_options(paths, 555, "SECOND=1 %command%")
-    assert steam_vdf.get_steam_app_launch_options(paths, 555) == "SECOND=1 %command%"
+    assert steam_compat.set_steam_app_launch_options(paths, 555, "FIRST=1 %command%")
+    assert steam_compat.set_steam_app_launch_options(paths, 555, "SECOND=1 %command%")
+    assert steam_compat.get_steam_app_launch_options(paths, 555) == "SECOND=1 %command%"
     assert local_cfg.read_text(encoding="utf-8").lower().count('"launchoptions"') == 1
 
 
@@ -293,7 +297,7 @@ def test_legacy_shortcut_without_appid_does_not_touch_compatdata_zero(tmp_path: 
     new_exe = tmp_path / "DeckInstall" / "Games" / "Indie" / "game.exe"
     new_exe.parent.mkdir(parents=True)
     new_exe.write_bytes(b"MZ")
-    with mock.patch("deckinstall.steam_paths.find_default_proton_name", return_value="proton_11"):
+    with mock.patch("home2play.steam_paths.find_default_proton_name", return_value="proton_11"):
         new_appid = steam_vdf.add_or_update_shortcut(paths, "Indie", new_exe, enable_proton=False)
     assert new_appid >= 0x80000000
     assert (paths.compatdata_dir / "0" / "global.txt").read_text(encoding="utf-8") == "keep"
@@ -302,14 +306,14 @@ def test_legacy_shortcut_without_appid_does_not_touch_compatdata_zero(tmp_path: 
 
 def test_format_launch_token_rejects_command_substitution_in_double_quotes() -> None:
     # Safe double-quoted strings and env var expansions stay preserved
-    assert steam_vdf._format_launch_token('--opt="a b"') == '--opt="a b"'
-    assert steam_vdf._format_launch_token('FOO="bar\\"baz"') == 'FOO="bar\\"baz"'
-    assert steam_vdf._format_launch_token('FOO="$HOME/a b"') == 'FOO="$HOME/a b"'
-    assert steam_vdf._format_launch_token('FOO="${HOME}/a b"') == 'FOO="${HOME}/a b"'
+    assert launch_options._format_launch_token('--opt="a b"') == '--opt="a b"'
+    assert launch_options._format_launch_token('FOO="bar\\"baz"') == 'FOO="bar\\"baz"'
+    assert launch_options._format_launch_token('FOO="$HOME/a b"') == 'FOO="$HOME/a b"'
+    assert launch_options._format_launch_token('FOO="${HOME}/a b"') == 'FOO="${HOME}/a b"'
 
     # Command substitutions inside double quotes must be shell-quoted as literals
     for tricky in ('"$(id)"', 'FOO="$(id)"', '--x="`id`"', '>"$(id)"'):
-        formatted = steam_vdf._format_launch_token(tricky)
+        formatted = launch_options._format_launch_token(tricky)
         assert formatted != tricky
 
 
@@ -335,32 +339,32 @@ def test_infer_game_root_and_protected_dirs_cover_mnt_media_and_deckinstall(
     home = _home_pa(tmp_path, monkeypatch)
 
     # Synthetic /mnt and /media paths never collapse to the mountpoint or disk root.
-    assert steam_vdf.infer_game_root_from_exe(Path("/mnt/ssd/Games/MyGame/game.exe")) == Path(
+    assert game_root.infer_game_root_from_exe(Path("/mnt/ssd/Games/MyGame/game.exe")) == Path(
         "/mnt/ssd/Games/MyGame"
     ).resolve()
     with pytest.raises(ValueError):
-        steam_vdf.infer_game_root_from_exe(Path("/mnt/ssd/game.exe"))
+        game_root.infer_game_root_from_exe(Path("/mnt/ssd/game.exe"))
 
-    assert steam_vdf.infer_game_root_from_exe(Path("/media/user/Disk/Games/MyGame/game.exe")) == Path(
+    assert game_root.infer_game_root_from_exe(Path("/media/user/Disk/Games/MyGame/game.exe")) == Path(
         "/media/user/Disk/Games/MyGame"
     ).resolve()
     with pytest.raises(ValueError):
-        steam_vdf.infer_game_root_from_exe(Path("/media/user/Disk/game.exe"))
+        game_root.infer_game_root_from_exe(Path("/media/user/Disk/game.exe"))
 
     # ~/DeckInstall internal library root is protected.
     di_game_exe = _write_pe_pa(home / "DeckInstall" / "Games" / "MyGame" / "Binaries" / "Win64" / "Game.exe")
-    assert steam_vdf.infer_game_root_from_exe(di_game_exe) == (home / "DeckInstall" / "Games" / "MyGame").resolve()
+    assert game_root.infer_game_root_from_exe(di_game_exe) == (home / "DeckInstall" / "Games" / "MyGame").resolve()
     with pytest.raises(ValueError):
-        steam_vdf.infer_game_root_from_exe(_write_pe_pa(home / "DeckInstall" / "Loose.exe"))
+        game_root.infer_game_root_from_exe(_write_pe_pa(home / "DeckInstall" / "Loose.exe"))
     with pytest.raises(ValueError):
-        steam_vdf.infer_game_root_from_exe(_write_pe_pa(home / "DeckInstall" / "Games" / "Loose.exe"))
+        game_root.infer_game_root_from_exe(_write_pe_pa(home / "DeckInstall" / "Games" / "Loose.exe"))
 
     # A directory containing library.json (on any disk) is also a protected library root.
     ext_lib = tmp_path / "ext" / "DeckInstall"
     ext_lib.mkdir(parents=True)
     (ext_lib / "library.json").write_text('{"version": 1}\n', encoding="utf-8")
     ext_exe = _write_pe_pa(ext_lib / "Games" / "Alpha" / "alpha.exe")
-    assert steam_vdf.infer_game_root_from_exe(ext_exe) == (ext_lib / "Games" / "Alpha").resolve()
+    assert game_root.infer_game_root_from_exe(ext_exe) == (ext_lib / "Games" / "Alpha").resolve()
 
     assert standalone._is_protected_dir(home / "DeckInstall")
     assert standalone._is_protected_dir(home / "DeckInstall" / "Games")
@@ -443,10 +447,10 @@ class TestSteamVdfRegressions(unittest.TestCase):
                 self.assertEqual(shlex.split(formatted), [tok])
 
     def test_steam_vdf_hardening_shortcuts_config_sd_card_and_quotes(self) -> None:
-        from deckinstall import steam_vdf
+        from home2play import game_root, launch_options, steam_compat, steam_vdf
 
-        self.assertEqual(steam_vdf._format_launch_token('--opt="a b"'), '--opt="a b"')
-        self.assertEqual(steam_vdf._format_launch_token('FOO="bar\\"baz"'), 'FOO="bar\\"baz"')
+        self.assertEqual(launch_options._format_launch_token('--opt="a b"'), '--opt="a b"')
+        self.assertEqual(launch_options._format_launch_token('FOO="bar\\"baz"'), 'FOO="bar\\"baz"')
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -459,20 +463,20 @@ class TestSteamVdfRegressions(unittest.TestCase):
                 '"InstallConfigStore"\n{\n\t"software"\n\t{\n\t\t"valve"\n\t\t{\n\t\t\t"steam"\n\t\t\t{\n\t\t\t}\n\t\t}\n\t}\n}\n',
                 encoding="utf-8",
             )
-            steam_vdf.set_compat_tool(cfg, 12345, "GE-Proton11-1")
+            steam_compat.set_compat_tool(cfg, 12345, "GE-Proton11-1")
             text = cfg.read_text(encoding="utf-8")
             self.assertIn("12345", text)
             self.assertEqual(text.lower().count('"software"'), 1)
-            steam_vdf.remove_compat_tool(cfg, 12345)
+            steam_compat.remove_compat_tool(cfg, 12345)
             self.assertNotIn("12345", cfg.read_text(encoding="utf-8"))
 
         sd_exe = Path("/run/media/deck/SDCard/MyGame/Binaries/Win64/Game.exe")
-        self.assertEqual(steam_vdf.infer_game_root_from_exe(sd_exe), Path("/run/media/deck/SDCard/MyGame"))
+        self.assertEqual(game_root.infer_game_root_from_exe(sd_exe), Path("/run/media/deck/SDCard/MyGame"))
         with self.assertRaises(ValueError):
-            steam_vdf.infer_game_root_from_exe(Path("/run/media/deck/SDCard/Game.exe"))
+            game_root.infer_game_root_from_exe(Path("/run/media/deck/SDCard/Game.exe"))
 
     def test_file_lock_rejects_symlinked_lockfile(self) -> None:
-        from deckinstall import steam_vdf
+        from home2play import steam_vdf
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -626,7 +630,7 @@ def test_case_insensitive_compat_and_shortcuts_vdf_handling(tmp_path: Path) -> N
     loaded = steam_vdf.load_shortcuts(paths.shortcuts_vdf, strict=True)
     assert len(loaded) == 1
     assert loaded[0].launch_options == "FOO=1 %command%"
-    assert steam_vdf.get_shortcut_proton(paths.config_vdf, appid) == "GE-Proton9-1"
+    assert steam_compat.get_shortcut_proton(paths.config_vdf, appid) == "GE-Proton9-1"
 
     assert steam_vdf.update_shortcut_launch_options(paths, appid, "BAR=2 %command%")
     raw_after = vdf.binary_loads(paths.shortcuts_vdf.read_bytes())["shortcuts"]["0"]
@@ -670,9 +674,9 @@ def test_old_backup_check_maps_across_steam_and_standalone(tmp_path: Path) -> No
     live = game.prefix_dir / "drive_c" / "users" / "steamuser" / "Documents" / "save.dat"
     live.parent.mkdir(parents=True, exist_ok=True)
     live.write_bytes(b"other")
-    assert not steam_vdf.save_backup_matches_installed_games(None, zip_steam)
+    assert not steam_prefixes.save_backup_matches_installed_games(None, zip_steam)
     live.write_bytes(b"steam-save")
-    assert steam_vdf.save_backup_matches_installed_games(None, zip_steam)
+    assert steam_prefixes.save_backup_matches_installed_games(None, zip_steam)
 
     # 2. Backup from a Standalone key -> checked against the Steam shortcut on SteamOS
     paths = _make_steam_paths_pc(tmp_path / "steam")
@@ -686,7 +690,7 @@ def test_old_backup_check_maps_across_steam_and_standalone(tmp_path: Path) -> No
         zf.writestr("standalone-celeste/users/steamuser/Documents/slot1.bin", b"sa-save")
 
     restored = paths.compatdata_dir / str(appid) / "pfx" / "drive_c" / "users" / "steamuser" / "Documents" / "slot1.bin"
-    assert not steam_vdf.save_backup_matches_installed_games(paths, zip_sa)
+    assert not steam_prefixes.save_backup_matches_installed_games(paths, zip_sa)
     restored.parent.mkdir(parents=True, exist_ok=True)
     restored.write_bytes(b"sa-save")
-    assert steam_vdf.save_backup_matches_installed_games(paths, zip_sa)
+    assert steam_prefixes.save_backup_matches_installed_games(paths, zip_sa)

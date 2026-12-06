@@ -1,4 +1,4 @@
-"""Unit tests for AppImage self-updating in deckinstall.app_updater."""
+"""Unit tests for AppImage self-updating in home2play.app_updater."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import app_updater
-from deckinstall.i18n import tr
+from home2play import app_updater
+from home2play.i18n import tr
 
 
 def _generate_signing_key_and_sign(tmp_dir: Path, payload: bytes) -> tuple[str, bytes]:
@@ -114,9 +114,9 @@ class AppUpdaterTests(unittest.TestCase):
             ],
         }
         with (
-            mock.patch("deckinstall.app_updater.__version__", "0.8.0"),
-            mock.patch("deckinstall.app_updater._request_github_with_validated_redirects", return_value=release_resp),
-            mock.patch("deckinstall.app_updater.platform.machine", return_value="x86_64"),
+            mock.patch("home2play.app_updater.__version__", "0.8.0"),
+            mock.patch("home2play.app_updater._request_github_with_validated_redirects", return_value=release_resp),
+            mock.patch("home2play.app_updater.platform.machine", return_value="x86_64"),
         ):
             with self.assertRaises(ValueError):
                 app_updater.check_app_update()
@@ -129,7 +129,7 @@ class AppUpdaterTests(unittest.TestCase):
                 current_version="0.8.0",
                 latest_version="0.9.0",
                 has_update=True,
-                download_url="https://github.com/murilogiatti/DeckInstall/releases/download/v0.9.0/DeckInstall-0.9.0-x86_64.AppImage",
+                download_url="https://github.com/murilogiatti/home2play/releases/download/v0.9.0/DeckInstall-0.9.0-x86_64.AppImage",
                 asset_name="DeckInstall-0.9.0-x86_64.AppImage",
                 expected_sha256="",
                 release_notes="",
@@ -139,7 +139,7 @@ class AppUpdaterTests(unittest.TestCase):
                 can_self_update=True,
                 cannot_update_reason="",
             )
-            with mock.patch("deckinstall.app_updater.requests.get") as mock_get:
+            with mock.patch("home2play.app_updater.requests.get") as mock_get:
                 with self.assertRaises(RuntimeError):
                     app_updater.download_and_replace_appimage(info)
             mock_get.assert_not_called()
@@ -169,7 +169,7 @@ class AppUpdaterTests(unittest.TestCase):
         with (
             mock.patch.dict(os.environ, {"APPDIR": "/tmp/.mount_Deck123", "PATH": "/tmp/.mount_Deck123/usr/bin:/usr/bin"}, clear=True),
             mock.patch.object(sys, "argv", ["DeckInstall.AppImage", "--minimized"]),
-            mock.patch("deckinstall.app_updater.subprocess.Popen") as mock_popen,
+            mock.patch("home2play.app_updater.subprocess.Popen") as mock_popen,
         ):
             app_updater.relaunch_appimage(target)
 
@@ -302,14 +302,14 @@ def test_signed_release_manifest_controls_appimage_replacement(
 
 class TestAppUpdaterRegressions(unittest.TestCase):
     def test_redirect_validation_blocks_non_github_host(self) -> None:
-        from deckinstall import app_updater, runtime_manager
+        from home2play import app_updater, runtime_manager
 
         redir_resp = mock.Mock()
         redir_resp.status_code = 302
         redir_resp.is_redirect = True
         redir_resp.headers = {"Location": "https://evil.example.com/payload.AppImage"}
 
-        with mock.patch("deckinstall.app_updater.requests.get", return_value=redir_resp):
+        with mock.patch("home2play.app_updater.requests.get", return_value=redir_resp):
             with self.assertRaises(ValueError):
                 app_updater._request_github_with_validated_redirects(
                     "https://github.com/owner/repo/releases/download/v1/app.AppImage",
@@ -317,7 +317,7 @@ class TestAppUpdaterRegressions(unittest.TestCase):
                     timeout=5,
                 )
 
-        with mock.patch("deckinstall.runtime_manager.requests.get", return_value=redir_resp):
+        with mock.patch("home2play.runtime_manager.requests.get", return_value=redir_resp):
             with self.assertRaises(ValueError):
                 runtime_manager._request_github_with_validated_redirects(
                     "https://github.com/owner/repo/releases/latest",
@@ -422,26 +422,25 @@ def test_release_signature_accepts_any_trusted_key_during_rotation(tmp_path, mon
     assert app_updater._verify_release_signature(b"{}", stranger_sig) == "bad_signature"
 
 
-def test_release_files_are_accepted_from_this_repository_under_either_name() -> None:
-    """After the rename to home2play GitHub serves the same repository's releases from the new address."""
-    for repo in ("murilogiatti/DeckInstall", "murilogiatti/home2play"):
-        url = f"https://github.com/{repo}/releases/download/v0.52.0/home2play-0.52.0-x86_64.AppImage"
-        assert app_updater._validate_release_asset_url(url) == url
+def test_release_files_only_come_from_this_repository() -> None:
+    url = "https://github.com/murilogiatti/home2play/releases/download/v0.52.0/home2play-0.52.0-x86_64.AppImage"
+    assert app_updater._validate_release_asset_url(url) == url
     for bad in (
+        "https://github.com/murilogiatti/DeckInstall/releases/download/v0.52.0/x-x86_64.AppImage",  # old name
         "https://github.com/someone/home2play/releases/download/v0.52.0/x-x86_64.AppImage",
         "https://github.com/murilogiatti/home2play-evil/releases/download/v1/x-x86_64.AppImage",
-        "https://github.com/murilogiatti/home2play/releases/download/../../other/x.AppImage",
-        "http://github.com/murilogiatti/home2play/releases/download/v0.52.0/x-x86_64.AppImage",
-        "https://github.com/murilogiatti/home2play/releases/download/%2e%2e/%2E%2E/other/x-x86_64.AppImage",
         "https://github.com/murilogiatti/HOME2PLAY-evil/releases/download/v1/x-x86_64.AppImage",
+        "https://github.com/murilogiatti/home2play/releases/download/../../other/x.AppImage",
+        "https://github.com/murilogiatti/home2play/releases/download/%2e%2e/%2E%2E/other/x-x86_64.AppImage",
         "https://user@github.com/murilogiatti/home2play/releases/download/v1/x-x86_64.AppImage",
         "https://github.com:8443/murilogiatti/home2play/releases/download/v1/x-x86_64.AppImage",
         "https://github.com.evil.example/murilogiatti/home2play/releases/download/v1/x-x86_64.AppImage",
+        "http://github.com/murilogiatti/home2play/releases/download/v1/x-x86_64.AppImage",
     ):
         with pytest.raises(ValueError):
             app_updater._validate_release_asset_url(bad)
 
 
-def test_the_renamed_release_file_is_picked() -> None:
+def test_the_home2play_release_file_is_picked() -> None:
     assets = [{"name": "SHA256SUMS"}, {"name": "home2play-0.52.0-x86_64.AppImage"}, {"name": "release.json"}]
     assert app_updater._select_appimage_asset(assets, "x86_64") == {"name": "home2play-0.52.0-x86_64.AppImage"}

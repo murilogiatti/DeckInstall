@@ -19,22 +19,23 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QListWidget,
     QMessageBox,
     QPushButton,
     QTableWidget,
-    QToolButton,
+    QVBoxLayout,
 )
 
-from deckinstall import lan_sync, play_monitor, save_sync, ui, ui_workers
-from deckinstall.i18n import tr
-from deckinstall.library import Library
-from deckinstall.optiscaler import BulkOutcome, BulkTarget, OptiScalerCompatibility, OptiScalerState
-from deckinstall.relocate import RelocatePlan
-from deckinstall.runtime_manager import InstalledCompatTool
-from deckinstall.standalone import StandaloneGame
-from deckinstall.steam_paths import SteamPaths
-from deckinstall.steam_vdf import ShortcutEntry
-from deckinstall.ui_dialogs import (
+from home2play import lan_sync, play_monitor, save_sync, ui, ui_workers
+from home2play.i18n import tr
+from home2play.library import Library
+from home2play.optiscaler import BulkOutcome, BulkTarget, OptiScalerCompatibility, OptiScalerState
+from home2play.relocate import RelocatePlan
+from home2play.runtime_manager import InstalledCompatTool
+from home2play.standalone import StandaloneGame
+from home2play.steam_paths import SteamPaths
+from home2play.steam_vdf import ShortcutEntry
+from home2play.ui_dialogs import (
     configure_game_dialog,
     lan_sync_dialog,
     launch_presets_dialog,
@@ -50,6 +51,9 @@ from tests import dialog_hosts
 @pytest.fixture
 def window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[ui.MainWindow]:
     app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(lan_sync_dialog, "discover_peers", lambda **_: [])
+    monkeypatch.setattr(lan_sync_dialog, "list_network_interfaces", lambda: [])
+    monkeypatch.setattr(lan_sync_dialog, "get_local_ips", lambda: [])
     settings = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
     settings.setValue("language", "en")
     monkeypatch.setattr(ui, "QSettings", lambda *_: settings)
@@ -282,6 +286,342 @@ def test_folder_restore_closes_steam_before_applying_cloud_saves(
         pull.assert_not_called()
 
 
+def test_lan_pairing_comparison_defaults_to_cancel(window: ui.MainWindow) -> None:
+    dialog = QDialog(window)
+    prompt = lan_sync_dialog._PairPrompt()
+    QVBoxLayout(dialog).addWidget(prompt)
+    decisions: list[bool] = []
+    prompt.decided.connect(decisions.append)
+    dialog.show()
+    try:
+        prompt.show_code("Other PC", "123 456")
+        assert prompt.cancel.isDefault()
+        assert not prompt.accept.isDefault()
+        QTest.keyClick(prompt.cancel, Qt.Key.Key_Return)
+        assert decisions == [False]
+    finally:
+        dialog.close()
+
+
+def test_lan_pair_mode_toggle_and_source_ip(
+    window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _: [])
+    monkeypatch.setattr(lan_sync_dialog, "saves_dir", lambda: tmp_path)
+    monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", Mock(return_value=(0, ())))
+    server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
+    server.open_pairing.side_effect = lambda: setattr(server, "activity", lan_sync.LanSyncActivity(pairing_open=True))
+    server.close_pairing.side_effect = lambda: setattr(server, "activity", lan_sync.LanSyncActivity())
+    server.confirm_pairing.side_effect = lambda *_: setattr(
+        server, "activity", lan_sync.LanSyncActivity(pairing_open=True),
+    )
+    monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
+    monkeypatch.setattr(lan_sync_dialog, "list_network_interfaces", lambda: [
+        lan_sync.NetworkInterface("test", "192.0.2.5", 24, "192.0.2.255", False),
+    ])
+    monkeypatch.setattr(
+        lan_sync_dialog,
+        "list_trusted_peers",
+        lambda: {"peer1": {"device": "Deck", "address": "192.0.2.9"}},
+    )
+
+    def enable(dialog: QDialog) -> bool:
+        button = _button(dialog, "lan_sync.btn_pair_mode")
+        if not button.isEnabled() or not any(label.text() == "192.0.2.5:1234" for label in dialog.findChildren(QLabel)):
+            return False
+        server.open_pairing.assert_not_called()
+        button.click()
+        assert _button(dialog, "lan_sync.btn_close_pair_mode").isEnabled()
+        server.activity = lan_sync.LanSyncActivity(
+            pairing_open=True, pending_pair_id="request", pending_peer_device="Laptop", pending_peer_ip="192.0.2.7",
+        )
+        return True
+
+    def verify(dialog: QDialog) -> bool:
+        prompt = next((panel for panel in dialog.findChildren(lan_sync_dialog._PairPrompt) if panel.isVisible()), None)
+        if prompt is None:
+            return False
+        assert prompt.message.text() == tr("lan_sync.pair_verifying", device="Laptop")
+        assert prompt.source.text() == tr("lan_sync.pair_source", ip="192.0.2.7")
+        assert prompt.source.isVisible()
+        assert not prompt.accept.isVisible()
+        server.activity = lan_sync.LanSyncActivity(
+            pairing_open=True, pending_pair_id="request", pending_peer_device="Laptop",
+            pending_peer_ip="192.0.2.7", pending_sas="123 456",
+        )
+        return True
+
+    def decline(dialog: QDialog) -> bool:
+        prompt = next(panel for panel in dialog.findChildren(lan_sync_dialog._PairPrompt) if panel.isVisible())
+        if not prompt.accept.isVisible():
+            return False
+        assert prompt.code.text() == "123 456"
+        assert prompt.source.text() == tr("lan_sync.pair_source", ip="192.0.2.7")
+        QTest.keyClick(prompt.cancel, Qt.Key.Key_Return)
+        server.confirm_pairing.assert_called_once_with("request", False)
+        assert not prompt.isVisible()
+        _button(dialog, "lan_sync.btn_close_pair_mode").click()
+        server.close_pairing.assert_called_once_with()
+        assert _button(dialog, "lan_sync.btn_pair_mode").isEnabled()
+        return _escape(dialog)
+
+    _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [enable, verify, decline])
+    server.open_pairing.assert_called_once_with()
+
+
+@pytest.mark.parametrize("has_peers", [False, True])
+def test_lan_pair_mode_auto_enables_only_without_trusted_peers(
+    window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_peers: bool,
+) -> None:
+    monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _: [])
+    monkeypatch.setattr(lan_sync_dialog, "saves_dir", lambda: tmp_path)
+    monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", Mock(return_value=(0, ())))
+    server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
+    server.open_pairing.side_effect = lambda: setattr(server, "activity", lan_sync.LanSyncActivity(pairing_open=True))
+    monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
+    monkeypatch.setattr(lan_sync_dialog, "list_network_interfaces", lambda: [])
+    peers = {"peer1": {"device": "Deck", "address": "192.0.2.9"}} if has_peers else {}
+    monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: peers)
+
+    def check(dialog: QDialog) -> bool:
+        expected_key = "lan_sync.btn_pair_mode" if has_peers else "lan_sync.btn_close_pair_mode"
+        button = next((b for b in dialog.findChildren(QPushButton) if b.text() == tr(expected_key)), None)
+        if button is None or not button.isEnabled():
+            return False
+        return _escape(dialog)
+
+    _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [check])
+    if has_peers:
+        server.open_pairing.assert_not_called()
+    else:
+        server.open_pairing.assert_called_once_with()
+
+
+@pytest.mark.parametrize("activation", ["button", "double-click", "keyboard"])
+def test_lan_discovery_selects_pairing_address(
+    window: ui.MainWindow, monkeypatch: pytest.MonkeyPatch, activation: str,
+) -> None:
+    monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _: [])
+    monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", lambda *_: (0, ()))
+    server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
+    monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
+    monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: {})
+    gui_thread = current_thread()
+    release = Event()
+
+    def discover(**_kwargs: object) -> list[lan_sync.DiscoveredPeer]:
+        assert current_thread() is not gui_thread
+        assert release.wait(5)
+        return [lan_sync.DiscoveredPeer("Deck", "d" * 32, "192.168.1.5", 5555)]
+
+    monkeypatch.setattr(lan_sync_dialog, "discover_peers", discover)
+    pair = Mock(return_value="d" * 32)
+    monkeypatch.setattr(lan_sync_dialog, "pair_with_peer", pair)
+
+    def show_hint(dialog: QDialog) -> bool:
+        assert any(
+            label.isVisible() and label.text() == tr("lan_sync.discovered_empty")
+            for label in dialog.findChildren(QLabel)
+        )
+        release.set()
+        return True
+
+    def select(dialog: QDialog) -> bool:
+        peers = dialog.findChild(QListWidget, "lan_discovered_peers")
+        button = _button(dialog, "lan_sync.btn_pair")
+        if not peers.isVisible() or not button.isEnabled():
+            return False
+        assert peers.item(0).text() == "Deck  (192.168.1.5:5555)"
+        pos = peers.visualItemRect(peers.item(0)).center()
+        QTest.mouseClick(peers.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        assert dialog.findChild(QLineEdit, "lan_address").text() == "192.168.1.5:5555"
+        pair.assert_not_called()
+        if activation == "double-click":
+            QTest.mouseDClick(peers.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        elif activation == "keyboard":
+            QTest.keyClick(peers, Qt.Key.Key_Return)
+        else:
+            button.click()
+        return True
+
+    def finish(dialog: QDialog) -> bool:
+        if not any(label.text() == tr("lan_sync.pair_saved") for label in dialog.findChildren(QLabel)):
+            return False
+        return _escape(dialog)
+
+    _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [show_hint, select, finish])
+    pair.assert_called_once_with("192.168.1.5:5555", ANY, local_port=1234)
+
+
+@pytest.mark.parametrize("interface_result", ["connected", "empty", "error"])
+def test_lan_local_addresses_visible_before_discovery_and_after_failure(
+    window: ui.MainWindow, monkeypatch: pytest.MonkeyPatch, interface_result: str,
+) -> None:
+    monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _: [])
+    monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", lambda *_: (0, ()))
+    monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: {})
+    server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
+    monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
+    gui_thread = current_thread()
+    searching, release = Event(), Event()
+    host = "192.168.2.2"
+
+    def interfaces() -> list[lan_sync.NetworkInterface]:
+        assert current_thread() is not gui_thread
+        if interface_result == "error":
+            raise OSError("Interface lookup failed")
+        if interface_result == "empty":
+            return []
+        return [lan_sync.NetworkInterface("radio", host, 24, None, False)]
+
+    def fallback() -> list[str]:
+        assert current_thread() is not gui_thread
+        return [host]
+
+    def search(**_kwargs: object) -> list[lan_sync.DiscoveredPeer]:
+        searching.set()
+        assert release.wait(4)
+        raise OSError("Discovery failed")
+
+    monkeypatch.setattr(lan_sync_dialog, "list_network_interfaces", interfaces)
+    fallback_spy = Mock(side_effect=fallback)
+    monkeypatch.setattr(lan_sync_dialog, "get_local_ips", fallback_spy)
+    monkeypatch.setattr(lan_sync_dialog, "discover_peers", search)
+
+    def has_address(dialog: QDialog) -> bool:
+        return any(label.isVisible() and label.text() == f"{host}:1234" for label in dialog.findChildren(QLabel))
+
+    def during_search(dialog: QDialog) -> bool:
+        if not searching.is_set() or not has_address(dialog):
+            return False
+        release.set()
+        return True
+
+    def after_failure(dialog: QDialog) -> bool:
+        if window._active_workers:
+            return False
+        assert has_address(dialog)
+        return _escape(dialog)
+
+    try:
+        _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [during_search, after_failure])
+    finally:
+        release.set()
+    assert fallback_spy.call_count == int(interface_result != "connected")
+
+
+def test_lan_discovery_refresh_preserves_manual_address_and_selection(
+    window: ui.MainWindow, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _: [])
+    monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", lambda *_: (0, ()))
+    monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: {})
+    server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
+    monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
+    deck = lan_sync.DiscoveredPeer("Deck", "d" * 32, "192.168.1.5", 5555)
+    laptop = lan_sync.DiscoveredPeer("Laptop", "a" * 32, "192.168.1.6", 6666)
+    renamed = lan_sync.DiscoveredPeer("New name", laptop.device_id, laptop.host, laptop.port)
+    others = [
+        lan_sync.DiscoveredPeer(f"A device {index}", f"{index:032x}", f"192.168.1.{index + 10}", 1234)
+        for index in range(8)
+    ]
+    search = Mock(side_effect=[[deck, laptop], [renamed, *others]])
+    monkeypatch.setattr(lan_sync_dialog, "discover_peers", search)
+    selection_changed = Mock()
+    manual = "my-other-device:7788"
+
+    def select(dialog: QDialog) -> bool:
+        peers = dialog.findChild(QListWidget, "lan_discovered_peers")
+        if not peers.isVisible() or not peers.isEnabled() or peers.count() != 2:
+            return False
+        pos = peers.visualItemRect(peers.item(0)).center()
+        QTest.mouseClick(peers.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        QTest.keyClick(peers, Qt.Key.Key_Down)
+        address = dialog.findChild(QLineEdit, "lan_address")
+        assert address.text() == "192.168.1.6:6666"
+        address.setText(manual)
+        peers.currentItemChanged.connect(selection_changed)
+        timer = next(timer for timer in dialog.findChildren(QTimer) if timer.interval() == 3000)
+        timer.stop()
+        timer.timeout.emit()
+        return True
+
+    def after_refresh(dialog: QDialog) -> bool:
+        peers = dialog.findChild(QListWidget, "lan_discovered_peers")
+        if peers.count() != 1 + len(others):
+            return False
+        assert dialog.findChild(QLineEdit, "lan_address").text() == manual
+        assert peers.currentItem().text() == "New name  (192.168.1.6:6666)"
+        selection_changed.assert_not_called()
+        assert peers.height() <= 100
+        assert peers.verticalScrollBar().maximum() > 0
+        return _escape(dialog)
+
+    _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [select, after_refresh])
+
+
+def test_lan_edit_and_forget_saved_peer(
+    window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _: [])
+    monkeypatch.setattr(lan_sync_dialog, "saves_dir", lambda: tmp_path)
+    monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", Mock(return_value=(0, ())))
+    server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
+    monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
+    state = tmp_path / "saved.json"
+    monkeypatch.setattr(lan_sync, "DEFAULT_TRUSTED_PEERS_PATH", state)
+    peer_state = tmp_path / "peer.json"
+    peer_id = lan_sync.get_self_device_id(peer_state)
+    cert, _, _ = lan_sync._ensure_device_tls(peer_state)
+    lan_sync._save_trusted_peer(peer_id, "Laptop", cert.read_text(), "old-host:1234", state)
+    before = lan_sync.list_trusted_peers()[peer_id]
+
+    def edit(dialog: QDialog) -> bool:
+        peers = dialog.findChild(QListWidget, "lan_peers")
+        peers.setCurrentRow(0)
+        button = _button(dialog, "lan_sync.btn_edit")
+        if not button.isEnabled():
+            return False
+        assert "old-host:1234" in peers.currentItem().text()
+        QTimer.singleShot(0, dialog, button.click)
+        return True
+
+    def change_address(dialog: QDialog) -> bool:
+        if not isinstance(dialog, QInputDialog):
+            return False
+        assert dialog.textValue() == "old-host:1234"
+        dialog.setTextValue("new-host")
+        dialog.accept()
+        return True
+
+    def forget(dialog: QDialog) -> bool:
+        peers = dialog.findChild(QListWidget, "lan_peers")
+        assert lan_sync.list_trusted_peers()[peer_id] == {**before, "address": "new-host"}
+        assert "(new-host)" in peers.currentItem().text()
+        QTimer.singleShot(0, dialog, _button(dialog, "lan_sync.btn_forget").click)
+        return True
+
+    def answer(dialog: QDialog, yes: bool) -> bool:
+        if not isinstance(dialog, QMessageBox):
+            return False
+        assert dialog.text() == tr("lan_sync.forget_confirm", device="Laptop")
+        assert dialog.defaultButton() == dialog.button(QMessageBox.StandardButton.No)
+        if yes:
+            dialog.button(QMessageBox.StandardButton.Yes).click()
+        else:
+            QTest.keyClick(dialog, Qt.Key.Key_Return)
+        return True
+
+    def done(dialog: QDialog) -> bool:
+        assert lan_sync.list_trusted_peers() == {}
+        assert not _button(dialog, "lan_sync.btn_forget").isEnabled()
+        return _escape(dialog)
+
+    _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [
+        edit, change_address, forget, lambda dlg: answer(dlg, False), forget, lambda dlg: answer(dlg, True), done,
+    ])
+
+
 @pytest.mark.parametrize("approve", [False, True], ids=["decline-connect", "approve-connect"])
 def test_lan_auto_share_skips_open_games_without_prompt_and_connect_checks_in_worker(
     window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, approve: bool,
@@ -300,14 +640,14 @@ def test_lan_auto_share_skips_open_games_without_prompt_and_connect_checks_in_wo
         return {running}
 
     monkeypatch.setattr(lan_sync_dialog, "running_game_prefixes", scan_prefixes)
-    monkeypatch.setattr(lan_sync_dialog, "LAN_REPLICA_DIR", tmp_path / "replica")
+    monkeypatch.setattr(lan_sync_dialog, "saves_dir", lambda: tmp_path)
     prepare = Mock(return_value=(0, ()))
     monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", prepare)
-    server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), formatted_code="123-456", short_fp="ABC", port=1234)
+    server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
     monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
-    monkeypatch.setattr(lan_sync_dialog, "get_local_ips", lambda: ["127.0.0.1"])
-    monkeypatch.setattr(lan_sync_dialog, "discover_peers", lambda **_: [])
-    monkeypatch.setattr(lan_sync_dialog, "probe_peer", Mock())
+    monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: {
+        "peer-id": {"device": "Other PC", "address": "127.0.0.1:4321"},
+    })
     exchange = Mock(return_value=lan_sync.LanSyncResult(0, 0, (), "Other PC", "TLSv1.3"))
     monkeypatch.setattr(lan_sync_dialog, "sync_with_peer", exchange)
     monkeypatch.setattr(save_sync_dialog, "open_save_sync_dialog", Mock())
@@ -318,6 +658,8 @@ def test_lan_auto_share_skips_open_games_without_prompt_and_connect_checks_in_wo
             prompts.append(dialog.text())
             dialog.reject()
             return False
+        peers = dialog.findChild(QListWidget, "lan_peers")
+        peers.setCurrentRow(0)
         button = _button(dialog, "lan_sync.btn_connect")
         if not button.isEnabled():
             return False
@@ -326,8 +668,6 @@ def test_lan_auto_share_skips_open_games_without_prompt_and_connect_checks_in_wo
             for label in dialog.findChildren(QLabel)
         ):
             return False
-        addr = next(edit for edit in dialog.findChildren(QLineEdit) if edit.placeholderText() == tr("lan_sync.addr_placeholder"))
-        addr.setText("127.0.0.1:4321")
         button.click()
         return True
 
@@ -351,7 +691,10 @@ def test_lan_auto_share_skips_open_games_without_prompt_and_connect_checks_in_wo
     assert [
         [target.game_name for target in call.args[0]] for call in prepare.call_args_list
     ] == [["Idle Game"]] * (2 if approve else 1)
-    assert exchange.call_count == int(approve)
+    if approve:
+        exchange.assert_called_once_with("peer-id", tmp_path / "lan_sync_replica")
+    else:
+        exchange.assert_not_called()
 
 
 @pytest.mark.parametrize("active_requests", [0, 1], ids=["idle-interrupted", "request-in-flight"])
@@ -362,16 +705,15 @@ def test_lan_host_treats_idle_client_as_interrupted_only_without_active_requests
         save_sync_dialog.SaveTarget("Idle Game", tmp_path / "idle", None, None, None),
     ])
     monkeypatch.setattr(lan_sync_dialog, "running_game_prefixes", lambda prefixes: set())
-    monkeypatch.setattr(lan_sync_dialog, "LAN_REPLICA_DIR", tmp_path / "replica")
+    monkeypatch.setattr(lan_sync_dialog, "saves_dir", lambda: tmp_path)
     monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", Mock(return_value=(0, ())))
     activity = lan_sync.LanSyncActivity(
         state="syncing", peer_device="Other PC", recv=2, updated_at=monotonic() - lan_sync_dialog.SYNC_IDLE_SECS - 1,
         active_requests=active_requests,
     )
-    server = Mock(activity=activity, stats=(0, 0), formatted_code="123-456", short_fp="ABC", port=1234)
+    server = Mock(activity=activity, stats=(0, 0), port=1234)
     monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
-    monkeypatch.setattr(lan_sync_dialog, "get_local_ips", lambda: ["127.0.0.1"])
-    monkeypatch.setattr(lan_sync_dialog, "discover_peers", lambda **_: [])
+    monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: {})
     review = Mock()
     monkeypatch.setattr(save_sync_dialog, "open_save_sync_dialog", review)
     syncing = tr("lan_sync.share_syncing", device="Other PC", sent=0, recv=2)
@@ -393,7 +735,7 @@ def test_lan_host_treats_idle_client_as_interrupted_only_without_active_requests
 
     if active_requests == 0:
         review.assert_called_once()
-        assert review.call_args.kwargs["folder_override"] == tmp_path / "replica"
+        assert review.call_args.kwargs["folder_override"] == tmp_path / "lan_sync_replica"
     else:
         review.assert_not_called()
 
@@ -473,8 +815,7 @@ def test_launch_presets_applies_checkbox_with_real_dialog(
     def edit(dialog: QDialog) -> bool:
         apply = dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply)
         assert not apply.isEnabled()
-        assert not dialog.findChild(QLineEdit, "gameLaunchOptions").isVisible()
-        next(b for b in dialog.findChildren(QToolButton) if b.text() == tr("launch.more_options")).click()
+        assert dialog.findChild(QLineEdit, "gameLaunchOptions").isVisibleTo(dialog)  # every section shown
         checkbox = next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log"))
         checkbox.click()
         assert apply.isEnabled()
@@ -491,8 +832,8 @@ def test_configure_applies_proton_and_options_together_for_steam(
     window: ui.MainWindow, game: StandaloneGame, tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch, queued: bool,
 ) -> None:
-    from deckinstall import steam_vdf
-    from deckinstall.launch_presets import parse_presets
+    from home2play import steam_compat, steam_vdf
+    from home2play.launch_presets import parse_presets
 
     window.paths = paths = _paths(tmp_path)
     (game.game_dir / "nvngx_dlss.dll").write_bytes(b"")
@@ -516,10 +857,7 @@ def test_configure_applies_proton_and_options_together_for_steam(
             return False
         apply = _button(dialog, "rec.apply")
         assert not apply.isEnabled()
-        assert not dialog.findChild(QLineEdit, "gameLaunchOptions").isVisible()
-        more = next(b for b in dialog.findChildren(QToolButton) if b.text() == tr("launch.more_options"))
-        assert more.visibleRegion().boundingRect() == more.rect()
-        more.click()
+        assert dialog.findChild(QLineEdit, "gameLaunchOptions").isVisibleTo(dialog)  # every section shown
         next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log")).click()
         proton.setCurrentIndex(proton.findData("proton_experimental"))
         apply.click()
@@ -536,11 +874,11 @@ def test_configure_applies_proton_and_options_together_for_steam(
         edits = {edit.op: edit.payload for edit in window._vdf_queue.list_pending()}
         assert edits["set_proton"]["tool_name"] == "proton_experimental"
         opts = edits["set_launch_options"]["launch_options"]
-        assert steam_vdf.get_shortcut_proton(paths.config_vdf, appid) == ""
+        assert steam_compat.get_shortcut_proton(paths.config_vdf, appid) == ""
         assert edits["set_launch_options"]["user_id"] == paths.user_id
     else:
         confirm.assert_called_once()
-        assert steam_vdf.get_shortcut_proton(paths.config_vdf, appid) == "proton_experimental"
+        assert steam_compat.get_shortcut_proton(paths.config_vdf, appid) == "proton_experimental"
         opts = steam_vdf.load_shortcuts(paths.shortcuts_vdf)[0].launch_options
     assert parse_presets(opts)["debug_log"]
     assert "CUSTOM=abc" in opts and opts.endswith("%command% --manual")
@@ -549,8 +887,8 @@ def test_configure_applies_proton_and_options_together_for_steam(
 def test_configure_standalone_persists_options_from_one_apply(
     window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from deckinstall import standalone
-    from deckinstall.launch_presets import parse_presets
+    from home2play import standalone
+    from home2play.launch_presets import parse_presets
     from tests.conftest import pe_exe_bytes
 
     source = tmp_path / "Game"
@@ -571,7 +909,6 @@ def test_configure_standalone_persists_options_from_one_apply(
         if not proton.isEnabled():
             return False
         proton.setCurrentIndex(proton.findData(tool.tool_id))
-        _open_more(dialog)
         next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log")).click()
         _button(dialog, "rec.apply").click()
         return True
@@ -755,14 +1092,9 @@ def test_relocation_runs_after_real_target_and_confirmation_dialogs(
     assert move.call_args.args == (plan,)
 
 
-def _open_more(dialog: QDialog) -> None:
-    next(b for b in dialog.findChildren(QToolButton) if b.text() == tr("launch.more_options")).click()
-
-
 def test_launch_editor_drops_old_mangohud_in_steam_mode(window: ui.MainWindow) -> None:
     """Steam has its own overlay: MANGOHUD=1 kept from an older version leaves the line."""
     def edit(dialog: QDialog) -> bool:
-        _open_more(dialog)
         next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log")).click()
         dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply).click()
         return True
@@ -778,7 +1110,6 @@ def test_launch_editor_moves_standalone_dll_token_to_its_field(window: ui.MainWi
     def edit(dialog: QDialog) -> bool:
         raw = dialog.findChild(QLineEdit, "gameLaunchOptions")
         assert "WINEDLLOVERRIDES" not in raw.text()
-        _open_more(dialog)
         dxgi = next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.dxgi"))
         assert dxgi.isChecked()
         dxgi.click()
@@ -790,7 +1121,7 @@ def test_launch_editor_moves_standalone_dll_token_to_its_field(window: ui.MainWi
     assert result == ("PROTON_LOCAL_SHADER_CACHE=1 %command%", "")  # only the default-on shader cache left
 
 
-def test_launch_editor_enforces_optiscaler_dxgi_without_more_options(
+def test_launch_editor_enforces_optiscaler_dxgi(
     window: ui.MainWindow, game: StandaloneGame, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """OptiScaler as dxgi.dll keeps the override locked and applied."""
@@ -804,7 +1135,6 @@ def test_launch_editor_enforces_optiscaler_dxgi_without_more_options(
         if dxgi.isEnabled():
             return False  # the OptiScaler check runs in the background
         assert dxgi.isChecked()
-        _open_more(dialog)
         next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log")).click()
         dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply).click()
         return True
@@ -817,9 +1147,9 @@ def test_launch_editor_enforces_optiscaler_dxgi_without_more_options(
 def test_configure_shows_optiscaler_options_in_the_list(
     window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """OptiScaler's options sit in Configure's own list (More options), not behind a button."""
-    from deckinstall import standalone
-    from deckinstall.ui_dialogs import prefix_tools_dialogs
+    """OptiScaler's options sit in Configure's own list, always shown, not behind a button."""
+    from home2play import standalone
+    from home2play.ui_dialogs import prefix_tools_dialogs
     from tests.conftest import pe_exe_bytes
 
     source = tmp_path / "Game"
@@ -834,8 +1164,6 @@ def test_configure_shows_optiscaler_options_in_the_list(
     monkeypatch.setattr(prefix_tools_dialogs, "recommend_proxy", lambda *_a: ("dxgi", []))
 
     def check(dialog: QDialog) -> bool:
-        more = next(b for b in dialog.findChildren(QToolButton) if b.text() == tr("launch.more_options"))
-        more.click()
         install = _button(dialog, "optiscaler.btn_install")
         assert install.isVisibleTo(dialog)
         proxy = next(c for c in dialog.findChildren(QComboBox) if c.findData("dxgi") >= 0 and c.count() > 1)

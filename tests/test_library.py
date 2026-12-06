@@ -10,8 +10,8 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import library, standalone
-from deckinstall.manifest import MANIFEST_V2
+from home2play import library, standalone
+from home2play.manifest import MANIFEST_V2
 
 
 @pytest.fixture
@@ -154,7 +154,7 @@ def test_install_tab_lists_libraries_disks_and_absent_games(tmp_path: Path, medi
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall import ui
+    from home2play import ui, ui_flow_install
 
     lib = library.ensure_library(media / "SD" / "DeckInstall", label="SD")
     src = _source_game(tmp_path)
@@ -169,7 +169,7 @@ def test_install_tab_lists_libraries_disks_and_absent_games(tmp_path: Path, medi
     with (
         mock.patch.object(ui, "resolve_steam_paths", return_value=None),
         mock.patch.object(ui, "find_steam_root", return_value=None),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
     ):
         win = ui.MainWindow(app)
@@ -188,7 +188,7 @@ def test_install_tab_lists_libraries_disks_and_absent_games(tmp_path: Path, medi
         combo.setCurrentIndex(2)
         ok, chosen = win._selected_library()
         assert ok and chosen is not None
-        assert chosen.root == media / "USB" / "DeckInstall"
+        assert chosen.root == media / "USB" / "home2play"
         assert library.read_library_file(chosen.root) is not None
 
         for w in list(win._active_workers):

@@ -8,8 +8,8 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import remove_all, runtime_manager, steam_sandbox, system_changes
-from deckinstall.steam_vdf import ShortcutEntry, shortcuts_for_exe
+from home2play import remove_all, runtime_manager, steam_sandbox, system_changes
+from home2play.steam_vdf import ShortcutEntry, shortcuts_for_exe
 
 HOME = Path("/home/u")
 
@@ -75,7 +75,7 @@ def test_bwrap_profile_never_overwrites_a_foreign_one(monkeypatch: pytest.Monkey
         run.return_value = mock.Mock(returncode=0, stdout="", stderr="")
         assert runtime_manager.fix_bwrap_userns(confirmed=True)[0]
     script = run.call_args.args[0][-1]
-    assert "was not written by DeckInstall" in script and "# Written by DeckInstall" in script
+    assert "was not written by home2play" in script and "# Written by DeckInstall" in script
     (change,) = system_changes.list_changes()
     assert change["kind"] == system_changes.KIND_APPARMOR and "apparmor_parser -R" in change["undo"]
 
@@ -94,7 +94,7 @@ def test_shortcuts_for_exe_matches_any_name(tmp_path: Path) -> None:
 
 
 def test_remove_everything_keeps_games_and_foreign_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from deckinstall import remove_all
+    from home2play import remove_all
 
     data = tmp_path / "data" / "DeckInstall"
     (data / "logs").mkdir(parents=True)
@@ -110,7 +110,7 @@ def test_remove_everything_keeps_games_and_foreign_files(tmp_path: Path, monkeyp
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr(system_changes, "ledger_path", lambda: data / "system-changes.json")
-    monkeypatch.setattr("deckinstall.runtime_uninstall.list_runtimes", lambda paths=None: [])
+    monkeypatch.setattr("home2play.runtime_uninstall.list_runtimes", lambda paths=None: [])
     system_changes.record_change(system_changes.KIND_FLATPAK_ACCESS, str(games.parent), "x", needs_root=False)
     system_changes.record_change(system_changes.KIND_APPARMOR, "/etc/apparmor.d/bwrap", "sudo rm it", needs_root=True)
     monkeypatch.setattr(steam_sandbox, "revoke_flatpak_access", lambda folders: (True, ""))
@@ -130,7 +130,7 @@ def test_remove_everything_keeps_games_and_foreign_files(tmp_path: Path, monkeyp
 def test_remove_everything_also_covers_the_fixed_local_share_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from deckinstall import remove_all
+    from home2play import remove_all
 
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
@@ -141,8 +141,8 @@ def test_remove_everything_also_covers_the_fixed_local_share_folder(
     (fixed / "my-notes.txt").write_text("mine", encoding="utf-8")  # not written by DeckInstall
     (tmp_path / "custom-data" / "DeckInstall").mkdir(parents=True)
     (tmp_path / "custom-data" / "DeckInstall" / "deckinstall.log").write_text("x", encoding="utf-8")
-    monkeypatch.setattr("deckinstall.runtime_uninstall.list_runtimes", lambda: [])
-    monkeypatch.setattr("deckinstall.system_changes.list_changes", lambda: [])
+    monkeypatch.setattr("home2play.runtime_uninstall.list_runtimes", lambda: [])
+    monkeypatch.setattr("home2play.system_changes.list_changes", lambda: [])
     parts = remove_all.plan()
     app = next(p for p in parts if p.key == remove_all.APP_DATA)
     assert fixed / "logs" in app.paths and fixed / "vdf_queue.json" in app.paths
@@ -176,3 +176,103 @@ def test_remove_all_treats_covers_and_locks_as_its_own(tmp_path: Path, monkeypat
         (tmp_path / name).write_text("x", encoding="utf-8")
     monkeypatch.setattr(remove_all, "data_dirs", lambda: [tmp_path])
     assert remove_all.unknown_data_entries() == [tmp_path / "notes-from-the-user.txt"]
+
+
+def test_remove_everything_removes_migrated_dirs_and_only_their_symlinks(tmp_path, monkeypatch):
+    from home2play import app_paths
+
+    outside = tmp_path / "outside"
+    (outside / "umu").mkdir(parents=True)
+    (outside / "umu" / "payload").write_text("external runtime")
+    (outside / "payload").write_text("external user data")
+    for pair in app_paths.app_dir_pairs():
+        legacy, _current = pair
+        legacy.mkdir(parents=True)
+    original_data = app_paths.data_dir()
+    (original_data / "deckinstall.log").write_text("old log")
+    (original_data / "runtime").symlink_to(outside)
+    (app_paths.config_dir() / "nested").mkdir()
+    (app_paths.config_dir() / "nested" / "link").symlink_to(outside)
+    app_paths.migrate_legacy_dirs()
+    monkeypatch.setattr(system_changes, "ledger_path", lambda: app_paths.data_dir() / "system-changes.json")
+
+    parts = remove_all.plan()
+    assert [part.key for part in parts] == [remove_all.APP_DATA]
+    result = remove_all.execute(parts)
+
+    assert not result.errors
+    for pair in app_paths.app_dir_pairs():
+        for path in pair:
+            assert not path.is_symlink() and not path.exists()
+    assert (outside / "payload").read_text() == "external user data"
+    assert (outside / "umu" / "payload").read_text() == "external runtime"
+
+
+def test_remove_everything_rechecks_symlinked_parent_after_planning(tmp_path, monkeypatch):
+    from home2play import app_paths
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "deckinstall.log").write_text("external log")
+    (outside / "system-changes.json").write_text("external ledger")
+    data = app_paths.data_dir()
+    data.mkdir(parents=True)
+    (data / "deckinstall.log").write_text("our log")
+    foreign_alias = data.with_name("DeckInstall")
+    foreign_alias.symlink_to(outside)
+    monkeypatch.setattr(system_changes, "ledger_path", lambda: app_paths.data_dir() / "system-changes.json")
+    parts = remove_all.plan()
+    data.rename(data.with_name("previous"))
+    data.symlink_to(outside)
+
+    result = remove_all.execute(parts)
+
+    assert result.errors
+    assert foreign_alias.readlink() == outside
+    assert (outside / "deckinstall.log").read_text() == "external log"
+    assert (outside / "system-changes.json").read_text() == "external ledger"
+
+
+def test_remove_everything_removes_only_the_managed_saves_alias(tmp_path):
+    from home2play import app_paths
+
+    legacy, current = app_paths.save_dir_pair()
+    legacy.mkdir(parents=True)
+    (legacy / "copy.zip").write_bytes(b"saves")
+    app_paths.migrate_saves_dir()
+    parts = remove_all.plan()
+    assert any(legacy in part.paths for part in parts)
+    legacy.unlink()
+    legacy.symlink_to(tmp_path)
+
+    assert not remove_all.execute(parts).errors
+    assert legacy.readlink() == tmp_path
+    legacy.unlink()
+    legacy.mkdir()
+    (legacy / "other.zip").write_bytes(b"more saves")
+    assert not remove_all.execute(parts).errors
+    assert (legacy / "other.zip").read_bytes() == b"more saves"
+    (legacy / "other.zip").unlink()
+    legacy.rmdir()
+    legacy.symlink_to(current)
+
+    assert not remove_all.execute(remove_all.plan()).errors
+    assert not legacy.is_symlink()
+    assert (current / "copy.zip").read_bytes() == b"saves"
+
+
+def test_remove_everything_removes_unmigrated_legacy_directories(monkeypatch):
+    from home2play import app_paths
+
+    for legacy, current in app_paths.app_dir_pairs():
+        legacy.mkdir(parents=True)
+        if legacy.parent.name == "share":
+            (legacy / "deckinstall.log").write_text("old log")
+        else:
+            (legacy / "app-data").write_text("old data")
+        assert not current.exists()
+    monkeypatch.setattr(system_changes, "ledger_path", lambda: app_paths.data_dir() / "system-changes.json")
+
+    assert not remove_all.execute(remove_all.plan()).errors
+
+    assert all(not legacy.exists() for legacy, _ in app_paths.app_dir_pairs())

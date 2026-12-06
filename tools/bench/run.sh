@@ -4,7 +4,7 @@
 #
 # usage: tools/bench/run.sh PYTHON SRC_DIR DATA_ROOT LABEL
 #   PYTHON    interpreter with PySide6, vdf and requests (e.g. .venv/bin/python)
-#   SRC_DIR   folder that contains the deckinstall package (e.g. src)
+#   SRC_DIR   folder that contains the home2play package (e.g. src)
 #   DATA_ROOT on a real disk, not a RAM /tmp: needs ~10 GB free. Its path must contain "di-bench".
 #   LABEL     name in the results (e.g. laptop, deck)
 #

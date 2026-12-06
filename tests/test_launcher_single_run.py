@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import os
 import signal
-import subprocess
 from pathlib import Path
 from unittest import mock
 
 import pytest
 from launcher_fixtures import PE, fake_umu_run
 
-from deckinstall import fsutil, standalone
+from home2play import fsutil, game_runner, standalone
 
 # A fake systemd-inhibit for each case. "works" behaves like the real one: options, then runs the command.
 FAKE_INHIBIT = {
@@ -59,30 +58,35 @@ def _run(game: standalone.StandaloneGame, tmp_path: Path, case: str, **env: str)
         fake.chmod(0o755)
     counter = tmp_path / f"count-{case}-{env.get('GAME_RC', '')}{env.get('GAME_SIG', '')}"
     counter.unlink(missing_ok=True)
-    # "absent": PATH without any systemd-inhibit (only the basic tools the launcher needs)
+    # "absent": PATH without any systemd-inhibit (only the basic tools the runner/fake umu-run needs)
     tools = tmp_path / "tools"
     if not tools.exists():
         tools.mkdir()
-        for name in ("bash", "sh", "mktemp", "rm", "tr", "date", "mkdir", "chmod", "touch", "find", "cat", "mv",
-                     "ls", "printf", "kill", "dirname", "basename", "env", "tee", "head", "sed", "stat", "sleep", "tail"):
+        for name in ("bash", "sh", "rm", "tr", "head", "sleep"):
             for base in ("/usr/bin", "/bin"):
                 if (Path(base) / name).exists():
                     (tools / name).symlink_to(Path(base) / name)
                     break
+    umu_dir = game.exe_path.parent.parent.parent  # keep fake umu-run from _install if in tmp_path
+    del umu_dir
     runtime = tmp_path / "runtime"
     runtime.mkdir(exist_ok=True)
-    proc = subprocess.run(
-        ["bash", str(game.launch_script)],
-        env={
-            "PATH": f"{bin_dir}:{tools}", "HOME": str(tmp_path), "XDG_RUNTIME_DIR": str(runtime),
-            "COUNTER": str(counter), **env,
+    with mock.patch.dict(
+        os.environ,
+        {
+            "PATH": f"{tmp_path}:{bin_dir}:{tools}",
+            "HOME": str(tmp_path),
+            "XDG_RUNTIME_DIR": str(runtime),
+            "COUNTER": str(counter),
+            **env,
         },
-        capture_output=True, text=True, timeout=60,
-    )
+        clear=True,
+    ):
+        rc = game_runner.run_game(game.uid)
     runs = len(counter.read_text().splitlines()) if counter.exists() else 0
     assert not list(runtime.glob("deckinstall-run.*")), "marker files are cleaned up"
     log = standalone.game_run_logs(game)[0].read_text(encoding="utf-8")
-    return proc.returncode, runs, log
+    return rc, runs, log
 
 
 @pytest.mark.parametrize("case", ["absent", "works", "refused", "no_bus"])
@@ -114,11 +118,11 @@ def test_old_managed_launcher_is_upgraded_with_a_copy_and_own_script_untouched(t
     game = _game(tmp_path)
     script = game.launch_script
     old = script.read_text(encoding="utf-8").replace(
-        f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}", "# DeckInstall launcher format 3"
+        standalone._LAUNCHER_FORMAT_LINE, "# DeckInstall launcher format 3"
     )
     script.write_text(old, encoding="utf-8")
     assert standalone.refresh_launcher_if_outdated(game)
-    assert f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}" in script.read_text(encoding="utf-8")
+    assert standalone._LAUNCHER_FORMAT_LINE in script.read_text(encoding="utf-8")
     assert script.with_name("launch.sh.prev").read_text(encoding="utf-8") == old
 
     own = "#!/bin/sh\n# my own launcher\nexec ./start.sh\n"
@@ -132,7 +136,7 @@ def test_launcher_with_post_hook_beyond_8kib_is_regenerated_and_prev_kept_0600(t
     script = game.launch_script
     padding = "# " + ("x" * 9000) + "\n"
     old = script.read_text(encoding="utf-8").replace(
-        f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}",
+        standalone._LAUNCHER_FORMAT_LINE,
         "# DeckInstall launcher format 6",
     ) + padding + 'bash -c \'echo post\' || echo "== DeckInstall: the command after the game failed"\n'
     assert len(old.encode("utf-8")) > 8192
@@ -143,7 +147,7 @@ def test_launcher_with_post_hook_beyond_8kib_is_regenerated_and_prev_kept_0600(t
 
     assert standalone.refresh_launcher_if_outdated(game)
     regenerated = script.read_text(encoding="utf-8")
-    assert f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}" in regenerated
+    assert standalone._LAUNCHER_FORMAT_LINE in regenerated
     assert "== DeckInstall: the command after the game failed" not in regenerated
     assert prev.exists()
     assert prev.read_text(encoding="utf-8") == old
@@ -151,13 +155,13 @@ def test_launcher_with_post_hook_beyond_8kib_is_regenerated_and_prev_kept_0600(t
 
 
 def test_library_worker_refreshes_outdated_launchers_in_background(tmp_path: Path) -> None:
-    from deckinstall.ui_workers_library import ShortcutsRefreshWorker
+    from home2play.ui_workers_library import ShortcutsRefreshWorker
 
     game = _game(tmp_path)
     script = game.launch_script
     script.write_text(
         script.read_text(encoding="utf-8").replace(
-            f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}",
+            standalone._LAUNCHER_FORMAT_LINE,
             "# DeckInstall launcher format 6",
         ),
         encoding="utf-8",
@@ -170,7 +174,7 @@ def test_library_worker_refreshes_outdated_launchers_in_background(tmp_path: Pat
         scan_external_launcher_games_fn=lambda: [],
     )
     worker._refresh()
-    assert f"# DeckInstall launcher format {standalone.LAUNCHER_FORMAT}" in script.read_text(encoding="utf-8")
+    assert standalone._LAUNCHER_FORMAT_LINE in script.read_text(encoding="utf-8")
 
 
 def test_sleep_inhibit_problem_reports_the_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -198,12 +202,12 @@ def test_run_log_is_capped_without_blocking_the_game(tmp_path: Path, monkeypatch
     size = standalone.game_run_logs(game)[0].stat().st_size
     assert size < 64 * 1024 + 4096
     assert "log truncated" in log
-    assert log.rstrip().splitlines()[-1].startswith("== DeckInstall: exit code 5")
-    assert "x== DeckInstall" not in log  # the game's last line had no newline
+    assert log.rstrip().splitlines()[-1].startswith("== home2play: exit code 5")
+    assert "x== home2play" not in log  # the game's last line had no newline
 
 
 def test_uninstall_also_removes_the_kept_previous_launcher(tmp_path: Path) -> None:
-    from deckinstall import uninstall
+    from home2play import uninstall
 
     game = _game(tmp_path)
     prev = game.launch_script.with_name("launch.sh.prev")
@@ -214,26 +218,25 @@ def test_uninstall_also_removes_the_kept_previous_launcher(tmp_path: Path) -> No
 
 
 def test_launcher_exits_even_when_a_helper_keeps_the_log_pipe_open(tmp_path: Path) -> None:
-    """wineserver and friends may outlive the game with its stdout: launch.sh must not wait for them."""
+    """wineserver and friends may outlive the game with its stdout: runner must not wait for them."""
     import time as _time
 
-    game = _install(tmp_path, "Helper", 'echo run >> "$COUNTER"\n(sleep 30; echo late) &\nexit 3\n')
+    game = _install(tmp_path, "Helper", 'echo run >> "$COUNTER"\n(sleep 5; echo late) &\nexit 3\n')
     counter = tmp_path / "count-helper"
     runtime = tmp_path / "runtime-helper"
     runtime.mkdir()
     t0 = _time.monotonic()
-    proc = subprocess.Popen(
-        ["bash", str(game.launch_script)],
-        env={"PATH": os.defpath, "HOME": str(tmp_path), "XDG_RUNTIME_DIR": str(runtime), "COUNTER": str(counter)},
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
-    )
-    try:
-        rc = proc.wait(timeout=15)  # used to block until the helper ended
-    finally:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)  # the helper
-        except ProcessLookupError:
-            pass
-    assert rc == 3 and _time.monotonic() - t0 < 15
+    with mock.patch.dict(
+        os.environ,
+        {
+            "PATH": f"{tmp_path}:{os.defpath}",
+            "HOME": str(tmp_path),
+            "XDG_RUNTIME_DIR": str(runtime),
+            "COUNTER": str(counter),
+        },
+        clear=True,
+    ):
+        rc = game_runner.run_game(game.uid)
+    assert rc == 3 and _time.monotonic() - t0 < 4.5
     assert len(counter.read_text().splitlines()) == 1
     assert "exit code 3" in standalone.game_run_logs(game)[0].read_text(encoding="utf-8")

@@ -19,3 +19,20 @@ def fake_umu_run(directory: Path, body: str) -> Iterator[None]:
     runner.chmod(0o755)
     with mock.patch.dict(os.environ, {"PATH": f"{directory}{os.pathsep}{os.environ.get('PATH', os.defpath)}"}):
         yield
+
+
+def run_plan_text(game) -> str:  # type: ignore[no-untyped-def]
+    """What `deckinstall run` would start for this game, read back from its manifest on disk,
+    as `export KEY=value` lines plus the command (the old launch.sh spelled it the same way)."""
+    import shlex
+
+    from home2play import game_runner, standalone
+    from home2play.manifest import find_manifest
+
+    manifest = find_manifest(game.game_dir)
+    assert manifest is not None
+    fresh = standalone._load_manifest(manifest)
+    assert fresh is not None
+    cmd, env, _header = game_runner.build_run_plan(fresh, base_env={})
+    lines = [f"export {key}={shlex.quote(value)}" for key, value in sorted(env.items())]
+    return "\n".join([*lines, shlex.join(cmd)])

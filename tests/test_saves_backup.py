@@ -17,10 +17,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from deckinstall import ludusavi, save_sync, standalone
-from deckinstall import ludusavi as lds
-from deckinstall.save_sync import restore_prefix_state_snapshot, snapshot_prefix_state
-from deckinstall.ui_dialogs import save_sync_dialog as ssd
+from home2play import ludusavi, save_sync, standalone
+from home2play import ludusavi as lds
+from home2play.save_sync import restore_prefix_state_snapshot, snapshot_prefix_state
+from home2play.ui_dialogs import save_sync_dialog as ssd
 
 SAVE_REL = "drive_c/users/steamuser/Documents/My Game/slot1.sav"
 
@@ -119,7 +119,7 @@ def test_restore_aborts_when_safety_snapshot_fails(tmp_path: Path) -> None:
 
 
 def test_relocate_and_uninstall_paths_use_the_central_snapshot() -> None:
-    from deckinstall import adopt, relocate
+    from home2play import adopt, relocate
 
     assert "auto_snapshot" in adopt._default_snapshot.__code__.co_names
     assert "snapshot_fn" in relocate.relocate_game.__code__.co_varnames
@@ -349,9 +349,9 @@ def test_backup_sync_page_lists_games_and_snapshots_now(tmp_path: Path) -> None:
     from PySide6.QtCore import QSettings
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall import ui
-    from deckinstall.i18n import tr
-    from deckinstall.ui_dialogs import save_sync_dialog as ssd
+    from home2play import ui
+    from home2play.i18n import tr
+    from home2play.ui_dialogs import save_sync_dialog as ssd
 
     app = QApplication.instance() or QApplication([])
     game_dir = tmp_path / "sa"
@@ -375,7 +375,7 @@ def test_backup_sync_page_lists_games_and_snapshots_now(tmp_path: Path) -> None:
         mock.patch.object(
             ssd, "list_save_archives", lambda: save_sync.list_save_archives(tmp_path / "x", tmp_path / "legacy")
         ),
-        mock.patch.object(save_sync, "DEFAULT_SNAPSHOTS_DIR", tmp_path / "x" / "snapshots"),
+        mock.patch.object(save_sync, "snapshots_dir", return_value=tmp_path / "x" / "snapshots"),
     ):
         win = ui.MainWindow(app)
         try:
@@ -777,7 +777,7 @@ def test_dialog_ludusavi_setting_dir_and_export_overwrite_confirmation(tmp_path:
 
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall import ui
+    from home2play import ui
 
     app = QApplication.instance() or QApplication([])
     pfx = tmp_path / "pfx"
@@ -814,3 +814,12 @@ def test_dialog_ludusavi_setting_dir_and_export_overwrite_confirmation(tmp_path:
             win.close()
             win.deleteLater()
             app.processEvents()
+
+
+@pytest.mark.parametrize("app", ["home2play", "DeckInstall"])  # this version's run logs and earlier ones
+def test_snapshot_after_play_reads_the_exit_line_of_both_log_formats(tmp_path: Path, app: str) -> None:
+    prefix, _save = _prefix(tmp_path)
+    log = tmp_path / "logs" / "run.log"
+    log.parent.mkdir()
+    log.write_text(f"== {app}: starting My Game\n== {app}: exit code 0 at now\n")
+    assert save_sync.snapshot_after_play(prefix, "My Game", log, dest_root=tmp_path / "snaps") is not None

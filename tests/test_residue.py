@@ -13,10 +13,10 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import library, mode_switch, standalone
-from deckinstall import uninstall as un
-from deckinstall.steam_paths import SteamPaths
-from deckinstall.steam_vdf import load_shortcuts, remove_shortcut
+from home2play import library, mode_switch, operations, standalone
+from home2play import uninstall as un
+from home2play.steam_paths import SteamPaths
+from home2play.steam_vdf import load_shortcuts, remove_shortcut
 
 # Relative to the test base. Each entry: what stays on purpose after a full uninstall.
 INTENTIONAL_RESIDUE = (
@@ -38,17 +38,20 @@ INTENTIONAL_RESIDUE = (
     "home/.local",
     "home/.local/share",
     "home/.local/share/applications",
-    "home/.local/share/DeckInstall",
-    "home/.local/share/DeckInstall/logs",
+    "home/.local/share/home2play",
+    "home/.local/share/home2play/logs",
+    # Completed operations remain in the maintenance history.
+    "home/.local/share/home2play/receipts.json",
+    "home/.local/share/home2play/receipts.lock",
     "home/Desktop",
     # SAVES item: the saves snapshot taken before the prefix is deleted is kept on purpose.
-    "home/Games",
-    "home/Games/saves",
-    "home/Games/saves/**",
+    "home/home2play",
+    "home/home2play/saves",
+    "home/home2play/saves/**",
     # Lock files of Steam file edits (empty, reused by the next edit).
     "home/.local/state",
-    "home/.local/state/DeckInstall",
-    "home/.local/state/DeckInstall/**",
+    "home/.local/state/home2play",
+    "home/.local/state/home2play/**",
     # GNOME stores the desktop shortcut's "trusted" flag here, not DeckInstall.
     "home/.local/share/gvfs-metadata",
     "home/.local/share/gvfs-metadata/**",
@@ -58,8 +61,8 @@ INTENTIONAL_RESIDUE = (
 ROUND_TRIP_RESIDUE = (
     "DeckInstall/Prefixes/*/pfx",
     "home/.local/state",
-    "home/.local/state/DeckInstall",
-    "home/.local/state/DeckInstall/**",
+    "home/.local/state/home2play",
+    "home/.local/state/home2play/**",
 )
 _SKIP_TOP = {"proc", "runtime-session"}
 
@@ -140,6 +143,9 @@ def test_standalone_mode_leaves_no_residue(base: Path, tmp_path: Path) -> None:
     game = _install(tmp_path / "Downloads")
     assert _snapshot(base) - before, "the install wrote nothing?"
     _uninstall_everything(game)
+    receipts = operations.list_receipts()
+    assert [receipt["type"] for receipt in receipts] == ["uninstall", "install"]
+    assert any(item["path"] == str(game.game_dir) for item in receipts[0]["items"])
     leftovers = _unexpected(before, _snapshot(base))
     assert leftovers == [], "\n".join(leftovers)
 

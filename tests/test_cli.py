@@ -1,4 +1,4 @@
-"""Tests for deckinstall.cli."""
+"""Tests for home2play.cli."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pathlib import Path
 def test_cli_version_does_not_import_pyside6() -> None:
     code = (
         "import sys\n"
-        "from deckinstall import cli\n"
+        "from home2play import cli\n"
         "try:\n"
         "    cli.run(['--version'])\n"
         "except SystemExit as e:\n"

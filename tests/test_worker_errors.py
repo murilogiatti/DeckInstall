@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-SRC = Path(__file__).resolve().parents[1] / "src" / "deckinstall"
+SRC = Path(__file__).resolve().parents[1] / "src" / "home2play"
 MODULES = ["ui_workers.py", "ui_workers_library.py", "ui_workers_maint.py", "ui_workers_adopt.py"]
 
 
@@ -50,8 +50,8 @@ def test_byte_size_signals_carry_more_than_2_gib(tmp_path) -> None:
     """A 57 GB game made DirStatsWorker.ready (int, int) raise OverflowError and never fire."""
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall.ui_workers_library import DirStatsWorker
-    from deckinstall.ui_workers_maint import MaintDeleteWorker
+    from home2play.ui_workers_library import DirStatsWorker
+    from home2play.ui_workers_maint import MaintDeleteWorker
 
     app = QApplication.instance() or QApplication([])
     big = 57_388_175_265

@@ -11,14 +11,14 @@ import vdf
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
-from deckinstall import library, proton_policy, runtime_manager, standalone, steam_vdf
-from deckinstall import runtime_manager as rm
-from deckinstall.manifest import MANIFEST_V2
-from deckinstall.standalone import StandaloneGame
-from deckinstall.steam_paths import SteamPaths
-from deckinstall.steam_vdf import ShortcutEntry
-from deckinstall.ui_dialogs import proton_bulk_dialog
-from deckinstall.ui_dialogs import proton_bulk_dialog as pbd
+from home2play import library, proton_policy, runtime_manager, standalone, steam_compat, steam_vdf
+from home2play import runtime_manager as rm
+from home2play.manifest import MANIFEST_V2
+from home2play.standalone import StandaloneGame
+from home2play.steam_paths import SteamPaths
+from home2play.steam_vdf import ShortcutEntry
+from home2play.ui_dialogs import proton_bulk_dialog
+from home2play.ui_dialogs import proton_bulk_dialog as pbd
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 
@@ -231,7 +231,7 @@ def test_bulk_proton_steamos_defaults_no_download_confirm_and_single_row_update(
             }
         )
     )
-    steam_vdf.bulk_migrate_compat_tool(paths.config_vdf, [appid_a], "proton_9")
+    steam_compat.bulk_migrate_compat_tool(paths.config_vdf, [appid_a], "proton_9")
 
     class _FakeWin:
         def __init__(self) -> None:
@@ -278,7 +278,7 @@ def test_bulk_proton_steamos_defaults_no_download_confirm_and_single_row_update(
         mock.patch.object(pbd, "_dialog_parent", return_value=None),
         mock.patch.object(pbd, "ensure_newest_default_proton") as m_dl,
         mock.patch.object(steam_vdf, "is_steam_running", return_value=False),
-        mock.patch("deckinstall.ui_workers.is_steam_running", return_value=False),
+        mock.patch("home2play.ui_workers.is_steam_running", return_value=False),
         mock.patch.object(QMessageBox, "information"),
     ):
         def _drive() -> None:
@@ -310,7 +310,7 @@ def test_bulk_proton_steamos_defaults_no_download_confirm_and_single_row_update(
             tries = [0]
 
             def _close_when_written() -> None:  # a slow CI runner may take longer than any fixed delay
-                if steam_vdf.get_compat_tool_map(paths.config_vdf) and tries[0] < 200:
+                if steam_compat.get_compat_tool_map(paths.config_vdf) and tries[0] < 200:
                     tries[0] += 1
                     QTimer.singleShot(25, _close_when_written)
                     return
@@ -326,7 +326,7 @@ def test_bulk_proton_steamos_defaults_no_download_confirm_and_single_row_update(
         app.processEvents()
         m_dl.assert_not_called()
 
-    assert steam_vdf.get_compat_tool_map(paths.config_vdf) == {}
+    assert steam_compat.get_compat_tool_map(paths.config_vdf) == {}
     # Beta (unrelated standalone game) stays untouched in Default mode.
     reloaded = {g.name: g for g in standalone.list_standalone_games()}
     assert reloaded[game_b.name].proton_name == ""
@@ -426,7 +426,7 @@ def test_proton_bulk_options_and_cancel_steam_preserves_manifests(
             }
         )
     )
-    steam_vdf.bulk_migrate_compat_tool(paths.config_vdf, [appid], "proton_9")
+    steam_compat.bulk_migrate_compat_tool(paths.config_vdf, [appid], "proton_9")
     manifest_before = (game_dir / MANIFEST_V2).read_text(encoding="utf-8")
 
     class _CancelSteamWin:

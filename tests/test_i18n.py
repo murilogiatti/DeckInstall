@@ -10,7 +10,7 @@ from pathlib import Path
 
 class TestI18nRegressions(unittest.TestCase):
     def test_i18n_keys_and_placeholders_parity(self) -> None:
-        locales_dir = Path(__file__).resolve().parent.parent / "src" / "deckinstall" / "locales"
+        locales_dir = Path(__file__).resolve().parent.parent / "src" / "home2play" / "locales"
         en = json.loads((locales_dir / "en.json").read_text(encoding="utf-8"))
         pt = json.loads((locales_dir / "pt_BR.json").read_text(encoding="utf-8"))
 

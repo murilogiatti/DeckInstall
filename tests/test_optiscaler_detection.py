@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from unittest import mock
 
-from deckinstall import optiscaler as opti
+from home2play import optiscaler as opti
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
 
@@ -22,7 +22,7 @@ def _game(root: Path, *files: str) -> Path:
 
 
 def _check(game: Path, api: str = "DirectX 12") -> opti.OptiScalerCompatibility:
-    with mock.patch("deckinstall.gameinfo.detect_game_tech", return_value=(api, "Unity")):
+    with mock.patch("home2play.gameinfo.detect_game_tech", return_value=(api, "Unity")):
         return opti.check_optiscaler_compatibility(game / "Game.exe", game)
 
 

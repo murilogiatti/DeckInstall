@@ -1,4 +1,4 @@
-"""Unit tests for external launcher scanning in deckinstall.launcher_scan."""
+"""Unit tests for external launcher scanning in home2play.launcher_scan."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import launcher_scan
-from deckinstall.launcher_scan import scan_external_launcher_games
+from home2play import launcher_scan
+from home2play.launcher_scan import scan_external_launcher_games
 
 
 class TestYamlHelpers:
@@ -312,7 +312,7 @@ class TestLutrisAndCombinedScan:
 def test_configured_prefix_roots_reads_launcher_settings(tmp_path):
     import json
 
-    from deckinstall.launcher_scan import bottles_roots, configured_prefix_roots
+    from home2play.launcher_scan import bottles_roots, configured_prefix_roots
 
     home = tmp_path
     custom = tmp_path / "ssd" / "HeroicPrefixes"
@@ -345,7 +345,7 @@ def test_configured_prefix_roots_reads_launcher_settings(tmp_path):
 def test_configured_prefix_roots_tilde_only_at_start(tmp_path):
     import json
 
-    from deckinstall.launcher_scan import configured_prefix_roots
+    from home2play.launcher_scan import configured_prefix_roots
 
     odd = tmp_path / "mnt" / "Foo~Bar"
     (odd / "pfx").mkdir(parents=True)
@@ -362,12 +362,12 @@ def test_cleanup_roots_leave_out_configured_ones(tmp_path, monkeypatch):
     """Config-derived roots can be broad (~/Games): they find prefixes, never list them to delete."""
     from pathlib import Path
 
-    from deckinstall import cleanup, launcher_scan, steam_vdf
+    from home2play import cleanup, launcher_scan, steam_prefixes
 
     extra = tmp_path / "Games"
     monkeypatch.setattr(launcher_scan, "configured_prefix_roots", lambda home: [extra])
-    assert extra in steam_vdf.external_prefix_roots()
-    assert extra not in steam_vdf.external_prefix_roots(include_configured=False)
+    assert extra in steam_prefixes.external_prefix_roots()
+    assert extra not in steam_prefixes.external_prefix_roots(include_configured=False)
     assert "external_prefix_roots(include_configured=False)" in Path(cleanup.__file__).read_text(encoding="utf-8")
 
 

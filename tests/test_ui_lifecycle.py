@@ -17,13 +17,13 @@ from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QPushButton, QTableWidgetItem, QWidget
 
-from deckinstall import i18n, standalone, steam_vdf, theme, ui, vdf_queue
-from deckinstall.launcher_scan import ExternalLauncherGame
-from deckinstall.steam_paths import SteamPaths
-from deckinstall.steam_vdf import ShortcutEntry
-from deckinstall.ui_cards import _BusyGuardedDialog, _dialog_guard
-from deckinstall.ui_dialogs import configure_game_dialog, save_sync_dialog
-from deckinstall.vdf_queue import QueuedVdfEdit
+from home2play import i18n, standalone, steam_compat, steam_vdf, theme, ui, ui_flow_install, vdf_queue
+from home2play.launcher_scan import ExternalLauncherGame
+from home2play.steam_paths import SteamPaths
+from home2play.steam_vdf import ShortcutEntry
+from home2play.ui_cards import _BusyGuardedDialog, _dialog_guard
+from home2play.ui_dialogs import configure_game_dialog, save_sync_dialog
+from home2play.vdf_queue import QueuedVdfEdit
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00" + b"\x64\x86" + b"\x00" * 40
 
@@ -61,15 +61,15 @@ class UiLifecycleTests(unittest.TestCase):
         from PySide6.QtGui import QCloseEvent
         from PySide6.QtWidgets import QApplication
 
-        from deckinstall import ui, ui_workers
-        from deckinstall.vdf_queue import QueuedVdfEdit
+        from home2play import ui, ui_flow_install, ui_workers
+        from home2play.vdf_queue import QueuedVdfEdit
 
         app = QApplication.instance() or QApplication([])
         self.assertIsNotNone(app)
         with (
             mock.patch.object(ui, "resolve_steam_paths", return_value=None),
             mock.patch.object(ui, "find_steam_root", return_value=None),
-            mock.patch.object(ui, "scan_all_games", return_value=[]),
+            mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
             mock.patch.object(ui, "list_standalone_games", return_value=[]),
             mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
         ):
@@ -147,7 +147,7 @@ class UiLifecycleTests(unittest.TestCase):
     def test_close_keeps_pending_vdf_edits_when_steam_is_missing(self) -> None:
         from PySide6.QtGui import QCloseEvent
 
-        from deckinstall import ui
+        from home2play import ui
 
         win = mock.Mock()
         win._closed = False
@@ -169,7 +169,7 @@ class UiLifecycleTests(unittest.TestCase):
     def test_worker_cancel_uses_threading_event(self) -> None:
         from PySide6.QtWidgets import QApplication
 
-        from deckinstall.ui_workers import ExtractWorker, WinetricksWorker
+        from home2play.ui_workers import ExtractWorker, WinetricksWorker
 
         app = QApplication.instance() or QApplication([])
         self.assertIsNotNone(app)
@@ -187,7 +187,7 @@ class UiLifecycleTests(unittest.TestCase):
     def test_dialog_guard_flips_false_on_finish(self) -> None:
         from PySide6.QtWidgets import QApplication, QDialog
 
-        from deckinstall.ui_cards import _dialog_guard
+        from home2play.ui_cards import _dialog_guard
 
         app = QApplication.instance() or QApplication([])
         self.assertIsNotNone(app)
@@ -201,14 +201,14 @@ class UiLifecycleTests(unittest.TestCase):
         from PySide6.QtGui import QCloseEvent
         from PySide6.QtWidgets import QApplication
 
-        from deckinstall import ui
+        from home2play import ui
 
         app = QApplication.instance() or QApplication([])
         self.assertIsNotNone(app)
         with (
             mock.patch.object(ui, "resolve_steam_paths", return_value=None),
             mock.patch.object(ui, "find_steam_root", return_value=None),
-            mock.patch.object(ui, "scan_all_games", return_value=[]),
+            mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
             mock.patch.object(ui, "list_standalone_games", return_value=[]),
             mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
         ):
@@ -245,7 +245,7 @@ class UiLifecycleTests(unittest.TestCase):
     def test_run_exe_in_prefix_worker_calls_run_exe_with_correct_args(self) -> None:
         from PySide6.QtWidgets import QApplication
 
-        from deckinstall import ui_workers
+        from home2play import ui_workers
 
         app = QApplication.instance() or QApplication([])
         self.assertIsNotNone(app)
@@ -315,9 +315,11 @@ def test_runtime_update_unlocks_and_refreshes_on_success(monkeypatch: pytest.Mon
     win = Mock(_steam_busy=False, _closing_pending=False)
     updater = Mock()
     worker_cls = Mock(return_value=updater)
-    monkeypatch.setattr(ui, "RuntimeUpdateWorker", worker_cls)
-    monkeypatch.setattr(ui, "_dialog_parent", lambda parent: parent)
-    monkeypatch.setattr(ui, "QMessageBox", Mock())
+    from home2play import ui_flow_settings
+
+    monkeypatch.setattr(ui_flow_settings, "RuntimeUpdateWorker", worker_cls)
+    monkeypatch.setattr(ui_flow_settings, "_dialog_parent", lambda parent: parent)
+    monkeypatch.setattr(ui_flow_settings, "QMessageBox", Mock())
 
     ui.MainWindow._update_runtimes(win, ("mangohud",))  # one Runtimes card updates only its component
     assert worker_cls.call_args.args[1] == ("mangohud",)
@@ -330,12 +332,13 @@ def test_runtime_update_unlocks_and_refreshes_on_success(monkeypatch: pytest.Mon
 
 
 def test_update_all_skips_what_steamos_does_not_use(monkeypatch: pytest.MonkeyPatch) -> None:
-    from deckinstall.modes import ModeEnv
+    from home2play import ui_flow_settings
+    from home2play.modes import ModeEnv
 
-    monkeypatch.setattr(ui, "get_umu_run_path", lambda: Path("/nonexistent/umu-run"))
-    monkeypatch.setattr(ui, "list_default_proton_dirs", lambda: [Path("/x/UMU-Proton-11.0-1")])
-    monkeypatch.setattr(ui, "official_mangohud_installed", lambda: True)
-    monkeypatch.setattr(ui, "optiscaler_downloaded", lambda: True)
+    monkeypatch.setattr(ui_flow_settings, "get_umu_run_path", lambda: Path("/nonexistent/umu-run"))
+    monkeypatch.setattr(ui_flow_settings, "list_default_proton_dirs", lambda: [Path("/x/UMU-Proton-11.0-1")])
+    monkeypatch.setattr(ui_flow_settings, "official_mangohud_installed", lambda: True)
+    monkeypatch.setattr(ui_flow_settings, "optiscaler_downloaded", lambda: True)
     win = Mock(mode_env=ModeEnv(steamos=True, steam=True))
     assert ui.MainWindow._runtime_components_for_update_all(win) == ("optiscaler",)
     win = Mock(mode_env=ModeEnv(steamos=False, steam=True))
@@ -363,7 +366,7 @@ def _make_window(tmp_path: Path, app: QApplication) -> ui.MainWindow:
         mock.patch.object(save_sync_dialog, "list_save_archives", return_value=[]),
         mock.patch.object(ui, "resolve_steam_paths", return_value=None),
         mock.patch.object(ui, "find_steam_root", return_value=None),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
         mock.patch.object(ui.MainWindow, "_refresh_games"),
     ):
@@ -458,7 +461,7 @@ def test_configure_dialog_managed_steam_and_reset_default_proton(tmp_path: Path)
             sa = standalone.install_standalone_game("ManagedSteam", exe1, sa_dir)
         paths = _steam_paths(tmp_path)
         appid = steam_vdf.add_or_update_shortcut(paths, "ManagedSteam", sa.exe_path, sa.game_dir, enable_proton=True)
-        steam_vdf.set_shortcut_proton(paths.config_vdf, appid, "proton_experimental")
+        steam_compat.set_shortcut_proton(paths.config_vdf, appid, "proton_experimental")
         sc = steam_vdf.load_shortcuts(paths.shortcuts_vdf)[0]
 
         win.paths = paths
@@ -491,15 +494,15 @@ def test_configure_dialog_managed_steam_and_reset_default_proton(tmp_path: Path)
             QTimer.singleShot(0, _inspect)
             configure_game_dialog.open_configure_game_dialog(win)
 
-        assert seen["combos"] == ["gameProton", "gameExe"]
+        assert {"gameProton", "gameExe"} <= set(seen["combos"])  # the header; every section shows too
         btn_texts = seen["buttons"]
         assert isinstance(btn_texts, list)
         assert not any("microSD" in t or "Compatdata" in t for t in btn_texts)
 
         # set_shortcut_proton with empty tool removes entry instead of writing "".
-        assert steam_vdf.get_shortcut_proton(paths.config_vdf, appid) == "proton_experimental"
-        steam_vdf.set_shortcut_proton(paths.config_vdf, appid, "")
-        assert steam_vdf.get_shortcut_proton(paths.config_vdf, appid) == ""
+        assert steam_compat.get_shortcut_proton(paths.config_vdf, appid) == "proton_experimental"
+        steam_compat.set_shortcut_proton(paths.config_vdf, appid, "")
+        assert steam_compat.get_shortcut_proton(paths.config_vdf, appid) == ""
     finally:
         win._vdf_queue.clear()
         _drain(win, app)
@@ -627,13 +630,13 @@ def test_clamp_dialog_size_respects_deck_1024x640() -> None:
     from PySide6.QtCore import QRect
     from PySide6.QtWidgets import QApplication, QDialog
 
-    from deckinstall.ui_cards import clamp_dialog_size
+    from home2play.ui_cards import clamp_dialog_size
 
     _app = QApplication.instance() or QApplication([])
     dlg = QDialog()
     fake_screen = mock.Mock()
     fake_screen.availableGeometry.return_value = QRect(0, 0, 1024, 640)
-    with mock.patch("deckinstall.ui_cards.QGuiApplication.primaryScreen", return_value=fake_screen):
+    with mock.patch("home2play.ui_cards.QGuiApplication.primaryScreen", return_value=fake_screen):
         clamp_dialog_size(dlg, 1100, 640)
     assert dlg.width() <= 1024
     assert dlg.height() <= 640
@@ -658,7 +661,7 @@ def test_batch_proton_visible_without_steam(tmp_path: Path, monkeypatch: pytest.
         mock.patch.object(save_sync_dialog, "list_save_archives", return_value=[]),
         mock.patch.object(ui, "resolve_steam_paths", return_value=None),
         mock.patch.object(ui, "find_steam_root", return_value=None),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
         mock.patch.object(ui.MainWindow, "_refresh_games"),
     ):
@@ -679,14 +682,14 @@ def test_ui_vdf_watch_tick_and_close_event_respect_active_workers_and_state() ->
     from PySide6.QtGui import QCloseEvent
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall import ui, ui_workers_library
+    from home2play import ui, ui_flow_install, ui_workers_library
 
     app = QApplication.instance() or QApplication([])
     assert app is not None
     with (
         mock.patch.object(ui, "resolve_steam_paths", return_value=None),
         mock.patch.object(ui, "find_steam_root", return_value=None),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
         mock.patch.object(ui, "list_standalone_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
     ):

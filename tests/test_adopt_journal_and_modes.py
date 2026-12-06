@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import adopt, external_actions, manifest, mode_switch, standalone, steam_paths
+from home2play import adopt, external_actions, manifest, mode_switch, standalone, steam_paths
 
 
 def _make_adoption_plan(tmp_path: Path) -> tuple[adopt.AdoptionPlan, Path, Path]:
@@ -40,7 +40,7 @@ def test_adopt_journal_enospc_aborts_before_moving(tmp_path: Path, monkeypatch: 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     plan, src_game, dst_game = _make_adoption_plan(tmp_path)
 
-    with mock.patch("deckinstall.fsutil.atomic_write_text", side_effect=OSError(errno.ENOSPC, "No space left")):
+    with mock.patch("home2play.fsutil.atomic_write_text", side_effect=OSError(errno.ENOSPC, "No space left")):
         with pytest.raises(adopt.AdoptionError, match="adoption journal"):
             adopt.adopt(plan)
 

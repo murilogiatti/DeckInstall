@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from deckinstall.hardware import detect_hardware
+from home2play.hardware import detect_hardware
 
 
 def _gpu(root: Path, card: int, pci: str, vendor: str, driver: str, *, boot: bool, vram: int = 0,
@@ -106,9 +106,9 @@ def test_nothing_readable_is_not_an_error(tmp_path: Path) -> None:
 def test_this_computer_card_says_what_holds_games_back() -> None:
     from PySide6.QtWidgets import QApplication
 
-    from deckinstall.hardware import Gpu, HardwareProfile
-    from deckinstall.i18n import tr
-    from deckinstall.ui_hardware import describe
+    from home2play.hardware import Gpu, HardwareProfile
+    from home2play.i18n import tr
+    from home2play.ui_hardware import describe
 
     QApplication.instance() or QApplication([])
     igpu = Gpu("intel", "i915", "0000:00:02.0", "UHD 770", True, True, "xe")
@@ -126,7 +126,7 @@ def test_this_computer_card_says_what_holds_games_back() -> None:
 
 
 def test_lspci_names_are_tidied() -> None:
-    from deckinstall.hardware import tidy_gpu_name
+    from home2play.hardware import tidy_gpu_name
 
     assert tidy_gpu_name("Cezanne [Radeon Vega Series / Radeon Vega Mobile Series]") == "Radeon Vega Series"
     assert tidy_gpu_name("Sephiroth [AMD Custom GPU 0405]") == "AMD Custom GPU 0405"

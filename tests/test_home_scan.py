@@ -6,9 +6,10 @@ import time
 from pathlib import Path
 from unittest import mock
 
+import pytest
 from conftest import pe_exe_bytes
 
-from deckinstall import scanner
+from home2play import scanner
 
 
 def _exe(path: Path) -> None:
@@ -59,6 +60,38 @@ def test_custom_roots_keep_container_behaviour(tmp_path: Path) -> None:
     found = scanner.scan_all_games([single])
     assert [game.root_dir for game in found] == [single]
     assert found[0].looks_like_game and found[0].reason == "GOG"
+
+
+def test_scan_skips_save_storage_in_default_and_custom_roots() -> None:
+    home = Path.home()
+    old_saves = home / "Games" / "saves"
+    new_saves = home / "home2play" / "saves"
+    game = home / "Games" / "Example"
+    _exe(game / "Game.exe")
+    for saves in (old_saves, new_saves):
+        _exe(saves / "Backup" / "Game.exe")
+
+    assert scanner.find_home_game_dirs(home) == [game]
+    assert [found.root_dir for found in scanner.scan_all_games()] == [game]
+    assert scanner.scan_all_games([new_saves.parent]) == []
+    assert scanner.scan_all_games([new_saves / "Backup"]) == []
+
+
+@pytest.mark.parametrize("linked_name", ["Games", "home2play"])
+def test_scan_skips_saves_on_a_linked_disk(tmp_path: Path, linked_name: str) -> None:
+    disk = tmp_path / "disk"
+    parent = Path.home() / linked_name
+    backup = disk / "saves" / "Backup"
+    game = disk / "Example"
+    _exe(backup / "Backup.exe")
+    _exe(game / "Game.exe")
+    parent.parent.mkdir(parents=True, exist_ok=True)
+    parent.symlink_to(disk, target_is_directory=True)
+
+    for scan_root in (disk, parent):
+        assert [found.root_dir for found in scanner.scan_all_games([scan_root])] == [scan_root / "Example"]
+    for scan_root in (backup, parent / "saves" / "Backup"):
+        assert scanner.scan_all_games([scan_root]) == []
 
 
 def test_home_walk_is_fast_on_a_big_home(tmp_path: Path) -> None:
@@ -139,7 +172,7 @@ def _pe(path, subsystem: int = 2) -> None:
 def test_only_games_are_listed_other_programs_flagged(tmp_path, monkeypatch) -> None:
     """Window programs that draw (DirectX/Vulkan/OpenGL or a known engine) are games; terminal
     programs, programs that draw nothing and folders of loose .exe files are not."""
-    from deckinstall import scanner
+    from home2play import scanner
 
     tech = {"Game.exe": ("DirectX 11", "Other"), "Novel.exe": ("-", "Ren'Py 8")}
     monkeypatch.setattr(scanner, "detect_game_tech", lambda exe, _root, **_limits: tech.get(exe.name, ("-", "Other")))
@@ -170,7 +203,7 @@ def test_only_games_are_listed_other_programs_flagged(tmp_path, monkeypatch) -> 
 
 def test_java_programs_are_not_games_but_lwjgl_games_are(tmp_path) -> None:
     """A program bundled with its own JRE (e.g. a tax return program) is not a game; LWJGL games still are."""
-    from deckinstall import scanner
+    from home2play import scanner
 
     tax = tmp_path / "TaxTool"
     _pe(tax / "TaxTool.exe")
@@ -193,7 +226,7 @@ def test_java_game_with_its_library_inside_a_jar_is_a_game(tmp_path) -> None:
     """libGDX/LWJGL games bundled with packr keep the library inside their jar."""
     import zipfile
 
-    from deckinstall import scanner
+    from home2play import scanner
 
     game = tmp_path / "CardGame"
     _pe(game / "CardGame.exe")

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from deckinstall import __version__
+from home2play import __version__
 
 ROOT = Path(__file__).resolve().parent.parent
 

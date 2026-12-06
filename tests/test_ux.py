@@ -10,8 +10,8 @@ from unittest import mock
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
-from deckinstall import theme, ui
-from deckinstall.i18n import LOCALES_DIR
+from home2play import theme, ui, ui_flow_install
+from home2play.i18n import LOCALES_DIR
 
 
 def _app() -> QApplication:
@@ -27,7 +27,7 @@ def _window(app: QApplication, tmp: str) -> ui.MainWindow:
         mock.patch.object(ui, "find_steam_root", return_value=None),
         mock.patch.object(ui, "list_standalone_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
     ):
         return ui.MainWindow(app)
 
@@ -54,7 +54,7 @@ def test_library_empty_state_only_after_the_first_load() -> None:
 
 
 def test_runtime_cards_say_checking_before_the_health_check() -> None:
-    from deckinstall.i18n import tr
+    from home2play.i18n import tr
 
     app = _app()
     with tempfile.TemporaryDirectory() as tmp:
@@ -72,7 +72,7 @@ def test_check_boxes_have_a_visible_border_and_a_check_mark(tmp_path: Path, monk
         theme.apply_theme(app, mode)  # type: ignore[arg-type]
         qss = app.styleSheet()
         assert "QCheckBox::indicator" in qss and f"border: 1px solid {tokens['muted_fg']}" in qss
-    png = tmp_path / "DeckInstall" / "ui" / "check-v1.png"
+    png = tmp_path / "home2play" / "ui" / "check-v1.png"
     assert png.is_file() and png.read_bytes()[:4] == b"\x89PNG"
     assert f"url({png.as_posix()})" in app.styleSheet()
 
@@ -102,31 +102,12 @@ def test_reload_buttons_do_not_say_update_in_portuguese() -> None:
         assert pt[key] == "Recarregar"
 
 
-def test_ui_scale_choice_resolution() -> None:
-    from deckinstall.ui_scale import resolve_scale
-
-    assert resolve_scale("auto", gaming_mode=True, env={}) == "1.25"
-    assert resolve_scale("auto", gaming_mode=False, env={}) is None
-    assert resolve_scale("1", gaming_mode=True, env={}) is None
-    assert resolve_scale("1.25", gaming_mode=False, env={}) == "1.25"
-    assert resolve_scale("1.5", gaming_mode=True, env={}) == "1.25"  # unknown value: Auto
-    assert resolve_scale("1.25", gaming_mode=True, env={"QT_SCALE_FACTOR": "2"}) is None  # the user's own
 
 
-def test_ui_scale_env_is_set_only_around_the_qapplication() -> None:
-    from deckinstall.ui_scale import clear_scale_env, set_scale_env
-
-    env: dict[str, str] = {}
-    assert set_scale_env("1.25", env) and env == {"QT_SCALE_FACTOR": "1.25"}
-    clear_scale_env(True, env)
-    assert env == {}
-    env = {"QT_SCALE_FACTOR": "2"}
-    assert not set_scale_env(None, env)
-    clear_scale_env(False, env)
-    assert env == {"QT_SCALE_FACTOR": "2"}  # never removes the user's variable
 
 
-def test_main_applies_the_scale_and_children_do_not_inherit_it(monkeypatch) -> None:
+def test_main_never_scales_the_interface_even_in_gaming_mode(monkeypatch) -> None:
+    """The interface is always 100%: no QT_SCALE_FACTOR is set for the app or its children."""
     import os
     import sys
 
@@ -149,20 +130,8 @@ def test_main_applies_the_scale_and_children_do_not_inherit_it(monkeypatch) -> N
         mock.patch.object(ui, "MainWindow", return_value=fake_win),
     ):
         assert ui.main() == 0
-    assert seen["during"] == "1.25"  # Auto in Gaming Mode
+    assert seen["during"] is None
     assert "QT_SCALE_FACTOR" not in os.environ
-
-
-def test_scale_combo_saves_and_says_it_needs_a_restart() -> None:
-    app = _app()
-    with tempfile.TemporaryDirectory() as tmp:
-        win = _window(app, tmp)
-        try:
-            win.scale_combo.setCurrentIndex(win.scale_combo.findData("1.25"))
-            assert win.settings.value("ui/scale") == "1.25"
-            assert not win.message_bar.isHidden()
-        finally:
-            _close(app, win)
 
 
 def test_notify_uses_the_bar_and_a_box_only_over_our_open_dialog() -> None:
@@ -195,7 +164,7 @@ def test_notify_uses_the_bar_and_a_box_only_over_our_open_dialog() -> None:
 
 
 def test_message_bar_actions_and_keys() -> None:
-    from deckinstall.ui_cards import MessageBar
+    from home2play.ui_cards import MessageBar
 
     _app()
     bar = MessageBar()
@@ -232,7 +201,7 @@ def test_library_cover_grid_mirrors_the_table(tmp_path: Path) -> None:
     from PySide6.QtGui import QImage
     from PySide6.QtWidgets import QTableWidgetItem
 
-    from deckinstall import ui_library_grid
+    from home2play import ui_library_grid
 
     app = _app()
     grid_dir = tmp_path / "grid"
@@ -272,7 +241,7 @@ def test_library_cover_grid_mirrors_the_table(tmp_path: Path) -> None:
 
 
 def test_cover_tile_without_art_shows_initials() -> None:
-    from deckinstall import ui_library_grid
+    from home2play import ui_library_grid
 
     _app()
     pix = ui_library_grid._cover_pixmap(None, "★ Hollow Knight")
@@ -280,10 +249,10 @@ def test_cover_tile_without_art_shows_initials() -> None:
 
 
 def test_welcome_only_on_a_first_start(monkeypatch) -> None:
-    from deckinstall import ui_system
+    from home2play import ui_system
 
     app = _app()
-    monkeypatch.delenv("DECKINSTALL_NO_WELCOME")
+    monkeypatch.delenv("HOME2PLAY_NO_WELCOME")
     with tempfile.TemporaryDirectory() as tmp:
         win = _window(app, tmp)
         try:
@@ -301,8 +270,8 @@ def test_welcome_only_on_a_first_start(monkeypatch) -> None:
 
 
 def test_closing_stops_the_game_scan_instead_of_waiting(tmp_path: Path) -> None:
-    from deckinstall import scanner
-    from deckinstall.ui_workers import ScanWorker
+    from home2play import scanner
+    from home2play.ui_workers import ScanWorker
 
     for i in range(3):
         game = tmp_path / "Games" / f"Game{i}"
@@ -321,7 +290,7 @@ def test_close_hides_at_once_when_only_read_only_work_runs() -> None:
 
     from PySide6.QtCore import QThread
 
-    from deckinstall.i18n import tr
+    from home2play.i18n import tr
 
     class _Busy(QThread):
         def __init__(self, read_only: bool) -> None:
@@ -374,7 +343,9 @@ def test_the_theme_keeps_the_tables_heights() -> None:
                 theme.apply_theme(app, mode)  # type: ignore[arg-type]
                 app.processEvents()
                 assert win.shortcuts_list.minimumHeight() == 160
-                assert win.library_grid.minimumHeight() == 160
+                grid = win.library_grid  # sized by its minimumSizeHint: one full row of covers
+                assert grid.minimumHeight() == 0
+                assert grid.minimumSizeHint().height() >= grid.gridSize().height()
                 assert win.saves_list.minimumHeight() == 330
                 assert win.maint_list.minimumHeight() == 220
         finally:
@@ -433,8 +404,8 @@ def test_dialogs_use_theme_colors_not_fixed_ones() -> None:
 def test_install_remembers_the_last_choices() -> None:
     from PySide6.QtWidgets import QCheckBox
 
-    from deckinstall.launch_presets import parse_presets
-    from deckinstall.modes import STANDALONE
+    from home2play.launch_presets import parse_presets
+    from home2play.modes import STANDALONE
 
     app = _app()
     with tempfile.TemporaryDirectory() as tmp:
@@ -464,8 +435,8 @@ def test_install_remembers_the_last_choices() -> None:
 def test_updates_and_components_use_technical_names_and_stacked_status() -> None:
     from PySide6.QtWidgets import QVBoxLayout
 
-    from deckinstall import ui_updates
-    from deckinstall.i18n import tr
+    from home2play import ui_updates
+    from home2play.i18n import tr
 
     assert ui_updates._label("umu") == "umu-run"
     assert ui_updates._label("umu_proton") == "UMU-Proton"
@@ -489,7 +460,7 @@ def test_updates_and_components_use_technical_names_and_stacked_status() -> None
 def test_library_list_columns_fit_contents_without_truncation() -> None:
     from PySide6.QtWidgets import QHeaderView, QTableWidgetItem
 
-    from deckinstall.ui_pages import fit_library_columns
+    from home2play.ui_pages import fit_library_columns
 
     app = _app()
     with tempfile.TemporaryDirectory() as tmp:

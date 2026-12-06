@@ -9,8 +9,8 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import classify, extractor, save_sources
-from deckinstall.steam_paths import SteamPaths
+from home2play import classify, extractor, save_sources
+from home2play.steam_paths import SteamPaths
 
 INNO = b"MZ" + b"\x00" * 64 + b"Inno Setup Setup Data (6.2.0)" + b"\x00" * 64
 
@@ -129,7 +129,7 @@ def test_gog_extract_uses_app_folder(tmp_path: Path) -> None:
 
 
 def test_extract_worker_falls_back_to_setup_without_innoextract(tmp_path: Path) -> None:
-    from deckinstall import ui_workers
+    from home2play import ui_workers
 
     setup = _write(tmp_path / "setup_game_1.0_(1).exe", INNO)
     worker = ui_workers.ExtractWorker(setup, tmp_path / "Games", "Game")
@@ -145,7 +145,7 @@ def test_extract_worker_falls_back_to_setup_without_innoextract(tmp_path: Path) 
 
 
 def test_archive_not_installable_and_worker_rejects(tmp_path: Path) -> None:
-    from deckinstall import ui_workers
+    from home2play import ui_workers
 
     zpath = _write(tmp_path / "Game.zip", b"PK")
     info = classify.classify_source(zpath)
@@ -229,7 +229,7 @@ def test_msi_command_uses_msiexec_and_appdata_adoption(tmp_path: Path) -> None:
     picked, _fallback = extractor.find_games_in_drive_c(drive_c)
     assert [p.name for p in picked] == ["MyIndie"]
 
-    from deckinstall import adopt
+    from home2play import adopt
 
     assert adopt._drive_c_game_root(exe, drive_c) == exe.parent
 
@@ -291,7 +291,7 @@ def test_game_exe_mentioning_installshield_is_not_an_installer(tmp_path: Path) -
 
 
 def test_adopt_from_drive_c_merges_into_existing_folder(tmp_path: Path) -> None:
-    from deckinstall.extractor import _adopt_from_drive_c
+    from home2play.extractor import _adopt_from_drive_c
 
     drive_c = tmp_path / "drive_c"
     _write(drive_c / "My Game" / "game.exe", b"MZ")

@@ -9,8 +9,8 @@ from unittest import mock
 
 import pytest
 
-from deckinstall import extractor, fsutil, optiscaler, standalone
-from deckinstall import steam_vdf as sv
+from home2play import extractor, fsutil, optiscaler, standalone
+from home2play import steam_vdf as sv
 
 
 # --- Same-named shortcuts --------------------------------------------------------------

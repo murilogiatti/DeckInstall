@@ -9,10 +9,11 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from launcher_fixtures import run_plan_text
 
-from deckinstall import fsutil, library, manifest, relocate, standalone, steam_vdf
-from deckinstall.manifest import MANIFEST_V2, encode_path
-from deckinstall.steam_paths import SteamPaths
+from home2play import fsutil, library, manifest, relocate, standalone, steam_vdf
+from home2play.manifest import MANIFEST_V2, encode_path
+from home2play.steam_paths import SteamPaths
 
 PE = b"MZ" + b"\x00" * 58 + (64).to_bytes(4, "little") + b"PE\x00\x00"
 
@@ -87,7 +88,7 @@ def test_move_updates_everything(tmp_path: Path, disk: library.Library) -> None:
     assert again.prefix_dir == moved.prefix_dir and again.cache_dir == moved.cache_dir
     assert again.exe_path == moved.game_dir / "Game.exe"
     assert (moved.game_dir / MANIFEST_V2).is_file()
-    script = again.launch_script.read_text(encoding="utf-8")
+    script = run_plan_text(again)
     assert str(moved.game_dir) in script and str(old_dir) not in script
     assert str(moved.game_dir) in again.desktop_file.read_text(encoding="utf-8")
     data = library.read_library_file(disk.root)
@@ -225,7 +226,7 @@ def test_steam_compat_link_follows_prefix(tmp_path: Path, disk: library.Library)
 
 
 def test_plan_summary_mentions_sizes_and_notes(tmp_path: Path, disk: library.Library) -> None:
-    from deckinstall.ui_dialogs.relocate_dialog import plan_summary
+    from home2play.ui_dialogs.relocate_dialog import plan_summary
 
     game = _install(tmp_path)
     exfat = library.Library(disk.id, disk.root, disk.label, False, True, "exfat")

@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from deckinstall import modes
-from deckinstall.i18n import tr
-from deckinstall.modes import STANDALONE, STEAM, ModeEnv, feature_note, mode_of_kind
+from home2play import modes
+from home2play.i18n import tr
+from home2play.modes import STANDALONE, STEAM, ModeEnv, feature_note, mode_of_kind
 
 
 @pytest.mark.parametrize(
@@ -80,7 +80,7 @@ def test_immutable_os_detection(tmp_path: Path) -> None:
 
 
 def test_system_proton_and_runtime_handling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from deckinstall import proton_policy, runtime_manager
+    from home2play import proton_policy, runtime_manager
 
     sys_compat = tmp_path / "usr_share_compat"
     cachy_dir = sys_compat / "UMU-Proton-11.0-2"  # a distro package (system folder)
@@ -118,37 +118,23 @@ def test_system_proton_and_runtime_handling(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setattr(runtime_manager.shutil, "which", lambda name: str(sys_umu) if name == "umu-run" else None)
     assert runtime_manager.ensure_umu_run() == sys_umu
 
-    from deckinstall import standalone
+    from home2play import game_runner, standalone
 
     game_dir = tmp_path / "Game"
     game_dir.mkdir()
     exe_path = game_dir / "Game.exe"
     exe_path.write_bytes(b"MZ")
-    launch_sh = tmp_path / "launch.sh"
-    standalone._write_launch_script(
-        script_path=launch_sh,
+    game = standalone.StandaloneGame(
+        name="Game",
+        game_dir=game_dir,
         exe_path=exe_path,
         prefix_dir=tmp_path / "pfx",
         proton_name=str(cachy_dir),
+        steam_appid=None,
         winedlloverrides="",
         launch_options="",
+        launch_script=tmp_path / "launch.sh",
+        desktop_file=tmp_path / "game.desktop",
     )
-    assert str(sys_umu) in launch_sh.read_text(encoding="utf-8")
-
-
-def test_stale_default_launcher_is_retargeted(tmp_path: Path, monkeypatch) -> None:
-    from types import SimpleNamespace
-
-    from deckinstall import proton_policy
-
-    newest = tmp_path / "UMU-Proton-11.0-2"
-    newest.mkdir()
-    script = tmp_path / "launch.sh"
-    script.write_text(f"export PROTONPATH={tmp_path / 'GE-Proton11-14'}\n", encoding="utf-8")
-    game = SimpleNamespace(proton_name="", launch_script=script, name="G", meta={})
-    monkeypatch.setattr(proton_policy, "newest_default_proton", lambda: newest)
-    calls: list[object] = []
-    monkeypatch.setattr(proton_policy, "refresh_integration_files", calls.append)
-    assert proton_policy.retarget_stale_default_games([game]) == 1  # type: ignore[list-item]
-    script.write_text(f"export PROTONPATH={newest}\n", encoding="utf-8")
-    assert proton_policy.retarget_stale_default_games([game]) == 0  # type: ignore[list-item]
+    cmd, _, _ = game_runner.build_run_plan(game)
+    assert cmd[0] == str(sys_umu)

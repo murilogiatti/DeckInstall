@@ -12,11 +12,12 @@ from unittest import mock
 
 import pytest
 from conftest import pe_exe_bytes
+from launcher_fixtures import run_plan_text
 
-from deckinstall import extractor, scanner, standalone
-from deckinstall.manifest import MANIFEST_V2
-from deckinstall.scanner import scan_game_folder
-from deckinstall.steam_paths import dir_size_bytes
+from home2play import extractor, scanner, standalone
+from home2play.manifest import MANIFEST_V2
+from home2play.scanner import scan_game_folder
+from home2play.steam_paths import dir_size_bytes
 
 PE = pe_exe_bytes()
 
@@ -107,7 +108,7 @@ def test_switch_exe_in_one_step(tmp_path: Path) -> None:
     data = json.loads((game.game_dir / MANIFEST_V2).read_text(encoding="utf-8"))
     assert data["game"]["exe"] == "Binaries/Win64/Game-Win64-Shipping.exe"
     assert data["id"] == game.uid
-    assert "Game-Win64-Shipping.exe" in game.launch_script.read_text(encoding="utf-8")
+    assert "Game-Win64-Shipping.exe" in run_plan_text(game)
 
 
 def test_switch_exe_rejects_outside_and_cross_platform(tmp_path: Path) -> None:
@@ -122,8 +123,8 @@ def test_switch_exe_rejects_outside_and_cross_platform(tmp_path: Path) -> None:
 def test_configure_dialog_switches_exe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from PySide6.QtWidgets import QApplication, QComboBox, QDialog
 
-    from deckinstall import ui
-    from deckinstall.ui_dialogs import configure_game_dialog as cgd
+    from home2play import ui, ui_flow_install
+    from home2play.ui_dialogs import configure_game_dialog as cgd
 
     game = _installed_game(tmp_path)
     app = QApplication.instance() or QApplication([])
@@ -141,7 +142,7 @@ def test_configure_dialog_switches_exe(tmp_path: Path, monkeypatch: pytest.Monke
     with (
         mock.patch.object(ui, "resolve_steam_paths", return_value=None),
         mock.patch.object(ui, "find_steam_root", return_value=None),
-        mock.patch.object(ui, "scan_all_games", return_value=[]),
+        mock.patch.object(ui_flow_install, "scan_all_games", return_value=[]),
         mock.patch.object(ui, "scan_external_launcher_games", return_value=[]),
         mock.patch.object(standalone, "resolve_game_icon", return_value=None),
     ):

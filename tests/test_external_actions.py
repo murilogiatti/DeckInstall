@@ -1,4 +1,4 @@
-"""Tests for deckinstall.external_actions."""
+"""Tests for home2play.external_actions."""
 
 from __future__ import annotations
 
@@ -9,16 +9,16 @@ from unittest.mock import patch
 
 import pytest
 
-import deckinstall.external_actions as external_actions
-from deckinstall.external_actions import (
+import home2play.external_actions as external_actions
+from home2play.external_actions import (
     build_steam_shortcut_payload,
     create_steam_shortcut_from_external,
     import_external_saves_to_target,
     load_external_launch_presets,
     save_external_launch_presets,
 )
-from deckinstall.launcher_scan import ExternalLauncherGame
-from deckinstall.steam_paths import SteamPaths
+from home2play.launcher_scan import ExternalLauncherGame
+from home2play.steam_paths import SteamPaths
 
 
 def _make_external_game(tmp_path: Path, runner: str = "wine") -> tuple[ExternalLauncherGame, Path]:
@@ -89,7 +89,7 @@ def test_build_steam_shortcut_payload_direct_and_launcher_cmd(tmp_path: Path) ->
     assert direct["launch_options"] == "MANGOHUD=1 %command%"
     assert direct["enable_proton"] is True
 
-    with patch("deckinstall.external_actions.shutil.which", return_value="/usr/bin/lutris"):
+    with patch("home2play.external_actions.shutil.which", return_value="/usr/bin/lutris"):
         via_launcher = build_steam_shortcut_payload(
             ext, launch_options="gamemoderun %command%", use_launcher_cmd=True
         )
@@ -139,8 +139,8 @@ def test_create_steam_shortcut_from_external(tmp_path: Path) -> None:
     fake_appid = 3141592653
 
     with (
-        patch("deckinstall.external_actions.add_or_update_shortcut", return_value=fake_appid) as mock_add,
-        patch("deckinstall.external_actions.sync_prefix_symlinks") as mock_sync,
+        patch("home2play.external_actions.add_or_update_shortcut", return_value=fake_appid) as mock_add,
+        patch("home2play.external_actions.sync_prefix_symlinks") as mock_sync,
     ):
         appid = create_steam_shortcut_from_external(
             paths,
@@ -199,8 +199,8 @@ def test_load_and_save_external_launch_presets_fallback_json(tmp_path: Path, mon
 def test_steam_shortcut_to_a_linux_binary_gets_no_wine_tools(tmp_path: Path) -> None:
     from types import SimpleNamespace
 
-    from deckinstall.ui_cards import _is_native_linux_game
-    from deckinstall.ui_dialogs.prefix_tools_dialogs import optiscaler_exe
+    from home2play.ui_cards import _is_native_linux_game
+    from home2play.ui_dialogs.prefix_tools_dialogs import optiscaler_exe
 
     elf = tmp_path / "game.x86_64"
     elf.write_bytes(b"\x7fELF\x02\x01\x01" + b"\x00" * 57)
