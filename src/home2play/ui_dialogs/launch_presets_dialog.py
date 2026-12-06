@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import shiboken6
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -577,7 +577,9 @@ def build_launch_options(
         details_layout.insertWidget(0, suggestions)
         more(suggestions, suggestions_layout, editor)
 
-    _load_recommendations()
+    # The Configure dialog refreshes them once the game's Proton is known (Proton changes them);
+    # load them anyway if that has not happened shortly after opening (e.g. the lookup failed).
+    QTimer.singleShot(3000, pane, lambda: _load_recommendations() if suggestions is None else None)
     return editor
 
 

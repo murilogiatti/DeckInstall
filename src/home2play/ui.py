@@ -57,7 +57,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __app_name__, __version__, scanner, vdf_queue
-from .app_paths import migrate_save_sync_folder, open_settings
+from .app_paths import env, migrate_save_sync_folder, open_settings
 from .app_updater import relaunch_appimage
 from .cleanup import CleanupCandidate
 from .fsutil import folder_keys
@@ -1612,7 +1612,8 @@ def main() -> int:
 
     settings = open_settings(QSettings)
     migrate_save_sync_folder(settings)
-    migrate_library_settings(settings)
+    if not env("LIBRARY_DIR").strip():
+        migrate_library_settings(settings)
     app = QApplication(sys.argv)
     from .app_paths import own_desktop_entry_id
 

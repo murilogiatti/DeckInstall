@@ -909,7 +909,6 @@ def test_configure_standalone_persists_options_from_one_apply(
         if not proton.isEnabled():
             return False
         proton.setCurrentIndex(proton.findData(tool.tool_id))
-        _open_more(dialog)
         next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log")).click()
         _button(dialog, "rec.apply").click()
         return True
@@ -1093,14 +1092,9 @@ def test_relocation_runs_after_real_target_and_confirmation_dialogs(
     assert move.call_args.args == (plan,)
 
 
-def _open_more(dialog: QDialog) -> None:
-    """Every section is always shown now; kept so the tests below read the same."""
-
-
 def test_launch_editor_drops_old_mangohud_in_steam_mode(window: ui.MainWindow) -> None:
     """Steam has its own overlay: MANGOHUD=1 kept from an older version leaves the line."""
     def edit(dialog: QDialog) -> bool:
-        _open_more(dialog)
         next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log")).click()
         dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply).click()
         return True
@@ -1116,7 +1110,6 @@ def test_launch_editor_moves_standalone_dll_token_to_its_field(window: ui.MainWi
     def edit(dialog: QDialog) -> bool:
         raw = dialog.findChild(QLineEdit, "gameLaunchOptions")
         assert "WINEDLLOVERRIDES" not in raw.text()
-        _open_more(dialog)
         dxgi = next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.dxgi"))
         assert dxgi.isChecked()
         dxgi.click()
@@ -1128,7 +1121,7 @@ def test_launch_editor_moves_standalone_dll_token_to_its_field(window: ui.MainWi
     assert result == ("PROTON_LOCAL_SHADER_CACHE=1 %command%", "")  # only the default-on shader cache left
 
 
-def test_launch_editor_enforces_optiscaler_dxgi_without_more_options(
+def test_launch_editor_enforces_optiscaler_dxgi(
     window: ui.MainWindow, game: StandaloneGame, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """OptiScaler as dxgi.dll keeps the override locked and applied."""
@@ -1142,7 +1135,6 @@ def test_launch_editor_enforces_optiscaler_dxgi_without_more_options(
         if dxgi.isEnabled():
             return False  # the OptiScaler check runs in the background
         assert dxgi.isChecked()
-        _open_more(dialog)
         next(c for c in dialog.findChildren(QCheckBox) if c.text() == tr("opt.debug_log")).click()
         dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Apply).click()
         return True
@@ -1155,7 +1147,7 @@ def test_launch_editor_enforces_optiscaler_dxgi_without_more_options(
 def test_configure_shows_optiscaler_options_in_the_list(
     window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """OptiScaler's options sit in Configure's own list (More options), not behind a button."""
+    """OptiScaler's options sit in Configure's own list, always shown, not behind a button."""
     from home2play import standalone
     from home2play.ui_dialogs import prefix_tools_dialogs
     from tests.conftest import pe_exe_bytes

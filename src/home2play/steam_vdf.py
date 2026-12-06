@@ -436,9 +436,11 @@ def _is_same_game_entry(item: dict, exe_path: Path, start_dir: Path) -> bool:
     old_exe = Path(old_exe_raw)
     old_dir_raw = str(item.get("StartDir") or item.get("startdir") or "").strip().strip('"')
     old_dir = Path(old_dir_raw) if old_dir_raw else old_exe.parent
-    if old_exe == exe_path:
-        return True
-    for a, b in ((old_dir, start_dir), (old_exe.parent, exe_path.parent)):
+    if old_exe == exe_path or os.path.realpath(old_exe) == os.path.realpath(exe_path):
+        return True  # also through a link, e.g. ~/DeckInstall -> home2play after the library moved
+    old_dir, start_dir = Path(os.path.realpath(old_dir)), Path(os.path.realpath(start_dir))
+    old_parent, new_parent = Path(os.path.realpath(old_exe.parent)), Path(os.path.realpath(exe_path.parent))
+    for a, b in ((old_dir, start_dir), (old_parent, new_parent)):
         if a == b or a in b.parents or b in a.parents:
             return True
     removable = ("/run/media/", "/media/", "/mnt/")
