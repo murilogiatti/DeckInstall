@@ -51,7 +51,7 @@ You can also drop an installer or a folder on the page; home2play opens the matc
 
 1. **Installer:** click **Browse…** (or drop the file), check the name, choose the library and click **Install**. When the installer finishes, home2play moves on to adding the installed game to the library.
 2. **Game folder:** click **Choose folder…**, pick a game from the list, or use **Pick an executable…**. The list shows games found in your Downloads folder, `~/Games` and the folders you add in **Scan Folders…**, where you can also add a microSD card or USB disk. It refreshes once when you close that dialog. Make sure the name and executable are right.
-3. Choose where and how it runs. Pick the mode and the disk: your internal library (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). Existing `~/DeckInstall` libraries continue to work. Then click **Add to library**.
+3. Choose where and how it runs. Pick the mode and the disk: your internal library (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). An existing `~/DeckInstall` library moves to `~/home2play` on first launch. Then click **Add to library**.
    - On `exFAT` or `NTFS` disks, game files go on the external disk and the Wine prefix stays on internal Linux storage.
    - From your second install on, home2play reuses your general preferences from last time (MangoHud and shader cache). It never copies one game's compatibility fixes or DLL overrides to another.
    - If home2play already has a save snapshot or Ludusavi backup for the game, it asks whether to restore it. *No* is the default.

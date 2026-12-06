@@ -60,7 +60,7 @@ You can install `innoextract` from the **Components** card in **Settings** if it
 
 ![Step 3 of the Install game tab](screenshots/install_step3.png)
 
-- **Library.** Pick internal storage (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). Existing `~/DeckInstall` and `<disk>/DeckInstall` libraries stay in place and continue to work. On `exFAT` or `NTFS`, game files go on the external disk and the Wine prefix stays on internal storage.
+- **Library.** Pick internal storage (`~/home2play`) or a mounted microSD card or USB disk (`<disk>/home2play`). An existing `~/DeckInstall` library moves to `~/home2play` on first launch; `<disk>/DeckInstall` libraries stay in place and keep working. On `exFAT` or `NTFS`, game files go on the external disk and the Wine prefix stays on internal storage.
 - **Keep in current folder.** Leaves an extracted folder where it is instead of moving or copying it into `Games/`. The button then reads **Add to library (keep files where they are)**.
 - **Runs with.** Steam mode uses Steam's own Proton by default. Standalone mode uses UMU-Proton by default. SteamOS only offers Steam mode, and systems without Steam only offer Standalone mode. In Standalone mode, if UMU-Proton or `umu-launcher` is missing and internet cannot be confirmed, home2play warns you and lets you **Continue anyway** (*Cancel* is the default). Local Proton (GE or Steam) and GOG installers unpacked with `innoextract` do not need internet.
 - **Progress and cancellation.** Standalone file copies show progress and can be cancelled. Cancelling before completion leaves the source intact; after the point of no return the operation finishes and reports completion. Closing home2play while a write operation is running asks first.
