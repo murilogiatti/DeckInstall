@@ -563,3 +563,27 @@ def test_refresh_legacy_desktop_entries_skips_concurrently_modified_file(tmp_pat
 
     assert desktop.read_text(encoding="utf-8") == concurrent_content
     assert "changed before update" in caplog.text
+
+
+def test_own_desktop_entry_id_follows_the_menu_entry_that_starts_this_appimage(tmp_path, monkeypatch):
+    """GNOME (Wayland) finds the window's icon through this id: it must be the real file name."""
+    xdg_data = tmp_path / "xdg_data"
+    apps_dir = xdg_data / "applications"
+    apps_dir.mkdir(parents=True)
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg_data))
+    monkeypatch.setattr(app_paths, "_OWN_DESKTOP_ID", "")
+    appimage = tmp_path / "Applications" / "DeckInstall"
+    appimage.parent.mkdir(parents=True)
+    appimage.write_bytes(b"x")
+    other = tmp_path / "Other.AppImage"
+    other.write_bytes(b"y")
+    (apps_dir / "aaa-other.desktop").write_text(f"[Desktop Entry]\nName=Other\nExec={other}\n", encoding="utf-8")
+
+    app_paths.refresh_legacy_desktop_entries(appimage)
+    assert app_paths.own_desktop_entry_id() == "home2play"  # no entry starts this AppImage
+
+    (apps_dir / "deckinstall.desktop").write_text(
+        f'[Desktop Entry]\nName=home2play\nExec="{appimage}"\nIcon=home2play\n', encoding="utf-8",
+    )
+    app_paths.refresh_legacy_desktop_entries(appimage)
+    assert app_paths.own_desktop_entry_id() == "deckinstall"

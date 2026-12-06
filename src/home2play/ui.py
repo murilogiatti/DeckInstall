@@ -1606,7 +1606,9 @@ def main() -> int:
         return doctor_main(args)
     qInstallMessageHandler(_qt_message_handler)
     app = QApplication(sys.argv)
-    app.setDesktopFileName("home2play")
+    from .app_paths import own_desktop_entry_id
+
+    app.setDesktopFileName(own_desktop_entry_id())  # the dock finds the menu entry and its icon
     app.setOrganizationName(__app_name__)
     app.setApplicationName(__app_name__)
     app.setApplicationVersion(__version__)

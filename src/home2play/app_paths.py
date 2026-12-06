@@ -358,6 +358,40 @@ def _line_newline(line: str) -> str:
     return ""
 
 
+def _entry_launches(text: str, appimage_resolved: Path) -> bool:
+    """True when the [Desktop Entry] section's Exec (and TryExec, if any) start *appimage_resolved*."""
+    in_entry = False
+    exec_matches = False
+    try_exec_matches = True
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            if in_entry:
+                break
+            in_entry = stripped == "[Desktop Entry]"
+            continue
+        if not in_entry or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, _, val = (part.strip() for part in stripped.partition("="))
+        if key == "Exec":
+            exec_matches = _exec_matches_appimage(val, appimage_resolved, is_try_exec=False)
+        elif key == "TryExec":
+            try_exec_matches = _exec_matches_appimage(val, appimage_resolved, is_try_exec=True)
+    return exec_matches and try_exec_matches
+
+
+def own_desktop_entry_id() -> str:
+    """The menu entry (file name without .desktop) that starts this AppImage, else the app name.
+
+    The desktop shell (GNOME on Wayland) links a window to its menu entry, and so to its icon, by
+    this id; an AppImage integrator may have named the file after the old name (deckinstall.desktop).
+    """
+    return _OWN_DESKTOP_ID or __app_name__
+
+
+_OWN_DESKTOP_ID = ""
+
+
 def _rewrite_desktop_entry(text: str, appimage_resolved: Path, *, has_icon: bool) -> str | None:
     lines = text.splitlines(keepends=True)
     entry_start: int | None = None
@@ -495,6 +529,7 @@ def refresh_legacy_desktop_entries(appimage: Path) -> None:
         appimage_resolved = appimage.resolve()
         icon_ready: bool | None = None
         updated_any = False
+        own_id = ""
 
         for entry in sorted(apps_dir.iterdir()):
             if entry.suffix != ".desktop":
@@ -539,6 +574,8 @@ def refresh_legacy_desktop_entries(appimage: Path) -> None:
                 _LOG.warning("Could not decode desktop entry %s: %s", entry, exc)
                 continue
 
+            if not own_id and _entry_launches(text, appimage_resolved):
+                own_id = entry.stem
             if icon_ready is None:
                 new_text = _rewrite_desktop_entry(text, appimage_resolved, has_icon=True)
                 if new_text is None:
@@ -561,6 +598,8 @@ def refresh_legacy_desktop_entries(appimage: Path) -> None:
                 _LOG.info("Updated legacy desktop entry %s", entry)
                 updated_any = True
 
+        global _OWN_DESKTOP_ID
+        _OWN_DESKTOP_ID = own_id
         if updated_any:
             _run_desktop_cache_tools_async(apps_dir, data_root / "icons" / "hicolor")
     except Exception as exc:
