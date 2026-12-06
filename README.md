@@ -163,7 +163,7 @@ mypy src
 
 ## Building the AppImage (GitHub Actions)
 
-Every push to `main` runs the full test suite on Python 3.10, 3.11 and 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.52.0`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
+Every push to `main` runs the full test suite on Python 3.10, 3.11 and 3.13, plus `ruff` and `mypy`. When `VERSION` changes, CI also builds the AppImage with Nuitka (`--require-hashes`), smoke-tests it in Ubuntu 24.04, Fedora and Arch containers, and stores the artifact. Pushing a tag that matches `VERSION` (for example `v0.52.1`) verifies checksums, signs the build provenance with Sigstore and publishes the GitHub Release.
 
 ## License
 
