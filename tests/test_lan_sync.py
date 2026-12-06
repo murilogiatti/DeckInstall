@@ -344,6 +344,36 @@ def test_pairing_rejection_saves_neither_peer(
         assert not lan_sync.list_trusted_peers(client_state)
 
 
+def test_host_closing_the_handshake_after_a_rejection_reads_as_declined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After the host declines, it may close the TLS handshake (EOF) instead of sending an alert."""
+    host_state, client_state = tmp_path / "host.json", tmp_path / "client.json"
+    monkeypatch.setattr(lan_sync, "PAIR_POLL_SECS", 0.01)
+    real_request = lan_sync._https_request
+    declined = threading.Event()
+
+    def request(*args: object, **kwargs: object) -> object:
+        if declined.is_set():
+            raise lan_sync.LanSyncError("connect failed") from ssl.SSLEOFError(8, "EOF occurred in violation of protocol")
+        return real_request(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(lan_sync, "_https_request", request)
+    with lan_sync.LanSyncServer(
+        tmp_path / "host", "Host", bind_host="127.0.0.1", port=0, trusted_path=host_state,
+    ) as srv:
+        srv.open_pairing()
+
+        def compare(_name: str, _code: str) -> bool:
+            assert srv.confirm_pairing(srv.activity.pending_pair_id, False)
+            declined.set()
+            return True
+
+        with pytest.raises(lan_sync.LanSyncError, match=re.escape(tr("lan_sync.pair_cancelled"))):
+            lan_sync.pair_with_peer(_address(srv), compare, trusted_path=client_state)
+    assert not lan_sync.list_trusted_peers(client_state)
+
+
 def test_pairing_waits_for_receiving_device_confirmation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     host_state, client_state = tmp_path / "host.json", tmp_path / "client.json"
     monkeypatch.setattr(lan_sync, "PAIR_POLL_SECS", 0.01)

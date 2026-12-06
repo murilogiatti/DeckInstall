@@ -63,8 +63,8 @@ def configure_logging() -> None:
         return
     _LOG_CONFIGURED = True
     log_dir = _data_log_dir()
-    log_file = log_dir / "deckinstall.log"
-    faults_file = log_dir / "deckinstall-faults.log"
+    log_file = log_dir / "home2play.log"
+    faults_file = log_dir / "home2play-faults.log"
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
         try:
@@ -73,7 +73,7 @@ def configure_logging() -> None:
                 and not faults_file.is_symlink()
                 and faults_file.stat().st_size > _MAX_FAULTS_LOG_BYTES
             ):
-                prev = log_dir / "deckinstall-faults.log.1"
+                prev = log_dir / "home2play-faults.log.1"
                 os.replace(faults_file, prev)
                 try:
                     os.chmod(prev, 0o600)

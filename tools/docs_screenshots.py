@@ -194,7 +194,7 @@ def _fake_heroic(home: Path) -> None:
 
 
 # --------------------------------------------------------------------------------------------
-# Process setup (must run before deckinstall is imported)
+# Process setup (must run before home2play is imported)
 # --------------------------------------------------------------------------------------------
 def isolate(home: Path) -> None:
     os.environ["HOME"] = str(home)
@@ -273,7 +273,7 @@ def main_window():  # type: ignore[no-untyped-def]
 
     from home2play import ui
 
-    app = QApplication.instance() or QApplication(["DeckInstall"])
+    app = QApplication.instance() or QApplication(["home2play"])
     ini = Path(os.environ["HOME"]) / ".config" / "home2play" / "home2play.conf"
     ini.parent.mkdir(parents=True, exist_ok=True)
     if not ini.exists():
@@ -797,7 +797,7 @@ def main() -> int:
             os._exit(1)
         os._exit(0)
     me = [sys.executable, str(Path(__file__).resolve()), str(out), "--child"]
-    with tempfile.TemporaryDirectory(prefix="deckinstall-shots-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="home2play-shots-") as tmp:
         homes = {d: Path(tmp) / d / "home" for d in DEVICES}
         # Each step is its own process: module-level Path.home() constants must see the fake home.
         for dev, home in homes.items():

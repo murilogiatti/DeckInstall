@@ -1712,8 +1712,12 @@ def pair_with_peer(
                 body=json.dumps({"pair_id": pair_id, **payload}).encode(), timeout=request_timeout,
             )
         except LanSyncError as exc:
-            # A refused or expired offer is removed from the temporary trust store.
-            if isinstance(exc.__cause__, ssl.SSLError) and exc.__cause__.reason == "TLSV1_ALERT_UNKNOWN_CA":
+            # A refused or expired offer is removed from the temporary trust store: depending on timing
+            # the host answers with an unknown-CA alert or just closes the handshake (EOF).
+            cause = exc.__cause__
+            if isinstance(cause, ssl.SSLEOFError) or (
+                isinstance(cause, ssl.SSLError) and cause.reason == "TLSV1_ALERT_UNKNOWN_CA"
+            ):
                 return 403, b""
             raise
         return status, response
