@@ -16,7 +16,7 @@ If you just want the short version, see step 3 of [Getting started](GETTING_STAR
 home2play scans for games on its own after the Library finishes loading, but only in the folders listed in **Scan Folders…**. By default that's your Downloads folder (the one your desktop sets, whatever its name in your language) and `~/Games`, if they exist. Each folder can hold game folders, or be a game folder itself. Scanning skips hidden folders, prefixes and caches, and has time limits; if a scan hits a limit, results are marked as partial.
 
 - Only Windows games show up. A store marker (GOG, Epic, Steam, itch) makes a folder a game right away; otherwise home2play looks for graphics API imports or a known engine. The **Why** column shows the reason. Tick **Also show other programs found** to see other Windows programs and installers too.
-- If home2play gets one wrong, select it and click **Not a game** (or **Is a game** among the other programs), or **Ignore this folder** to hide it. home2play remembers the choice, even if the disk mounts somewhere else, and you can undo it under **Decisions** in **Scan Folders…**.
+- If home2play gets one wrong, select it and click **Not a game** (or **It’s a game** among the other programs), or **Ignore this folder** to hide it. home2play remembers the choice, even if the disk mounts somewhere else, and you can undo it under **Decisions** in **Scan Folders…**.
 - MicroSD cards and USB disks are not searched on their own. **Scan Folders…** lists them under **Connected drives**; click **Add** to search one. When a new disk is connected, home2play tells you once.
 - Click **Scan Folders…** to add your own folders (**Add Folder…**), remove one (**Remove**) or bring the defaults back (**Restore Defaults**). Changes are saved as you make them, and home2play rescans the list once when you close the dialog.
 
@@ -37,7 +37,7 @@ You can also click **Browse…** or drag a game folder or Windows installer (`.e
 | FitGirl or DODI repack | Runs it with `WINE_LARGE_ADDRESS_AWARE=0` in a throwaway installer prefix. That prefix only sees three Wine drives: `C:`, the installer folder (`I:`) and the library (`D:`). If `unarc.dll` fails, you get a clear message. |
 | Inno Setup, NSIS, MSI, InstallShield | Runs it through Proton. Inno Setup gets `/DIR=` pointing at the library, and MSI files run through `msiexec`. |
 
-You can install `innoextract` from **Settings > Updates and Components** if it's missing. It's listed there as the tool for GOG installers.
+You can install `innoextract` from the **Components** card in **Settings** if it's missing. It's listed there as the tool for GOG installers.
 
 ### Step 2: game and warnings
 
@@ -64,7 +64,7 @@ home2play also detects OnlineFix, Goldberg and CODEX and sets the DLL overrides 
 
 When home2play starts again, it removes the temporary workspaces it created for an interrupted Windows installer. For a game that was being registered, home2play checks for the new manifest in the destination. If the manifest was never written successfully, it restores moved files to their original location and removes the integration files it created. If the manifest is valid, it finishes the library registration and creates the requested application menu and desktop shortcuts. A pending recovery is retried the next time you open home2play with the affected disks connected.
 
-Completed installations and adoptions appear under **Settings → Cleanup → History**.
+Completed installations and adoptions appear under **Settings > Cleanup > History**.
 
 ### What a new install inherits
 

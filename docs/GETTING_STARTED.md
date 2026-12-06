@@ -12,7 +12,7 @@ chmod +x home2play-*-x86_64.AppImage
 ./home2play-*-x86_64.AppImage
 ```
 
-You only need `chmod` once. After that you can double-click the AppImage in your file manager. home2play updates itself from **Settings > Updates and Components**, so you don't have to download new versions by hand.
+You only need `chmod` once. After that you can double-click the AppImage in your file manager. home2play updates itself from the **Updates** card in **Settings**, so you don't have to download new versions by hand.
 
 > On SteamOS, put the AppImage in `~/Applications/`. To open it from Gaming Mode, add it to Steam as a non-Steam game. home2play scales itself to 125% in Gaming Mode. Steam shortcut changes made while Steam is running wait in a queue until you close Steam.
 >
@@ -33,7 +33,7 @@ Which modes you see depends on your system:
 - A PC without Steam only offers Standalone mode.
 - On desktop Linux with Steam installed, you get both.
 
-Not sure which to pick? If you play with a controller from the couch or want the Steam overlay, choose Steam mode. If you don't use Steam, choose Standalone mode. You can switch any game later: the **Mode** row sits at the top of **Library > Configure**.
+Not sure which to pick? If you play with a controller from the couch or want the Steam overlay, choose Steam mode. If you don't use Steam, choose Standalone mode. You can switch any game later: the **Runs with** row sits at the top of **Library > Configure**.
 
 ## 3. Install your first game
 
@@ -75,7 +75,7 @@ If you installed games with Heroic, Lutris, Bottles, Hydra, UMU, old Steam short
 - Press `Ctrl+F` to search by name. The filter buttons (`All`, `Steam`, `Standalone`, `External`, `★ Favorites`) narrow the list.
 - The **List** and **Covers** buttons at the top right switch between the sortable list and Steam-style covers.
 - **Play** and **Stop** work like Steam. Closing home2play never stops a running game.
-- **Configure** opens with the game's **Mode** and **Executable** at the top. Below them you can change Proton, shader cache, OptiScaler, Winetricks and helper `.exe` tools. **View Last Execution Log…** is there too.
+- **Configure** opens with the game’s **Runs with** and **Executable** at the top. Below them you can change Proton, shader cache, OptiScaler, Winetricks and helper `.exe` tools. **View Last Execution Log…** is there too.
 - **Move to another disk…** sends a game, with its prefix and cache, to a microSD or USB library whenever you like.
 
 More in [Library and bulk actions](LIBRARY.md).

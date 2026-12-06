@@ -1,4 +1,4 @@
-"""`deckinstall --doctor`: what this machine offers home2play, as text or JSON.
+"""`home2play --doctor`: what this machine offers home2play, as text or JSON.
 
 Read-only. Every check runs with a short timeout and never needs a display, Steam or the network,
 so the report also works over ssh and in a bug report ("Copy diagnostics" in Maintenance).

@@ -1,4 +1,4 @@
-"""Standalone game runner invoked by ``deckinstall run <uid> [args...]`` (no PySide6)."""
+"""Standalone game runner invoked by ``home2play run <uid> [args...]`` (no PySide6)."""
 
 from __future__ import annotations
 

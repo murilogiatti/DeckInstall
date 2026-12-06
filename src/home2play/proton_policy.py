@@ -1,6 +1,6 @@
 """Per-game Proton policy: "Default (newest)" or pinned, previous version, update and pruning.
 
-A game in "default" mode has an empty ``proton_name``: `deckinstall run` starts it with the newest
+A game in "default" mode has an empty ``proton_name``: `home2play run` starts it with the newest
 installed UMU-Proton, so updating UMU-Proton needs no launcher rewrite.  The version a game ran
 before a change is kept in ``meta["proton_previous"]`` so "Use previous version" is one click.
 Only the current and the previous UMU-Proton are kept, unless a game is pinned to another one.
@@ -117,7 +117,7 @@ def set_games_proton(game_dirs: Iterable[Path], tool_name: str) -> tuple[int, li
 
 def retarget_default_games(previous_name: str, games: Iterable[StandaloneGame] | None = None) -> int:
     """After the default Proton changes, remember the one "Default" games ran before (for "Use previous
-    version"). Their launchers need no rewrite: `deckinstall run` picks the newest UMU-Proton each time."""
+    version"). Their launchers need no rewrite: `home2play run` picks the newest UMU-Proton each time."""
     newest = newest_default_proton()
     moved = 0
     for game in games if games is not None else list_standalone_games():
