@@ -34,6 +34,7 @@ _STATE = ("XDG_STATE_HOME", ".local/state")
 _CACHE = ("XDG_CACHE_HOME", ".cache")
 _warned_env: set[str] = set()
 _warned_collisions: set[Path] = set()
+_saves_migration_fallback: set[Path] = set()
 _env_lock = Lock()
 _LOG = logging.getLogger(__name__)
 
@@ -175,6 +176,99 @@ def migrate_legacy_dirs() -> None:
     for _legacy, current in app_dir_pairs():
         _migrate_directory(current.parent)
     _migrate_settings()
+
+
+def save_dir_pair(home: Path | None = None) -> tuple[Path, Path]:
+    from .library import LIBRARY_DIRNAME
+
+    root = home or Path.home()
+    return root / "Games" / "saves", root / LIBRARY_DIRNAME / "saves"
+
+
+def saves_dir(home: Path | None = None) -> Path:
+    legacy, current = save_dir_pair(home)
+    fallback = current in _saves_migration_fallback
+    if fallback or not os.path.lexists(current):
+        try:
+            if stat.S_ISDIR(legacy.lstat().st_mode):
+                return legacy
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError:
+            if fallback:
+                return legacy
+    return current
+
+
+def _saves_destination_has_data(path: Path) -> bool:
+    return not path.parent.is_symlink() and not path.is_symlink() and path.is_dir() and (
+        next(path.iterdir(), None) is not None
+    )
+
+
+def migrate_saves_dir() -> None:
+    """Move the old saves directory and keep absolute paths in old metadata working."""
+    legacy, current = save_dir_pair()
+    try:
+        fd = os.open(legacy.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        _LOG.warning("Could not inspect %s for migration: %s", legacy, exc)
+        try:
+            if _saves_destination_has_data(current):
+                _saves_migration_fallback.discard(current)
+                return
+        except OSError:
+            pass
+        _saves_migration_fallback.add(current)
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        if legacy.is_symlink() or not legacy.is_dir():
+            return
+        if current.parent.is_symlink() or current.is_symlink():
+            _warn_directory_collision(legacy, current)
+            _saves_migration_fallback.add(current)
+            return
+        current.parent.mkdir(parents=True, exist_ok=True)
+        if _saves_destination_has_data(current):
+            _warn_directory_collision(legacy, current)
+            _saves_migration_fallback.discard(current)
+            return
+        try:
+            # On Linux, rename replaces a real empty directory atomically.
+            os.rename(legacy, current)
+        except OSError as exc:
+            if exc.errno in (errno.ENOTEMPTY, errno.EEXIST):
+                _warn_directory_collision(legacy, current)
+                _saves_migration_fallback.discard(current)
+                return
+            raise
+        _saves_migration_fallback.discard(current)
+        try:
+            legacy.symlink_to(current, target_is_directory=True)
+        except OSError as exc:
+            _LOG.warning("Could not link %s to %s: %s", legacy, current, exc)
+    except OSError as exc:
+        _saves_migration_fallback.add(current)
+        _LOG.warning("Could not move %s to %s: %s", legacy, current, exc)
+    finally:
+        os.close(fd)
+
+
+def migrate_save_sync_folder(settings: QSettings) -> None:
+    """Update the old folder-sync default once the new saves path is active."""
+    home = Path.home()
+    legacy, current = save_dir_pair(home)
+    old_sync = legacy / "sync"
+    configured = settings.value("save_sync/folder", "")
+    if (
+        isinstance(configured, str)
+        and Path(configured) in (old_sync, Path("~") / old_sync.relative_to(home))
+        and saves_dir(home) == current
+    ):
+        settings.setValue("save_sync/folder", str(current / "sync"))
 
 
 def env(name: str, environ: Mapping[str, str] | None = None) -> str:

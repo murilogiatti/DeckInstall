@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..app_paths import saves_dir
 from ..i18n import tr
 from ..lan_sync import (
     DEFAULT_PORT,
@@ -50,14 +51,12 @@ from ..lan_sync import (
 from ..play_monitor import running_game_prefixes
 from ..save_sync import SyncGameTarget, _game_sync_folder
 from ..save_sync_repo import device_label
-from ..steam_prefixes import DEFAULT_SAVES_DIR
 from ..ui_cards import _dialog_parent, ask_yes_no, clamp_dialog_size, note_label, section_card
 from ..ui_workers import SteamOpWorker
 
 if TYPE_CHECKING:
     from ..ui import MainWindow
 
-LAN_REPLICA_DIR = DEFAULT_SAVES_DIR / "lan_sync_replica"
 # Between requests the other device may hash a 2 GiB save (well over a minute on slow storage).
 SYNC_IDLE_SECS = 120.0
 
@@ -217,6 +216,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
     """Open the on-demand LAN / Tailscale P2P Save Sync dialog."""
     from .save_sync_dialog import collect_save_targets, open_save_sync_dialog
 
+    replica_dir = saves_dir() / "lan_sync_replica"
+
     def _sync_targets() -> list[SyncGameTarget]:
         return [
             SyncGameTarget(t.name, t.prefix_dir, t.game_dir, t.steam_appid, t.extra_dirs)
@@ -225,7 +226,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
     def _target_names(targets: list[SyncGameTarget]) -> dict[str, str]:
         return {
-            _game_sync_folder(LAN_REPLICA_DIR, target.game_name, target.prefix_dir, target.game_dir)[0]:
+            _game_sync_folder(replica_dir, target.game_name, target.prefix_dir, target.game_dir)[0]:
             target.game_name
             for target in targets
         }
@@ -444,7 +445,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             return
         state["opened_review"] = True
         dlg.accept()
-        open_save_sync_dialog(win, folder_override=LAN_REPLICA_DIR, peer_running=peer_running)
+        open_save_sync_dialog(win, folder_override=replica_dir, peer_running=peer_running)
 
     btn_apply_received.clicked.connect(_open_received_review)
     btn_review_partial.clicked.connect(_open_received_review)
@@ -576,7 +577,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
         def _prepare() -> tuple[tuple[tuple[str, str], ...], list[str]]:
             to_prepare, running = _targets_to_prepare(targets)
-            _, failures = prepare_lan_replica(to_prepare, LAN_REPLICA_DIR)
+            _, failures = prepare_lan_replica(to_prepare, replica_dir)
             return failures, running
 
         prep_worker = SteamOpWorker(_prepare)
@@ -594,8 +595,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
             _show_failures(share_failures, share_prep_failures, share_game_names)
             try:
                 srv = LanSyncServer(
-                    LAN_REPLICA_DIR, port=DEFAULT_PORT, discovery_port=DISCOVERY_PORT,
-                    running_slugs=lambda: _running_target_slugs(targets, LAN_REPLICA_DIR),
+                    replica_dir, port=DEFAULT_PORT, discovery_port=DISCOVERY_PORT,
+                    running_slugs=lambda: _running_target_slugs(targets, replica_dir),
                 )
                 srv.start()
             except Exception as exc:
@@ -831,8 +832,8 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
 
         def _job(to_prepare: list[SyncGameTarget]) -> LanSyncResult:
             nonlocal prep_failures
-            _published, prep_failures = prepare_lan_replica(to_prepare, LAN_REPLICA_DIR)
-            return sync_with_peer(peer_id, LAN_REPLICA_DIR)
+            _published, prep_failures = prepare_lan_replica(to_prepare, replica_dir)
+            return sync_with_peer(peer_id, replica_dir)
 
         def _ok(res: object) -> None:
             if not state["open"]:
@@ -898,7 +899,7 @@ def open_lan_sync_dialog(win: MainWindow) -> None:
         _stop_server()
         if recv > 0 and not state["opened_review"] and not state["preparing"] and not win._closing_pending:
             QTimer.singleShot(0, lambda: open_save_sync_dialog(
-                win, folder_override=LAN_REPLICA_DIR, peer_running=peer_running,
+                win, folder_override=replica_dir, peer_running=peer_running,
             ))
 
     dlg.finished.connect(_on_finished)

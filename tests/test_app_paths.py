@@ -10,7 +10,7 @@ from threading import Barrier
 import pytest
 from PySide6.QtCore import QSettings
 
-from home2play import app_paths, cli, library
+from home2play import app_paths, cli, library, save_sync, steam_prefixes
 
 _DIRS = {
     "XDG_CONFIG_HOME": (".config", app_paths.config_dir),
@@ -41,6 +41,173 @@ def test_migrate_all_app_dirs_is_idempotent(tmp_path, monkeypatch, custom_xdg):
             assert app_dir() == current and current.stat().st_ino == inode
             assert legacy.is_symlink() and legacy.resolve() == current
             assert (current / "payload").read_bytes() == payload == (legacy / "payload").read_bytes()
+
+
+@pytest.mark.parametrize("empty_destination", [False, True])
+def test_startup_moves_saves_and_keeps_legacy_paths(monkeypatch, empty_destination):
+    home = Path.home()
+    legacy = home / "Games" / "saves"
+    current = home / "home2play" / "saves"
+    relative = Path("snapshots/Game/copy.zip")
+    (legacy / relative).parent.mkdir(parents=True)
+    payload = bytes(range(256))
+    (legacy / relative).write_bytes(payload)
+    inode = legacy.stat().st_ino
+    if empty_destination:
+        current.mkdir(parents=True)
+
+    for _ in range(2):
+        monkeypatch.setattr(cli, "_PATHS_INITIALIZED", False)
+        cli.initialize_paths()
+        assert legacy.is_symlink() and legacy.resolve() == current
+        assert current.stat().st_ino == inode
+        assert (current / relative).read_bytes() == (legacy / relative).read_bytes() == payload
+        assert save_sync.snapshots_dir() == current / "snapshots"
+        assert save_sync.sync_dir() == current / "sync"
+
+
+def test_saves_migration_keeps_both_populated_directories(caplog):
+    legacy, current = app_paths.save_dir_pair()
+    for directory in (legacy, current):
+        directory.mkdir(parents=True)
+        (directory / "payload").write_bytes(directory.parent.name.encode())
+
+    app_paths.migrate_saves_dir()
+
+    assert app_paths.saves_dir() == current
+    assert not legacy.is_symlink()
+    assert (legacy / "payload").read_bytes() == b"Games"
+    assert (current / "payload").read_bytes() == b"home2play"
+    assert "destination already contains data" in caplog.text
+
+
+def test_concurrent_saves_migration_keeps_an_empty_directory(caplog):
+    legacy, current = app_paths.save_dir_pair()
+    legacy.mkdir(parents=True)
+    current.mkdir(parents=True)
+    inode = legacy.stat().st_ino
+    rendezvous = Barrier(2)
+
+    def migrate_together():
+        rendezvous.wait(timeout=5)
+        app_paths.migrate_saves_dir()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = [pool.submit(migrate_together) for _ in range(2)]
+        for attempt in attempts:
+            attempt.result(timeout=10)
+
+    assert legacy.is_symlink() and legacy.resolve() == current
+    assert current.stat().st_ino == inode
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("linked_part", ["source", "source_parent", "destination", "destination_parent"])
+def test_saves_migration_leaves_symlinks_alone(tmp_path, linked_part):
+    legacy, current = app_paths.save_dir_pair()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = {
+        "source": legacy, "source_parent": legacy.parent,
+        "destination": current, "destination_parent": current.parent,
+    }[linked_part]
+    link.parent.mkdir(parents=True)
+    link.symlink_to(outside)
+    legacy.mkdir(parents=True, exist_ok=True)
+    (legacy / "payload").write_bytes(b"preserved")
+    if linked_part == "source_parent":
+        current.mkdir(parents=True)
+    settings = QSettings(str(tmp_path / "settings.conf"), QSettings.Format.IniFormat)
+    settings.setValue("save_sync/folder", "~/Games/saves/sync")
+
+    app_paths.migrate_saves_dir()
+    app_paths.migrate_save_sync_folder(settings)
+
+    assert link.readlink() == outside
+    assert (legacy / "payload").read_bytes() == b"preserved"
+    assert not (current / "payload").exists()
+    if linked_part == "source_parent":
+        assert not list(current.iterdir())
+        assert app_paths.saves_dir() == legacy
+        assert settings.value("save_sync/folder") == "~/Games/saves/sync"
+
+
+@pytest.mark.parametrize("destination_has_data", [False, True])
+def test_saves_open_permission_error_respects_existing_data(
+    tmp_path, monkeypatch, caplog, destination_has_data,
+):
+    legacy, current = app_paths.save_dir_pair()
+    legacy.mkdir(parents=True)
+    current.mkdir(parents=True)
+    (legacy / "payload").write_bytes(b"old")
+    if destination_has_data:
+        (current / "payload").write_bytes(b"new")
+    settings = QSettings(str(tmp_path / "settings.conf"), QSettings.Format.IniFormat)
+    old_sync = str(legacy / "sync")
+    settings.setValue("save_sync/folder", old_sync)
+    real_open = os.open
+
+    def denied(path, *args, **kwargs):
+        if path == legacy.parent:
+            raise PermissionError(errno.EACCES, "access denied")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", denied)
+    app_paths.migrate_saves_dir()
+    app_paths.migrate_save_sync_folder(settings)
+
+    assert not legacy.is_symlink() and (legacy / "payload").read_bytes() == b"old"
+    assert "access denied" in caplog.text
+    if destination_has_data:
+        assert app_paths.saves_dir() == current
+        assert settings.value("save_sync/folder") == str(current / "sync")
+    else:
+        assert not list(current.iterdir())
+        assert app_paths.saves_dir() == legacy
+        assert settings.value("save_sync/folder") == old_sync
+
+
+@pytest.mark.parametrize("empty_destination", [False, True])
+def test_saves_rename_failure_uses_legacy_path_for_session(tmp_path, monkeypatch, caplog, empty_destination):
+    legacy, current = app_paths.save_dir_pair()
+    legacy.mkdir(parents=True)
+    (legacy / "payload").write_bytes(b"preserved")
+    if empty_destination:
+        current.mkdir(parents=True)
+
+    def fail_rename(source, destination):
+        assert (source, destination) == (legacy, current)
+        raise OSError(errno.EXDEV, "cross-device link")
+
+    monkeypatch.setattr(os, "rename", fail_rename)
+    app_paths.migrate_saves_dir()
+
+    assert not legacy.is_symlink() and (legacy / "payload").read_bytes() == b"preserved"
+    assert current.is_dir() == empty_destination
+    assert save_sync.snapshots_dir() == legacy / "snapshots"
+    assert save_sync.sync_dir() == legacy / "sync"
+    archive, _, _ = steam_prefixes.backup_prefix_candidates_to_zip([])
+    assert archive.parent == legacy / "backups"
+    settings = QSettings(str(tmp_path / "settings.conf"), QSettings.Format.IniFormat)
+    settings.setValue("save_sync/folder", str(legacy / "sync"))
+    app_paths.migrate_save_sync_folder(settings)
+    assert settings.value("save_sync/folder") == str(legacy / "sync")
+    assert "cross-device link" in caplog.text
+
+
+@pytest.mark.parametrize("configured", ["~/Games/saves/sync", "expanded", "~/Games/saves/custom", "~custom/sync"])
+def test_migrate_only_old_folder_sync_default(tmp_path, configured):
+    legacy, current = app_paths.save_dir_pair()
+    settings = QSettings(str(tmp_path / "settings.conf"), QSettings.Format.IniFormat)
+    old_default = configured in ("~/Games/saves/sync", "expanded")
+    original = str(legacy / "sync") if configured == "expanded" else configured
+    settings.setValue("save_sync/folder", original)
+
+    app_paths.migrate_save_sync_folder(settings)
+    settings.sync()
+
+    expected = str(current / "sync") if old_default else original
+    assert QSettings(settings.fileName(), settings.format()).value("save_sync/folder") == expected
 
 
 def test_migration_leaves_existing_destination_and_legacy_symlink_untouched(monkeypatch, tmp_path, caplog):
@@ -240,6 +407,23 @@ def test_discovers_both_internal_libraries_when_they_coexist(monkeypatch):
     assert library.internal_library_root() == current.root
     assert set(library.internal_library_roots()) == {legacy.root, current.root}
     assert set(library.discover_libraries(mount_points=[])) == {legacy, current}
+
+
+def test_saves_only_directory_is_not_discovered_as_a_library(monkeypatch):
+    monkeypatch.setattr(library, "INTERNAL_ROOT", None)
+    home = Path.home()
+    old_saves, new_saves = app_paths.save_dir_pair()
+    old_saves.mkdir(parents=True)
+    app_paths.migrate_saves_dir()
+    assert new_saves.is_dir()
+    assert library.discover_libraries(mount_points=[]) == []
+    legacy = library.ensure_library(home / "DeckInstall", internal=True)
+
+    assert library.library_root_on_disk(home) == legacy.root
+    assert library.internal_library_roots() == [legacy.root]
+    assert library.read_library_file(new_saves.parent) is None
+    assert [root for root, _ in library.disk_libraries(home)] == [legacy.root]
+    assert library.discover_libraries(mount_points=[]) == [legacy]
 
 
 @pytest.mark.parametrize("previous", ["home2play-1.0.AppImage", "DeckInstall-1.0.AppImage", "other-tool", None])

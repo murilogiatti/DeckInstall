@@ -76,7 +76,7 @@ def internal_library_root() -> Path:
 
 
 def internal_library_roots() -> list[Path]:
-    """Include both internal layouts if they coexist under the user's home."""
+    """Return the install target plus any alternate layout with a Games directory."""
     active = internal_library_root()
     roots = [active]
     home = Path.home()
@@ -89,7 +89,7 @@ def internal_library_roots() -> list[Path]:
 
 
 def library_root_on_disk(mount: Path) -> Path:
-    """Choose where to install, reusing an existing library or its legacy folder."""
+    """Choose the install target, allowing a saves-only directory beside a legacy library."""
     current = mount / LIBRARY_DIRNAME
     legacy = mount / LIBRARY_DIRNAMES[1]
     if (

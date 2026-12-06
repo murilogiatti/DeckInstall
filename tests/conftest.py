@@ -24,11 +24,9 @@ from home2play import (  # noqa: E402
     play_monitor,
     runtime_manager,
     save_sources,
-    save_sync,
     scanner,
     standalone,
     steam_paths,
-    steam_prefixes,
     system_changes,
     ui_cards,
     ui_hardware,
@@ -86,11 +84,8 @@ def _isolated_libraries(tmp_path_factory: pytest.TempPathFactory, monkeypatch: p
     monkeypatch.setattr(save_sources, "default_home", lambda: base / "home")
     # Never read or write the real saved Steam edit queue.
     monkeypatch.setattr(vdf_queue, "default_queue_file", lambda: base / "data" / "vdf_queue.json")
-    monkeypatch.setattr(save_sync, "DEFAULT_SNAPSHOTS_DIR", base / "home" / "Games" / "saves" / "snapshots")
-    monkeypatch.setattr(save_sync, "DEFAULT_SYNC_DIR", base / "home" / "Games" / "saves" / "sync")
-    monkeypatch.setattr(steam_prefixes, "DEFAULT_SAVES_DIR", base / "home" / "Games" / "saves")
     monkeypatch.setattr(external_actions, "_PRESETS_FALLBACK_FILE", base / "data" / "launch_presets.json")
-    # Cleanup scans default to Path.home() (~/Games/saves/backups etc.): use the empty test home.
+    # Cleanup scans default to Path.home() (~/home2play/saves/backups etc.): use the empty test home.
     monkeypatch.setenv("HOME", str(base / "home"))
     runtime_dir = base / "runtime-session"
     runtime_dir.mkdir(mode=0o700)

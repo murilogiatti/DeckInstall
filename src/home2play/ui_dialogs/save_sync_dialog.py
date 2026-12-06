@@ -34,11 +34,11 @@ from PySide6.QtWidgets import (
 
 from .. import __app_name__, save_sources
 from .. import ludusavi as lds
+from ..app_paths import saves_dir
 from ..i18n import tr
 from ..play_monitor import running_game_prefixes
 from ..save_sources import is_nexus_running, nexus_save_sources, saves_size, steam_save_sources
 from ..save_sync import (
-    DEFAULT_SYNC_DIR,
     SNAPSHOT_KEEP_DEFAULT,
     ExtraDirs,
     SaveArchiveEntry,
@@ -65,10 +65,10 @@ from ..save_sync import (
     snapshot_dir_for,
     snapshot_display_name,
     snapshot_steamcloud_appid,
+    sync_dir,
 )
 from ..standalone import StandaloneGame, game_log_dir
 from ..steam_paths import SteamPaths, invalidate_process_cache, is_steam_running
-from ..steam_prefixes import DEFAULT_SAVES_DIR
 from ..steam_vdf import shutdown_steam
 from ..ui_cards import (
     _dialog_parent,
@@ -468,7 +468,7 @@ def build_saves_page(win: MainWindow) -> QWidget:
     keep_row.addStretch()
     auto_layout.addLayout(keep_row)
     win.spin_save_keep = spin_keep
-    folder_label = QLabel(tr("saves.default_folder", path=DEFAULT_SAVES_DIR))
+    folder_label = QLabel(tr("saves.default_folder", path=saves_dir()))
     folder_label.setObjectName("MutedText")
     folder_label.setWordWrap(True)
     auto_layout.addWidget(folder_label)
@@ -596,8 +596,9 @@ def _start_sources_scan(win: MainWindow) -> None:
         return
     paths = win.paths
     base = collect_save_targets(win)
-    configured_sync = str(win.settings.value("save_sync/folder", str(DEFAULT_SYNC_DIR)) or DEFAULT_SYNC_DIR)
-    sync_roots = [DEFAULT_SAVES_DIR / "lan_sync_replica", Path(configured_sync).expanduser()]
+    default_sync = str(sync_dir())
+    configured_sync = str(win.settings.value("save_sync/folder", default_sync) or default_sync)
+    sync_roots = [saves_dir() / "lan_sync_replica", Path(configured_sync).expanduser()]
 
     def _job() -> object:
         from .. import save_sync_repo as repo
@@ -1365,11 +1366,10 @@ def open_save_sync_dialog(
     else:
         # On-disk name shared with earlier releases.
         legacy_default = Path.home() / "Sync" / "DeckInstallSaves"
-        configured_dir = str(
-            win.settings.value("save_sync/folder", str(DEFAULT_SYNC_DIR)) or DEFAULT_SYNC_DIR
-        )
+        default_sync = str(sync_dir())
+        configured_dir = str(win.settings.value("save_sync/folder", default_sync) or default_sync)
         if configured_dir == str(legacy_default) and not legacy_default.exists():
-            configured_dir = str(DEFAULT_SYNC_DIR)
+            configured_dir = default_sync
             win.settings.setValue("save_sync/folder", configured_dir)
         saved_dir = configured_dir
     sync_dir_edit = QLineEdit(saved_dir)
@@ -1452,7 +1452,7 @@ def open_save_sync_dialog(
         ]
 
     def _current_sync_root() -> Path:
-        raw = sync_dir_edit.text().strip() or str(DEFAULT_SYNC_DIR)
+        raw = sync_dir_edit.text().strip() or str(sync_dir())
         if folder_override is None:
             win.settings.setValue("save_sync/folder", raw)
         return Path(raw).expanduser()

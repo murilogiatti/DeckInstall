@@ -375,7 +375,7 @@ def test_backup_sync_page_lists_games_and_snapshots_now(tmp_path: Path) -> None:
         mock.patch.object(
             ssd, "list_save_archives", lambda: save_sync.list_save_archives(tmp_path / "x", tmp_path / "legacy")
         ),
-        mock.patch.object(save_sync, "DEFAULT_SNAPSHOTS_DIR", tmp_path / "x" / "snapshots"),
+        mock.patch.object(save_sync, "snapshots_dir", return_value=tmp_path / "x" / "snapshots"),
     ):
         win = ui.MainWindow(app)
         try:

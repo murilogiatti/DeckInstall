@@ -188,7 +188,7 @@ def test_imported_backup_requires_every_save_and_rechecks_before_removal(tmp_pat
     live.parent.mkdir(parents=True)
     live.write_bytes(b"first")
     key = f"standalone-{game.game_dir.name}"
-    archive = steam_prefixes.DEFAULT_SAVES_DIR / "backups" / "saves-20260101-000000.zip"
+    archive = steam_prefixes.saves_dir() / "backups" / "saves-20260101-000000.zip"
     archive.parent.mkdir(parents=True)
     with ZipFile(archive, "w") as zf:  # the layout DeckInstall 0.46 and older wrote
         zf.writestr(f"{key}/users/steamuser/Documents/save", b"first")

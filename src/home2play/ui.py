@@ -57,7 +57,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __app_name__, __version__, scanner, vdf_queue
-from .app_paths import open_settings
+from .app_paths import migrate_save_sync_folder, open_settings
 from .app_updater import relaunch_appimage
 from .cleanup import CleanupCandidate
 from .fsutil import folder_keys
@@ -1609,6 +1609,7 @@ def main() -> int:
     from .ui_scale import SCALE_KEY, clear_scale_env, resolve_scale, set_scale_env
 
     settings = open_settings(QSettings)
+    migrate_save_sync_folder(settings)
     scale_choice = str(settings.value(SCALE_KEY, "auto") or "auto")
     scale_set = set_scale_env(resolve_scale(scale_choice, gaming_mode=is_gamescope_session(), env=os.environ))
     app = QApplication(sys.argv)

@@ -847,7 +847,7 @@ def _verified_import_duplicates(snap_dir: Path) -> list[Path]:
 
 def find_import_duplicates(dest_root: Path | None = None) -> list[Path]:
     """Verify duplicate Ludusavi imports, keeping the most recent copy and cloud app identity."""
-    root = dest_root or save_sync.DEFAULT_SNAPSHOTS_DIR
+    root = dest_root or save_sync.snapshots_dir()
     try:
         if root.absolute() != root.resolve():
             return []

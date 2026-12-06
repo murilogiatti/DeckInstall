@@ -16,6 +16,7 @@ from .app_paths import (
     data_dir,
     migrate_command_link,
     migrate_legacy_dirs,
+    migrate_saves_dir,
     refresh_legacy_desktop_entries,
 )
 
@@ -52,6 +53,7 @@ def initialize_paths() -> None:
     global _PATHS_INITIALIZED
     if not _PATHS_INITIALIZED:
         migrate_legacy_dirs()
+        migrate_saves_dir()
         appimage = None
         if os.environ.get("APPIMAGE"):
             from .app_updater import get_running_appimage

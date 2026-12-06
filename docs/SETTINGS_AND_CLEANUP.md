@@ -78,4 +78,4 @@ At the bottom of **Settings**, open **Remove home2play from this PC** and choose
 
 For NTSync activation through home2play, the undo command removes the boot configuration and the udev rule. The module stays loaded until you reboot.
 
-This leaves your games, prefixes and saves on disk. When the dialog finishes, you can delete the AppImage yourself.
+This leaves your games, prefixes and saves on disk. Removing app data also removes the compatibility link from `~/Games/saves` to `~/home2play/saves`, when present. When the dialog finishes, you can delete the AppImage yourself.

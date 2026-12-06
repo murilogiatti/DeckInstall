@@ -14,6 +14,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .app_paths import save_dir_pair
 from .fsutil import read_mountinfo as _read_mountinfo
 from .fsutil import unescape_mount
 from .gameinfo import detect_game_tech, is_unreal_binary_name
@@ -650,6 +651,7 @@ def find_home_game_dirs(
     """
     found: list[Path] = []
     queue: deque[tuple[Path, int]] = deque([(home, 0)])
+    save_roots = save_dir_pair(home)
     visited = 0
     while queue and visited < max_dirs:
         if should_stop is not None and should_stop():
@@ -684,6 +686,8 @@ def find_home_game_dirs(
             continue
         subdirs.sort(key=lambda p: p.name)
         for sub in subdirs:
+            if sub in save_roots:
+                continue
             if should_stop is not None and should_stop():
                 return []
             if deadline is not None and time.monotonic() >= deadline:
@@ -831,9 +835,13 @@ def scan_all_games(
         home_res = home.resolve()
     except OSError:
         home_res = home
+    save_roots = {Path(os.path.realpath(path)) for path in save_dir_pair(home_res)}
     scan_roots = roots if roots is not None else default_scan_folders()
     containers = {Path(os.path.realpath(root)) for root in scan_roots}
     max_workers = min(8, os.cpu_count() or 4)
+
+    def _in_save_storage(path: Path) -> bool:
+        return any(path.is_relative_to(save_root) for save_root in save_roots)
 
     def _scan_one(child: Path, root_deadline: float) -> DetectedGame | None:
         if time.monotonic() >= root_deadline:
@@ -861,6 +869,8 @@ def scan_all_games(
             resolved_root = root.resolve()
         except (OSError, RuntimeError):
             continue
+        if _in_save_storage(resolved_root):
+            continue
         if resolved_root == home_res:
             for child in find_home_game_dirs(
                 root,
@@ -872,7 +882,7 @@ def scan_all_games(
                     resolved = child.resolve()
                 except OSError:
                     continue
-                if resolved not in seen:
+                if resolved not in seen and not _in_save_storage(resolved):
                     seen.add(resolved)
                     root_candidates.append(child)
             if time.monotonic() >= root_deadline:
@@ -933,7 +943,7 @@ def scan_all_games(
                     resolved = child.resolve()
                 except OSError:
                     continue
-                if resolved in seen or resolved in containers:
+                if resolved in seen or resolved in containers or _in_save_storage(resolved):
                     continue
                 seen.add(resolved)
                 root_candidates.append(child)

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .app_paths import cache_dir as app_cache_dir
-from .app_paths import data_dir
+from .app_paths import data_dir, saves_dir
 from .fsutil import desktop_exec_tokens, file_sha256, fsync_directory, remove_path_or_tree
 from .i18n import tr
 from .library import LIBRARY_DIRNAMES
@@ -836,12 +836,12 @@ def _find_old_compat_tools(ctx: _ScanContext) -> Iterator[_Found]:
 def _find_imported_save_backups(ctx: _ScanContext) -> Iterator[_Found]:
     """Find backup zips whose mapped restore destinations still hold all their contents."""
     from .save_sync import list_save_archives
-    from .steam_prefixes import DEFAULT_SAVES_DIR, save_backup_matches_installed_games
+    from .steam_prefixes import save_backup_matches_installed_games
 
     if not ctx.shortcuts_readable:
         return
     archives = list_save_archives(
-        saves_dir=ctx.home / "Games" / "saves" if ctx._custom_home else DEFAULT_SAVES_DIR,
+        saves_dir=saves_dir(ctx.home) if ctx._custom_home else None,
         home_dir=ctx.home,
     )
     for archive in archives:
@@ -856,7 +856,7 @@ def _find_imported_save_backups(ctx: _ScanContext) -> Iterator[_Found]:
 def _find_duplicate_save_snapshots(ctx: _ScanContext) -> Iterator[_Found]:
     from .ludusavi import find_import_duplicates
 
-    root = ctx.home / "Games" / "saves" / "snapshots" if ctx._custom_home else None
+    root = saves_dir(ctx.home) / "snapshots" if ctx._custom_home else None
     for archive in find_import_duplicates(root):
         try:
             yield _plain("Duplicate Save Snapshot", archive.name, archive, archive.stat().st_size), None

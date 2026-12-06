@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import vdf
 
+from .app_paths import saves_dir
 from .fsutil import atomic_write_text, file_identity, file_sha256, needs_zip64, open_regular_fd
 from .game_root import infer_game_root_from_exe
 from .manifest import read_manifest_fields
@@ -30,7 +31,6 @@ if TYPE_CHECKING:
     from .cleanup import CleanupCandidate
 
 
-DEFAULT_SAVES_DIR = Path.home() / "Games" / "saves"
 # Newest save snapshots kept per game and full saves-*.zip backups kept by cleanup.
 SNAPSHOT_KEEP_DEFAULT = 3
 
@@ -839,7 +839,7 @@ def backup_prefix_candidates_to_zip(
     dest_root: Path | None = None,
 ) -> tuple[Path, int, int]:
     """Create a ZIP backup of saves found inside the given cleanup prefix candidates."""
-    root = dest_root or (DEFAULT_SAVES_DIR / "backups")
+    root = dest_root or (saves_dir() / "backups")
     root.mkdir(parents=True, exist_ok=True)
     zip_path = _reserve_unique_backup_zip(root, "prefix-cleanup-backup")
     manifest: dict[str, str] = {}
