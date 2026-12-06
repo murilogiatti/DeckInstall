@@ -1068,7 +1068,7 @@
   "hw.no_gpu": "No GPU detected.",
   "hw.session": "Session: {name}",
   "hw.session_gamescope": "gamescope (Gaming Mode)",
-  "hw.note_hybrid": "Two GPUs: games run on {primary} unless sent to {dedicated} (Configure > Graphics card).",
+  "hw.note_hybrid": "Two GPUs: DirectX games run on {dedicated} on their own, because DXVK and VKD3D-Proton pick the dedicated card. There is nothing to set.",
   "hw.note_nouveau": "The NVIDIA card uses the free nouveau/NVK driver: games run slower and DLSS/NVAPI do not exist. Install NVIDIA's driver for games.",
   "hw.note_intel_mesa": "Mesa {version}: Mesa 26.1 or newer makes DirectX 12 games faster on Intel GPUs. Update the system when you can.",
   "rec.loading": "Looking…",

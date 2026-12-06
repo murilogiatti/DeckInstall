@@ -1068,7 +1068,7 @@
   "hw.no_gpu": "Nenhuma placa de vídeo detectada.",
   "hw.session": "Sessão: {name}",
   "hw.session_gamescope": "gamescope (Modo Jogo)",
-  "hw.note_hybrid": "Duas placas: os jogos rodam na {primary}, a não ser que sejam mandados para a {dedicated} (Configurar > Placa de vídeo).",
+  "hw.note_hybrid": "Duas placas: os jogos DirectX rodam sozinhos na {dedicated}, porque o DXVK e o VKD3D-Proton escolhem a placa dedicada. Não há nada a configurar.",
   "hw.note_nouveau": "A placa NVIDIA usa o driver livre nouveau/NVK: os jogos ficam mais lentos e DLSS/NVAPI não existem. Instale o driver da NVIDIA para jogar.",
   "hw.note_intel_mesa": "Mesa {version}: o Mesa 26.1 ou mais novo deixa os jogos DirectX 12 mais rápidos nas placas Intel. Atualize o sistema quando puder.",
   "rec.loading": "Procurando…",
