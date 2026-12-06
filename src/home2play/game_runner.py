@@ -176,8 +176,8 @@ def build_run_plan(
         f"{part.partition('=')[0]}={marker}" if _is_env_assignment(part) else shlex.quote(part) for part in cmd
     ]
     shown = " ".join([*masked_env, *shown_cmd])
-    # "== DeckInstall:" is the run-log line format earlier versions wrote and save_sync reads back.
-    header_lines = [f"== DeckInstall: command: {shown}"]
+    # Run-log lines start with "== home2play:" (earlier versions wrote "== home2play:"); save_sync reads them back.
+    header_lines = [f"== home2play: command: {shown}"]
 
     header_keys = seen_keys | {
         "STEAM_COMPAT_LIBRARY_PATHS",
@@ -273,7 +273,7 @@ class _LogSink:
                     return
             if len(data) > remaining:
                 self._truncated = True
-                note = f"\n== DeckInstall: log truncated at {self._max_bytes // (1024 * 1024)} MiB\n".encode(
+                note = f"\n== home2play: log truncated at {self._max_bytes // (1024 * 1024)} MiB\n".encode(
                     "utf-8", errors="replace",
                 )
                 try:
@@ -364,7 +364,7 @@ def _spawn_and_drain(
             umask=0o077,  # what the game writes (saves, logs, caches) stays private, as launch.sh did
         )
     except OSError as exc:
-        msg = f"== DeckInstall: failed to start {cmd[0]}: {exc}"
+        msg = f"== home2play: failed to start {cmd[0]}: {exc}"
         sink.write_line(msg)
         print(msg, file=sys.stderr)
         return 126 if isinstance(exc, PermissionError) else 127  # what bash returned
@@ -456,7 +456,7 @@ def _run_with_inhibit(
 
         if started.exists():
             notice = (
-                "== DeckInstall: could not keep the PC awake while the game runs"
+                "== home2play: could not keep the PC awake while the game runs"
                 " (systemd-inhibit refused, see above); starting the game without it"
             )
             sink.write_line(notice)
@@ -478,7 +478,7 @@ def run_game(uid: str, extra_args: Sequence[str] = ()) -> int:
     log_fh = _prepare_run_log(log_dir)
     sink = _LogSink(log_fh, _sa.LOG_MAX_BYTES)
     try:
-        sink.write_line(f"== DeckInstall: starting {safe_title} at {_now_iso()}")
+        sink.write_line(f"== home2play: starting {safe_title} at {_now_iso()}")
         cmd, child_env, header_lines = build_run_plan(game, extra_args, log_dir=log_dir)
         for line in header_lines:
             sink.write_line(line)
@@ -486,7 +486,7 @@ def run_game(uid: str, extra_args: Sequence[str] = ()) -> int:
         cwd = game.exe_path.parent
         child_env["PWD"] = str(cwd)
         if not cwd.is_dir():
-            msg = f"== DeckInstall: game directory not found: {cwd}"
+            msg = f"== home2play: game directory not found: {cwd}"
             sink.write_line(msg)
             print(msg, file=sys.stderr)
             rc = 1  # what `cd` failing under set -e returned
@@ -498,12 +498,12 @@ def run_game(uid: str, extra_args: Sequence[str] = ()) -> int:
                 env=child_env,
                 sink=sink,
             )
-        sink.write_line(f"== DeckInstall: exit code {rc} at {_now_iso()}", force=True)
+        sink.write_line(f"== home2play: exit code {rc} at {_now_iso()}", force=True)
         return rc
     except Exception as exc:
         logging.exception("Unexpected error running game %s", uid)
-        sink.write_line(f"== DeckInstall: error: {exc}", force=True)
-        sink.write_line(f"== DeckInstall: exit code 1 at {_now_iso()}", force=True)
+        sink.write_line(f"== home2play: error: {exc}", force=True)
+        sink.write_line(f"== home2play: exit code 1 at {_now_iso()}", force=True)
         print(f"home2play: failed to run {uid}: {exc}", file=sys.stderr)
         return 1
     finally:

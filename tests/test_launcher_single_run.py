@@ -202,8 +202,8 @@ def test_run_log_is_capped_without_blocking_the_game(tmp_path: Path, monkeypatch
     size = standalone.game_run_logs(game)[0].stat().st_size
     assert size < 64 * 1024 + 4096
     assert "log truncated" in log
-    assert log.rstrip().splitlines()[-1].startswith("== DeckInstall: exit code 5")
-    assert "x== DeckInstall" not in log  # the game's last line had no newline
+    assert log.rstrip().splitlines()[-1].startswith("== home2play: exit code 5")
+    assert "x== home2play" not in log  # the game's last line had no newline
 
 
 def test_uninstall_also_removes_the_kept_previous_launcher(tmp_path: Path) -> None:

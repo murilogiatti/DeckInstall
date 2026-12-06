@@ -196,17 +196,20 @@ def test_saves_rename_failure_uses_legacy_path_for_session(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("configured", ["~/Games/saves/sync", "expanded", "~/Games/saves/custom", "~custom/sync"])
-def test_migrate_only_old_folder_sync_default(tmp_path, configured):
+def test_migrate_folder_sync_inside_the_old_saves_folder(tmp_path, configured):
     legacy, current = app_paths.save_dir_pair()
     settings = QSettings(str(tmp_path / "settings.conf"), QSettings.Format.IniFormat)
-    old_default = configured in ("~/Games/saves/sync", "expanded")
     original = str(legacy / "sync") if configured == "expanded" else configured
     settings.setValue("save_sync/folder", original)
 
     app_paths.migrate_save_sync_folder(settings)
     settings.sync()
 
-    expected = str(current / "sync") if old_default else original
+    expected = {
+        "~/Games/saves/sync": str(current / "sync"),
+        "expanded": str(current / "sync"),
+        "~/Games/saves/custom": str(current / "custom"),
+    }.get(configured, original)  # "~custom/sync" is another user's home: left alone
     assert QSettings(settings.fileName(), settings.format()).value("save_sync/folder") == expected
 
 
@@ -771,3 +774,29 @@ def test_own_desktop_entry_id_follows_the_menu_entry_that_starts_this_appimage(t
     )
     app_paths.refresh_legacy_desktop_entries(appimage)
     assert app_paths.own_desktop_entry_id() == "deckinstall"
+
+
+@pytest.mark.parametrize("configured", ["{legacy}/lan_sync_replica", "~/Games/saves/lan_sync_replica", "{legacy}"])
+def test_sync_folder_anywhere_inside_the_old_saves_folder_follows_the_saves(tmp_path, configured):
+    legacy, current = app_paths.save_dir_pair()
+    (legacy / "lan_sync_replica").mkdir(parents=True)
+    settings = QSettings(str(tmp_path / "settings.conf"), QSettings.Format.IniFormat)
+    settings.setValue("save_sync/folder", configured.format(legacy=legacy))
+
+    app_paths.migrate_saves_dir()
+    app_paths.migrate_save_sync_folder(settings)
+
+    expected = current if configured == "{legacy}" else current / "lan_sync_replica"
+    assert settings.value("save_sync/folder") == str(expected)
+    assert expected.is_dir()
+
+
+def test_sync_folder_outside_the_old_saves_folder_is_left_alone(tmp_path):
+    legacy, _current = app_paths.save_dir_pair()
+    legacy.mkdir(parents=True)
+    settings = QSettings(str(tmp_path / "settings.conf"), QSettings.Format.IniFormat)
+    other = str(tmp_path / "Syncthing" / "saves")
+    settings.setValue("save_sync/folder", other)
+    app_paths.migrate_saves_dir()
+    app_paths.migrate_save_sync_folder(settings)
+    assert settings.value("save_sync/folder") == other

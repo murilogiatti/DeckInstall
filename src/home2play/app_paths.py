@@ -258,17 +258,23 @@ def migrate_saves_dir() -> None:
 
 
 def migrate_save_sync_folder(settings: QSettings) -> None:
-    """Update the old folder-sync default once the new saves path is active."""
+    """Point a sync folder inside the old saves folder (~/Games/saves/...) at the new one.
+
+    Any folder under it moved with the saves, so the same subfolder is used under ~/home2play/saves.
+    """
     home = Path.home()
     legacy, current = save_dir_pair(home)
-    old_sync = legacy / "sync"
     configured = settings.value("save_sync/folder", "")
-    if (
-        isinstance(configured, str)
-        and Path(configured) in (old_sync, Path("~") / old_sync.relative_to(home))
-        and saves_dir(home) == current
-    ):
-        settings.setValue("save_sync/folder", str(current / "sync"))
+    if not isinstance(configured, str) or not configured.strip() or saves_dir(home) != current:
+        return
+    path = Path(configured.strip())
+    if path.parts[:1] == ("~",):
+        path = home.joinpath(*path.parts[1:])
+    try:
+        rel = path.relative_to(legacy)
+    except ValueError:
+        return
+    settings.setValue("save_sync/folder", str(current / rel))
 
 
 def env(name: str, environ: Mapping[str, str] | None = None) -> str:

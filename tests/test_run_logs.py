@@ -42,7 +42,7 @@ def test_windows_runs_are_logged_rotated_and_recorded(tmp_path: Path) -> None:
     logs = standalone.game_run_logs(game)
     assert [p.name for p in logs] == ["run.log", "run.1.log", "run.2.log", "run.3.log", "run.4.log"]
     text = logs[0].read_text(encoding="utf-8")
-    assert "== DeckInstall: starting Windows Game" in text
+    assert "== home2play: starting Windows Game" in text
     assert "oops" in text and "exit code 3" in text
 
     data = json.loads((game.game_dir / MANIFEST_V2).read_text(encoding="utf-8"))
@@ -59,7 +59,7 @@ def test_windows_launcher_logs_and_keeps_args(tmp_path: Path) -> None:
         cmd, env, header = game_runner.build_run_plan(updated, log_dir=standalone.game_log_dir(updated))
         assert Path(cmd[0]).name == "umu-run"
         assert "-dx11" in cmd
-        assert any(line.startswith("== DeckInstall: command: ") and "-dx11" in line for line in header)
+        assert any(line.startswith("== home2play: command: ") and "-dx11" in line for line in header)
         assert "STEAM_COMPAT_LIBRARY_PATHS" in env
         assert env["PROTON_LOG_DIR"] == str(standalone.game_log_dir(updated))
         assert env["PROTON_LOCAL_SHADER_CACHE"] == "1"  # on by default
@@ -225,7 +225,7 @@ echo 'game received launch options'
     log = standalone.game_log_dir(game) / "run.log"
     assert stat.S_IMODE(log.stat().st_mode) == 0o600
     text = log.read_text()
-    command = next(line for line in text.splitlines() if line.startswith("== DeckInstall: command: "))
+    command = next(line for line in text.splitlines() if line.startswith("== home2play: command: "))
     for key in ["MY_TOKEN", "PROTON_LOCAL_SHADER_CACHE", "WINEDLLOVERRIDES"]:
         assignment = f"{key}={tr('launcher.env_defined')}"
         assert assignment in command

@@ -1103,7 +1103,7 @@
   "opt.mangohud_hint": "Mostra FPS, tempo de quadro e uso de CPU, GPU e memória no painel do MangoHud. MANGOHUD=1",
   "presets.short_local_shader_cache_off": "Cache de shaders desligado",
   "opt.local_shader_cache": "Cache de shaders deste jogo",
-  "opt.local_shader_cache_hint": "Guarda os shaders compilados na pasta do jogo para reduzir engasgos nas próximas vezes, especialmente fora da Steam. Vem ativado por padrão. Desativar define PROTON_LOCAL_SHADER_CACHE=0.",
+  "opt.local_shader_cache_hint": "Guarda os shaders compilados num cache só deste jogo (no prefixo dele), para reduzir engasgos nas próximas vezes. Vale para jogos abertos pelo home2play; pela Steam, ela usa o próprio cache. Vem ativado por padrão. Desativar define PROTON_LOCAL_SHADER_CACHE=0.",
   "opt.disable_nvapi": "Desligar recursos NVIDIA (NVAPI)",
   "opt.disable_nvapi_hint": "Esconde do jogo a biblioteca NVIDIA que liga DLSS e Reflex. Use se o jogo travar ou fechar ao abrir numa placa NVIDIA. PROTON_DISABLE_NVAPI=1",
   "opt.hide_nvidia_gpu": "Mostrar a placa NVIDIA como AMD",

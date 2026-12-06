@@ -48,8 +48,8 @@ def sync_dir() -> Path:
 # SNAPSHOT_KEEP_DEFAULT (steam_prefixes): snapshots kept per game unless the Backup/Sync screen changes it.
 # Per-game sidecar in snapshots/<slug>/: {"digest": last content hash, "zip": its file, "played": run.log mtime}.
 _SNAPSHOT_INDEX = ".index.json"
-# Run-log line format shared with earlier versions and read back here; game_runner writes it.
-_RUN_EXIT_MARKER = b"== DeckInstall: exit code"
+# Run-log line game_runner writes when a game ends ("== DeckInstall:" in logs of earlier versions).
+_RUN_EXIT_MARKERS = (b"== home2play: exit code", b"== DeckInstall: exit code")
 
 _META_MAX_BYTES = 1024 * 1024
 _PREFIX_STATE_MAX_BYTES = 256 * 1024 * 1024
@@ -873,7 +873,8 @@ def _run_finished(run_log: Path) -> bool:
         with run_log.open("rb") as fh:
             size = fh.seek(0, os.SEEK_END)
             fh.seek(max(0, size - 4096))
-            return _RUN_EXIT_MARKER in fh.read()
+            tail = fh.read()
+            return any(marker in tail for marker in _RUN_EXIT_MARKERS)
     except OSError:
         return False
 

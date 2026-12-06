@@ -814,3 +814,12 @@ def test_dialog_ludusavi_setting_dir_and_export_overwrite_confirmation(tmp_path:
             win.close()
             win.deleteLater()
             app.processEvents()
+
+
+@pytest.mark.parametrize("app", ["home2play", "DeckInstall"])  # this version's run logs and earlier ones
+def test_snapshot_after_play_reads_the_exit_line_of_both_log_formats(tmp_path: Path, app: str) -> None:
+    prefix, _save = _prefix(tmp_path)
+    log = tmp_path / "logs" / "run.log"
+    log.parent.mkdir()
+    log.write_text(f"== {app}: starting My Game\n== {app}: exit code 0 at now\n")
+    assert save_sync.snapshot_after_play(prefix, "My Game", log, dest_root=tmp_path / "snaps") is not None
