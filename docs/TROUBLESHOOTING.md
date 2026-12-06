@@ -63,8 +63,8 @@ Run `--doctor` and look at the `sandbox / userns` check. If home2play detects th
 ## LAN or Tailscale Save Sync cannot connect
 
 1. Keep **Sync saves on local network** open on both devices and check that both are running the same home2play version.
-2. For a first connection, enable pairing mode on the receiving device and enter one of its displayed addresses on the other. Use the Tailscale address when connecting over Tailscale. Pairing mode closes after two minutes. If the six digits differ, cancel on both screens and try again.
-3. If the connection times out, check that the receiving device’s firewall allows the connecting device to reach the displayed TCP port (default `47842`). On guest Wi-Fi, the network may block connections between devices.
+2. For a first connection, enable pairing mode on the receiving device and select it under **Devices in pairing mode** on the other. If it does not appear, enter one of its displayed addresses. Use the Tailscale address when connecting over Tailscale. Pairing mode closes after two minutes. If the six digits differ, cancel on both screens and try again.
+3. For automatic discovery, allow incoming UDP port `47842` on the device in pairing mode. For pairing and sync, allow the displayed TCP port (default `47842`). Guest Wi-Fi may block broadcasts or connections between devices.
 4. If the receiving device’s IP changed, select it under **Saved devices** and click **Edit address**. If its certificate changed after a reinstall, use **Forget device** on both devices and pair again.
 
 If you connect successfully but see no saves, check that the device with the saves published them to its LAN replica and that the review window points to the replica. See [Direct LAN or Tailscale sync](SAVE_SYNC.md#option-a-direct-lan-or-tailscale-sync-step-by-step).

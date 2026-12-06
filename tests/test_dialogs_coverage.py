@@ -52,6 +52,9 @@ from tests import dialog_hosts
 @pytest.fixture
 def window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[ui.MainWindow]:
     app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(lan_sync_dialog, "discover_peers", lambda **_: [])
+    monkeypatch.setattr(lan_sync_dialog, "list_network_interfaces", lambda: [])
+    monkeypatch.setattr(lan_sync_dialog, "get_local_ips", lambda: [])
     settings = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
     settings.setValue("language", "en")
     monkeypatch.setattr(ui, "QSettings", lambda *_: settings)
@@ -314,14 +317,15 @@ def test_lan_pair_mode_toggle_and_source_ip(
         server, "activity", lan_sync.LanSyncActivity(pairing_open=True),
     )
     monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
-    monkeypatch.setattr(lan_sync_dialog, "get_local_ips", lambda: ["192.0.2.5"])
+    monkeypatch.setattr(lan_sync_dialog, "list_network_interfaces", lambda: [
+        lan_sync.NetworkInterface("test", "192.0.2.5", 24, "192.0.2.255", False),
+    ])
     monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: {})
 
     def enable(dialog: QDialog) -> bool:
         button = _button(dialog, "lan_sync.btn_pair_mode")
-        if not button.isEnabled():
+        if not button.isEnabled() or not any(label.text() == "192.0.2.5:1234" for label in dialog.findChildren(QLabel)):
             return False
-        assert any(label.text() == "192.0.2.5:1234" for label in dialog.findChildren(QLabel))
         server.open_pairing.assert_not_called()
         button.click()
         assert _button(dialog, "lan_sync.btn_close_pair_mode").isEnabled()
@@ -362,6 +366,169 @@ def test_lan_pair_mode_toggle_and_source_ip(
     server.open_pairing.assert_called_once_with()
 
 
+@pytest.mark.parametrize("activation", ["button", "double-click", "keyboard"])
+def test_lan_discovery_selects_pairing_address(
+    window: ui.MainWindow, monkeypatch: pytest.MonkeyPatch, activation: str,
+) -> None:
+    monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _: [])
+    monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", lambda *_: (0, ()))
+    server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
+    monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
+    monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: {})
+    gui_thread = current_thread()
+    release = Event()
+
+    def discover(**_kwargs: object) -> list[lan_sync.DiscoveredPeer]:
+        assert current_thread() is not gui_thread
+        assert release.wait(5)
+        return [lan_sync.DiscoveredPeer("Deck", "d" * 32, "192.168.1.5", 5555)]
+
+    monkeypatch.setattr(lan_sync_dialog, "discover_peers", discover)
+    pair = Mock(return_value="d" * 32)
+    monkeypatch.setattr(lan_sync_dialog, "pair_with_peer", pair)
+
+    def show_hint(dialog: QDialog) -> bool:
+        assert any(
+            label.isVisible() and label.text() == tr("lan_sync.discovered_empty")
+            for label in dialog.findChildren(QLabel)
+        )
+        release.set()
+        return True
+
+    def select(dialog: QDialog) -> bool:
+        peers = dialog.findChild(QListWidget, "lan_discovered_peers")
+        button = _button(dialog, "lan_sync.btn_pair")
+        if not peers.isVisible() or not button.isEnabled():
+            return False
+        assert peers.item(0).text() == "Deck  (192.168.1.5:5555)"
+        pos = peers.visualItemRect(peers.item(0)).center()
+        QTest.mouseClick(peers.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        assert dialog.findChild(QLineEdit, "lan_address").text() == "192.168.1.5:5555"
+        pair.assert_not_called()
+        if activation == "double-click":
+            QTest.mouseDClick(peers.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        elif activation == "keyboard":
+            QTest.keyClick(peers, Qt.Key.Key_Return)
+        else:
+            button.click()
+        return True
+
+    def finish(dialog: QDialog) -> bool:
+        if not any(label.text() == tr("lan_sync.pair_saved") for label in dialog.findChildren(QLabel)):
+            return False
+        return _escape(dialog)
+
+    _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [show_hint, select, finish])
+    pair.assert_called_once_with("192.168.1.5:5555", ANY, local_port=1234)
+
+
+@pytest.mark.parametrize("interface_result", ["connected", "empty", "error"])
+def test_lan_local_addresses_visible_before_discovery_and_after_failure(
+    window: ui.MainWindow, monkeypatch: pytest.MonkeyPatch, interface_result: str,
+) -> None:
+    monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _: [])
+    monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", lambda *_: (0, ()))
+    monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: {})
+    server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
+    monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
+    gui_thread = current_thread()
+    searching, release = Event(), Event()
+    host = "192.168.2.2"
+
+    def interfaces() -> list[lan_sync.NetworkInterface]:
+        assert current_thread() is not gui_thread
+        if interface_result == "error":
+            raise OSError("Interface lookup failed")
+        if interface_result == "empty":
+            return []
+        return [lan_sync.NetworkInterface("radio", host, 24, None, False)]
+
+    def fallback() -> list[str]:
+        assert current_thread() is not gui_thread
+        return [host]
+
+    def search(**_kwargs: object) -> list[lan_sync.DiscoveredPeer]:
+        searching.set()
+        assert release.wait(4)
+        raise OSError("Discovery failed")
+
+    monkeypatch.setattr(lan_sync_dialog, "list_network_interfaces", interfaces)
+    fallback_spy = Mock(side_effect=fallback)
+    monkeypatch.setattr(lan_sync_dialog, "get_local_ips", fallback_spy)
+    monkeypatch.setattr(lan_sync_dialog, "discover_peers", search)
+
+    def has_address(dialog: QDialog) -> bool:
+        return any(label.isVisible() and label.text() == f"{host}:1234" for label in dialog.findChildren(QLabel))
+
+    def during_search(dialog: QDialog) -> bool:
+        if not searching.is_set() or not has_address(dialog):
+            return False
+        release.set()
+        return True
+
+    def after_failure(dialog: QDialog) -> bool:
+        if window._active_workers:
+            return False
+        assert has_address(dialog)
+        return _escape(dialog)
+
+    try:
+        _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [during_search, after_failure])
+    finally:
+        release.set()
+    assert fallback_spy.call_count == int(interface_result != "connected")
+
+
+def test_lan_discovery_refresh_preserves_manual_address_and_selection(
+    window: ui.MainWindow, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _: [])
+    monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", lambda *_: (0, ()))
+    monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: {})
+    server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
+    monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
+    deck = lan_sync.DiscoveredPeer("Deck", "d" * 32, "192.168.1.5", 5555)
+    laptop = lan_sync.DiscoveredPeer("Laptop", "a" * 32, "192.168.1.6", 6666)
+    renamed = lan_sync.DiscoveredPeer("New name", laptop.device_id, laptop.host, laptop.port)
+    others = [
+        lan_sync.DiscoveredPeer(f"A device {index}", f"{index:032x}", f"192.168.1.{index + 10}", 1234)
+        for index in range(8)
+    ]
+    search = Mock(side_effect=[[deck, laptop], [renamed, *others]])
+    monkeypatch.setattr(lan_sync_dialog, "discover_peers", search)
+    selection_changed = Mock()
+    manual = "my-other-device:7788"
+
+    def select(dialog: QDialog) -> bool:
+        peers = dialog.findChild(QListWidget, "lan_discovered_peers")
+        if not peers.isVisible() or not peers.isEnabled() or peers.count() != 2:
+            return False
+        pos = peers.visualItemRect(peers.item(0)).center()
+        QTest.mouseClick(peers.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        QTest.keyClick(peers, Qt.Key.Key_Down)
+        address = dialog.findChild(QLineEdit, "lan_address")
+        assert address.text() == "192.168.1.6:6666"
+        address.setText(manual)
+        peers.currentItemChanged.connect(selection_changed)
+        timer = next(timer for timer in dialog.findChildren(QTimer) if timer.interval() == 3000)
+        timer.stop()
+        timer.timeout.emit()
+        return True
+
+    def after_refresh(dialog: QDialog) -> bool:
+        peers = dialog.findChild(QListWidget, "lan_discovered_peers")
+        if peers.count() != 1 + len(others):
+            return False
+        assert dialog.findChild(QLineEdit, "lan_address").text() == manual
+        assert peers.currentItem().text() == "New name  (192.168.1.6:6666)"
+        selection_changed.assert_not_called()
+        assert peers.height() <= 100
+        assert peers.verticalScrollBar().maximum() > 0
+        return _escape(dialog)
+
+    _modal(lambda: lan_sync_dialog.open_lan_sync_dialog(window), [select, after_refresh])
+
+
 def test_lan_edit_and_forget_saved_peer(
     window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -370,7 +537,6 @@ def test_lan_edit_and_forget_saved_peer(
     monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", Mock(return_value=(0, ())))
     server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
     monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
-    monkeypatch.setattr(lan_sync_dialog, "get_local_ips", lambda: ["127.0.0.1"])
     state = tmp_path / "saved.json"
     monkeypatch.setattr(lan_sync, "DEFAULT_TRUSTED_PEERS_PATH", state)
     peer_state = tmp_path / "peer.json"
@@ -448,7 +614,6 @@ def test_lan_auto_share_skips_open_games_without_prompt_and_connect_checks_in_wo
     monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", prepare)
     server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
     monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
-    monkeypatch.setattr(lan_sync_dialog, "get_local_ips", lambda: ["127.0.0.1"])
     monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: {
         "peer-id": {"device": "Other PC", "address": "127.0.0.1:4321"},
     })
@@ -517,7 +682,6 @@ def test_lan_host_treats_idle_client_as_interrupted_only_without_active_requests
     )
     server = Mock(activity=activity, stats=(0, 0), port=1234)
     monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
-    monkeypatch.setattr(lan_sync_dialog, "get_local_ips", lambda: ["127.0.0.1"])
     monkeypatch.setattr(lan_sync_dialog, "list_trusted_peers", lambda: {})
     review = Mock()
     monkeypatch.setattr(save_sync_dialog, "open_save_sync_dialog", review)
