@@ -1,6 +1,6 @@
 """"Remove everything home2play added" (before deleting the AppImage).
 
-Games, prefixes and saves are never touched here: each game has its own guided uninstall.
+Games, prefixes and save contents stay on disk: each game has its own guided uninstall.
 What goes: the runtimes home2play downloaded, its settings, caches and logs, and the changes
 it recorded in system-changes.json that can be undone without root (Flatpak Steam access).
 Changes that need root are listed with the command that undoes them.
@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .app_paths import app_dir_pairs
+from .app_paths import app_dir_pairs, save_dir_pair
 from .fsutil import remove_path_or_tree
 from .i18n import tr
 
@@ -136,6 +136,9 @@ def plan() -> list[RemovalPart]:
             app_paths.append(legacy)
         if current.is_symlink() or (current not in data_roots and current.is_dir()):
             app_paths.append(current)
+    legacy_saves, current_saves = save_dir_pair()
+    if not _has_linked_parent(legacy_saves) and _legacy_alias(legacy_saves, current_saves):
+        app_paths.append(legacy_saves)
     if app_paths:
         parts.append(RemovalPart(APP_DATA, app_paths))
     ledger = ledger_path()
@@ -174,6 +177,8 @@ def execute(parts: list[RemovalPart]) -> RemovalResult:
                 result.root_commands.append(str(change.get("undo")))
     aliases = dict(app_dir_pairs())
     data_paths = {path for pair in app_dir_pairs(data_only=True) for path in pair}
+    legacy_saves, current_saves = save_dir_pair()
+    aliases[legacy_saves] = current_saves
     for part in parts:
         if part.key != APP_DATA:
             continue
@@ -185,7 +190,7 @@ def execute(parts: list[RemovalPart]) -> RemovalResult:
                     if path in aliases and not _legacy_alias(path, aliases[path]):
                         continue
                     path.unlink()
-                elif path not in data_paths:
+                elif path not in data_paths and path != legacy_saves:
                     remove_path_or_tree(path, ignore_errors=False)
                 else:
                     continue

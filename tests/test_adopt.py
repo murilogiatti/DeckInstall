@@ -316,7 +316,7 @@ def test_cross_device_without_space_is_blocked(home: Path, monkeypatch: pytest.M
 
 def test_rollback_on_failure_leaves_source_intact(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     c, exe, pfx = _heroic_candidate(home)
-    before = sorted(str(p.relative_to(home)) for p in home.rglob("*"))
+    before = set(home.rglob("*"))
     plan = adopt.plan_adoption(c)
 
     def boom(**kwargs: object) -> None:
@@ -327,8 +327,11 @@ def test_rollback_on_failure_leaves_source_intact(home: Path, monkeypatch: pytes
         adopt.adopt(plan)
 
     assert err.value.rolled_back and not err.value.problems
-    after = sorted(str(p.relative_to(home)) for p in home.rglob("*"))
-    assert after == before
+    after = set(home.rglob("*"))
+    saves = home / "home2play" / "saves"
+    assert before <= after
+    assert all(path == saves.parent or path.is_relative_to(saves) for path in after - before)
+    assert len(list((saves / "snapshots").rglob("*.zip"))) == 1
     assert (pfx / "drive_c" / "users" / "steamuser" / "Saved Games" / "Game" / "slot1.sav").read_text() == "progress"
     lib = library.internal_library_root()
     assert not any((lib / "Games").iterdir()) and not any((lib / "Prefixes").iterdir())

@@ -57,7 +57,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __app_name__, __version__, scanner, vdf_queue
-from .app_paths import open_settings
+from .app_paths import migrate_save_sync_folder, open_settings
 from .app_updater import relaunch_appimage
 from .cleanup import CleanupCandidate
 from .fsutil import folder_keys
@@ -1605,6 +1605,7 @@ def main() -> int:
 
         return doctor_main(args)
     qInstallMessageHandler(_qt_message_handler)
+    migrate_save_sync_folder(open_settings(QSettings))
     app = QApplication(sys.argv)
     from .app_paths import own_desktop_entry_id
 

@@ -308,7 +308,7 @@ def test_lan_pair_mode_toggle_and_source_ip(
     window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _: [])
-    monkeypatch.setattr(lan_sync_dialog, "LAN_REPLICA_DIR", tmp_path / "replica")
+    monkeypatch.setattr(lan_sync_dialog, "saves_dir", lambda: tmp_path)
     monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", Mock(return_value=(0, ())))
     server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
     server.open_pairing.side_effect = lambda: setattr(server, "activity", lan_sync.LanSyncActivity(pairing_open=True))
@@ -375,7 +375,7 @@ def test_lan_pair_mode_auto_enables_only_without_trusted_peers(
     window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_peers: bool,
 ) -> None:
     monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _: [])
-    monkeypatch.setattr(lan_sync_dialog, "LAN_REPLICA_DIR", tmp_path / "replica")
+    monkeypatch.setattr(lan_sync_dialog, "saves_dir", lambda: tmp_path)
     monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", Mock(return_value=(0, ())))
     server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
     server.open_pairing.side_effect = lambda: setattr(server, "activity", lan_sync.LanSyncActivity(pairing_open=True))
@@ -565,7 +565,7 @@ def test_lan_edit_and_forget_saved_peer(
     window: ui.MainWindow, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(save_sync_dialog, "collect_save_targets", lambda _: [])
-    monkeypatch.setattr(lan_sync_dialog, "LAN_REPLICA_DIR", tmp_path / "replica")
+    monkeypatch.setattr(lan_sync_dialog, "saves_dir", lambda: tmp_path)
     monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", Mock(return_value=(0, ())))
     server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
     monkeypatch.setattr(lan_sync_dialog, "LanSyncServer", lambda *_args, **_kwargs: server)
@@ -641,7 +641,7 @@ def test_lan_auto_share_skips_open_games_without_prompt_and_connect_checks_in_wo
         return {running}
 
     monkeypatch.setattr(lan_sync_dialog, "running_game_prefixes", scan_prefixes)
-    monkeypatch.setattr(lan_sync_dialog, "LAN_REPLICA_DIR", tmp_path / "replica")
+    monkeypatch.setattr(lan_sync_dialog, "saves_dir", lambda: tmp_path)
     prepare = Mock(return_value=(0, ()))
     monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", prepare)
     server = Mock(activity=lan_sync.LanSyncActivity(), stats=(0, 0), port=1234)
@@ -693,7 +693,7 @@ def test_lan_auto_share_skips_open_games_without_prompt_and_connect_checks_in_wo
         [target.game_name for target in call.args[0]] for call in prepare.call_args_list
     ] == [["Idle Game"]] * (2 if approve else 1)
     if approve:
-        exchange.assert_called_once_with("peer-id", tmp_path / "replica")
+        exchange.assert_called_once_with("peer-id", tmp_path / "lan_sync_replica")
     else:
         exchange.assert_not_called()
 
@@ -706,7 +706,7 @@ def test_lan_host_treats_idle_client_as_interrupted_only_without_active_requests
         save_sync_dialog.SaveTarget("Idle Game", tmp_path / "idle", None, None, None),
     ])
     monkeypatch.setattr(lan_sync_dialog, "running_game_prefixes", lambda prefixes: set())
-    monkeypatch.setattr(lan_sync_dialog, "LAN_REPLICA_DIR", tmp_path / "replica")
+    monkeypatch.setattr(lan_sync_dialog, "saves_dir", lambda: tmp_path)
     monkeypatch.setattr(lan_sync_dialog, "prepare_lan_replica", Mock(return_value=(0, ())))
     activity = lan_sync.LanSyncActivity(
         state="syncing", peer_device="Other PC", recv=2, updated_at=monotonic() - lan_sync_dialog.SYNC_IDLE_SECS - 1,
@@ -736,7 +736,7 @@ def test_lan_host_treats_idle_client_as_interrupted_only_without_active_requests
 
     if active_requests == 0:
         review.assert_called_once()
-        assert review.call_args.kwargs["folder_override"] == tmp_path / "replica"
+        assert review.call_args.kwargs["folder_override"] == tmp_path / "lan_sync_replica"
     else:
         review.assert_not_called()
 

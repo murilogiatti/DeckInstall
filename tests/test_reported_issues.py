@@ -46,7 +46,7 @@ class OptiScalerSnapshotTests(unittest.TestCase):
             payload.mkdir()
             (payload / "OptiScaler.dll").write_bytes(b"proxy")
 
-            with mock.patch.object(save_sync, "DEFAULT_SNAPSHOTS_DIR", root / "snapshots"):
+            with mock.patch.object(save_sync, "snapshots_dir", return_value=root / "snapshots"):
                 state = optiscaler.install_optiscaler_for_game(
                     exe, payload_dir=payload, prefix_dir=prefix, game_name="Large prefix",
                 )

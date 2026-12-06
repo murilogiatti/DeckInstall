@@ -45,9 +45,9 @@ INTENTIONAL_RESIDUE = (
     "home/.local/share/home2play/receipts.lock",
     "home/Desktop",
     # SAVES item: the saves snapshot taken before the prefix is deleted is kept on purpose.
-    "home/Games",
-    "home/Games/saves",
-    "home/Games/saves/**",
+    "home/home2play",
+    "home/home2play/saves",
+    "home/home2play/saves/**",
     # Lock files of Steam file edits (empty, reused by the next edit).
     "home/.local/state",
     "home/.local/state/home2play",

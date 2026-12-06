@@ -233,6 +233,34 @@ def test_remove_everything_rechecks_symlinked_parent_after_planning(tmp_path, mo
     assert (outside / "system-changes.json").read_text() == "external ledger"
 
 
+def test_remove_everything_removes_only_the_managed_saves_alias(tmp_path):
+    from home2play import app_paths
+
+    legacy, current = app_paths.save_dir_pair()
+    legacy.mkdir(parents=True)
+    (legacy / "copy.zip").write_bytes(b"saves")
+    app_paths.migrate_saves_dir()
+    parts = remove_all.plan()
+    assert any(legacy in part.paths for part in parts)
+    legacy.unlink()
+    legacy.symlink_to(tmp_path)
+
+    assert not remove_all.execute(parts).errors
+    assert legacy.readlink() == tmp_path
+    legacy.unlink()
+    legacy.mkdir()
+    (legacy / "other.zip").write_bytes(b"more saves")
+    assert not remove_all.execute(parts).errors
+    assert (legacy / "other.zip").read_bytes() == b"more saves"
+    (legacy / "other.zip").unlink()
+    legacy.rmdir()
+    legacy.symlink_to(current)
+
+    assert not remove_all.execute(remove_all.plan()).errors
+    assert not legacy.is_symlink()
+    assert (current / "copy.zip").read_bytes() == b"saves"
+
+
 def test_remove_everything_removes_unmigrated_legacy_directories(monkeypatch):
     from home2play import app_paths
 

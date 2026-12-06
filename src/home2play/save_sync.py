@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import save_sync_repo as repo
+from .app_paths import saves_dir as default_saves_dir
 from .fsutil import atomic_write_bytes, file_identity, file_lock, is_within, needs_zip64, open_regular_fd
 from .i18n import tr
 from .library import LIBRARY_DIRNAMES
@@ -24,7 +25,6 @@ from .steam_prefixes import (
     _RESTORE_MAX_ENTRIES,
     _RESTORE_MAX_FILE_BYTES,
     _RESTORE_MAX_TOTAL_BYTES,
-    DEFAULT_SAVES_DIR,
     SNAPSHOT_KEEP_DEFAULT,
     _iter_prefix_save_pairs,
     _iter_programdata_save_pairs,
@@ -36,8 +36,14 @@ from .steam_prefixes import (
     restore_entry_blocked,
 )
 
-DEFAULT_SNAPSHOTS_DIR = DEFAULT_SAVES_DIR / "snapshots"
-DEFAULT_SYNC_DIR = DEFAULT_SAVES_DIR / "sync"
+
+def snapshots_dir() -> Path:
+    return default_saves_dir() / "snapshots"
+
+
+def sync_dir() -> Path:
+    return default_saves_dir() / "sync"
+
 
 # SNAPSHOT_KEEP_DEFAULT (steam_prefixes): snapshots kept per game unless the Backup/Sync screen changes it.
 # Per-game sidecar in snapshots/<slug>/: {"digest": last content hash, "zip": its file, "played": run.log mtime}.
@@ -474,7 +480,7 @@ def prune_all_snapshots(
     saves_dir: Path | None = None,
 ) -> int:
     """Enforce max_keep newest normal snapshots per game."""
-    root = (saves_dir or DEFAULT_SAVES_DIR) / "snapshots"
+    root = (saves_dir or default_saves_dir()) / "snapshots"
     if max_keep <= 0 or root.is_symlink() or not root.is_dir():
         return 0
     removed = 0
@@ -658,7 +664,7 @@ def _reserve_snapshot_zip(snap_dir: Path, stem_prefix: str) -> Path:
 
 def snapshot_dir_for(game_name: str, dest_root: Path | None = None) -> Path:
     """The folder holding a game's save snapshots."""
-    root = dest_root or DEFAULT_SNAPSHOTS_DIR
+    root = dest_root or snapshots_dir()
     _, path = _resolve_game_slug_dir(root, game_name, meta_file=_SNAPSHOT_INDEX, name_key="name")
     return path
 
@@ -743,7 +749,7 @@ class SteamCloudAppMismatch(RuntimeError):
 
 def snapshot_display_name(slug: str, dest_root: Path | None = None) -> str:
     """The name saved with a game's snapshots, or the folder name."""
-    name = _read_snapshot_index((dest_root or DEFAULT_SNAPSHOTS_DIR) / slug).get("name")
+    name = _read_snapshot_index((dest_root or snapshots_dir()) / slug).get("name")
     return name if isinstance(name, str) and name.strip() else slug
 
 
@@ -999,7 +1005,7 @@ def snapshot_prefix_state(
         return None
     _check_save_entries_limits(entries)
 
-    dest = dest_root or DEFAULT_SNAPSHOTS_DIR
+    dest = dest_root or snapshots_dir()
     safe_slug = _slugify(game_name)
     safe_reason = _slugify(reason, fallback="state")
     snap_dir = dest / safe_slug / "state"
@@ -2497,7 +2503,7 @@ def list_save_archives(
     home_dir: Path | None = None,
 ) -> list[SaveArchiveEntry]:
     """List backup and snapshot ZIP archives across current and legacy save folders."""
-    base_saves = saves_dir or DEFAULT_SAVES_DIR
+    base_saves = saves_dir or default_saves_dir()
     legacy_dirs = (legacy_backups_dir,) if legacy_backups_dir is not None else tuple(
         (home_dir or Path.home()) / "Backups" / name for name in LIBRARY_DIRNAMES
     )
@@ -2535,7 +2541,7 @@ def list_save_archives(
         except OSError:
             continue
 
-    snapshots_root = base_saves / "snapshots" if saves_dir is not None else DEFAULT_SNAPSHOTS_DIR
+    snapshots_root = base_saves / "snapshots" if saves_dir is not None else snapshots_dir()
     try:
         game_dirs = list(snapshots_root.iterdir()) if not snapshots_root.is_symlink() else []
     except OSError:
